@@ -116,7 +116,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="shell">
     <header class="bar">
-      <span class="title">CraftCAM · M0 spike</span>
+      <span class="title">ToolpathCraft · M0 spike</span>
       <span class="status" :class="status === 'PASS' ? 'ok' : status === 'FAIL' ? 'bad' : ''">{{ status }}</span>
     </header>
     <div class="viewport" ref="canvasHost"></div>

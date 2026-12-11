@@ -1,6 +1,6 @@
 # Archive: Fusion-era design (v2.2)
 
-> Archived 2026-12-11 when the project pivoted to CraftCAM. Superseded by `Project Specification.md`. Kept for reference only. Not normative.
+> Archived 2026-12-11 when the project pivoted to ToolpathCraft. Superseded by `Project Specification.md`. Kept for reference only. Not normative.
 
 
 

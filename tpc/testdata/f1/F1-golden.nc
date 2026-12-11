@@ -1,4 +1,4 @@
-; CraftCAM M0 golden: F1 (see F1.md). Hand-written from the Centroid CNC12 mill manual.
+; ToolpathCraft M0 golden: F1 (see F1.md). Hand-written from the Centroid CNC12 mill manual.
 ; Units mm, absolute, XY plane, feed mm/min.
 G21 G90 G17 G94
 G0 Z25.000

@@ -1,10 +1,10 @@
 [package]
-name = "craftcam-app"
+name = "tpc-app"
 edition.workspace = true
 version.workspace = true
 
 [dependencies]
-craftcam-geom = { version = "0.0.1", path = "../crates/craftcam-geom" }
+tpc-geom = { version = "0.0.1", path = "../crates/tpc-geom" }
 tauri = { version = "2", features = [] }
 
 [build-dependencies]

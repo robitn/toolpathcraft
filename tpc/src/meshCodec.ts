@@ -1,4 +1,4 @@
-// Decodes the binary mesh packed by craftcam-geom::pack_mesh_for_ipc.
+// Decodes the binary mesh packed by tpc-geom::pack_mesh_for_ipc.
 // Layout (little-endian): u32 V, u32 I, f32[3V] positions, f32[3V] normals, u32[I] indices.
 
 export interface DecodedMesh {

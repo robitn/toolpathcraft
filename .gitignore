@@ -1,5 +1,5 @@
 .DS_Store
-craftcam/target/
-craftcam/node_modules/
-craftcam/dist/
-craftcam/src-tauri/gen/
+tpc/target/
+tpc/node_modules/
+tpc/dist/
+tpc/src-tauri/gen/

@@ -68,7 +68,7 @@ mod tests {
     use super::*;
 
     fn temp_path(name: &str) -> std::path::PathBuf {
-        std::env::temp_dir().join(format!("craftcam-m0-{}-{name}", std::process::id()))
+        std::env::temp_dir().join(format!("tpc-m0-{}-{name}", std::process::id()))
     }
 
     #[test]
@@ -125,7 +125,7 @@ mod tests {
 mod fixture_tests {
     use super::*;
 
-    /// SolidCraft 0.60.2 export of the M0 block (see `craftcam/testdata/`).
+    /// SolidCraft 0.60.2 export of the M0 block (see `tpc/testdata/`).
     /// It is AP242 with face names and a design-hash stamp.
     fn fixture_path() -> std::path::PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/m0_block_v1.step")

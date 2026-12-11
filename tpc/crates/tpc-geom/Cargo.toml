@@ -1,5 +1,5 @@
 [package]
-name = "craftcam-geom"
+name = "tpc-geom"
 edition.workspace = true
 version.workspace = true
 

@@ -1,15 +1,15 @@
-# CraftCAM — Technical Specification (v3.2)
+# ToolpathCraft — Technical Specification (v3.6)
 
 > **Status:** Active, pre-implementation. Replaces the Fusion-based design (archived in `archive/Project Specification - Fusion Archive (v2.2).md`).
-> **Project name:** `CraftCAM`
+> **Project name:** `ToolpathCraft` (alias `tpc`)
 > **Companion CAD:** SolidCraft (upstream `tangency-labs/solidcraft`, pinned per Section 14.1)
 > **Target stack:** Tauri v2 + Rust + Vue 3 (TypeScript / Pinia) + Three.js
 > **Current focus:** milling. Lathe turning is deferred (OD-10).
 > **Decisions:** Section 13. Open items are listed in Section 13.1.
 
 **Revision notes (v3):**
-- Split the Fusion-era content into an archive. This file now describes only CraftCAM.
-- Added scope stages (S1–S4), non-goals, and CraftCAM-owned milestones.
+- Split the Fusion-era content into an archive. This file now describes only ToolpathCraft.
+- Added scope stages (S1–S4), non-goals, and ToolpathCraft-owned milestones.
 - Revised the cutter-location IR: no longer described as 6-DOF. It carries a rotary coordinate and full arc and cycle payloads.
 - Replaced `truck-stepio` (STEP input not available) with an OCCT binding.
 - Removed Fusion-only logic: rapid restoration, Fusion tool-library fields, and the Fusion golden comparison.
@@ -34,24 +34,29 @@
 - OCCT binding chosen: `cadrum` 0.9.3, with prebuilt OCCT 8.0.2 (Section 5.1, D-14). The earlier 0.7.x / 8.0.0-beta1 note is superseded.
 - SolidCraft exports AP242, not AP214. The reader accepts it (Section 5.1).
 - Tool-change syntax is `T<number> M6`, verified against the Centroid manual. The earlier `M6 T<number>` was wrong (Section 7.1).
-- Golden F1 written by hand and checked against the manual (`craftcam/testdata/f1/`). Section 11.2.
+- Golden F1 written by hand and checked against the manual (`tpc/testdata/f1/`). Section 11.2.
 
 **Revision notes (v3.4):**
 - Rhai is the post engine for all controller flavours, from S1 (D-13). It is no longer tied to S4 or to 4th-axis work.
 - The Rust core emits neutral motion blocks. A Rhai script per flavour formats them.
 - Renamed the Centroid dialect script to `centroid.rhai` (Section 7.3).
 
+**Revision notes (v3.6, rename):**
+- The project is renamed from CraftCAM to ToolpathCraft, alias `tpc`. The name CraftCAM was already in use.
+- Mechanical changes: folder `craftcam/` → `tpc/`; crates `craftcam-*` → `tpc-*` (Rust identifiers `tpc_*`); app crate `tpc-app`; project file `project.tpc.json`; Tauri identifier `app.tpc.desktop`.
+- Design and decisions are unchanged. Earlier revision notes keep the name used at the time.
+
 ---
 
 ## 1. Strategic Pivot & Rationale
 
-### 1.1 Why CraftCAM replaces the Fusion add-in
-* **Architecture:** The Fusion design was a push pipeline: a Fusion add-in exported geometry and posted operations, and Fusion performed toolpath generation and verification. CraftCAM is a standalone application that generates, verifies, and posts its own toolpaths.
-* **No Fusion dependency (D-11):** CraftCAM has no runtime, API, file-format, or post-processor dependency on Fusion.
-* **Own contracts (D-2):** tool library, project, and operation schemas are CraftCAM-native. No Fusion field names are used.
+### 1.1 Why ToolpathCraft replaces the Fusion add-in
+* **Architecture:** The Fusion design was a push pipeline: a Fusion add-in exported geometry and posted operations, and Fusion performed toolpath generation and verification. ToolpathCraft is a standalone application that generates, verifies, and posts its own toolpaths.
+* **No Fusion dependency (D-11):** ToolpathCraft has no runtime, API, file-format, or post-processor dependency on Fusion.
+* **Own contracts (D-2):** tool library, project, and operation schemas are ToolpathCraft-native. No Fusion field names are used.
 * **Inputs:** geometry enters through STEP (AP203/AP214) or SolidCraft's MCP/JSON interface.
-* **Companion, not dependency:** SolidCraft is a companion application. CraftCAM does not link against SolidCraft code.
-* **Overlap with SolidCraft:** SolidCraft's roadmap lists a Manufacturing / CAM milestone, with "Send to Slicer" and a first toolpath slice in review (issues #1153 and #1621). CraftCAM is a separate app (OD-9).
+* **Companion, not dependency:** SolidCraft is a companion application. ToolpathCraft does not link against SolidCraft code.
+* **Overlap with SolidCraft:** SolidCraft's roadmap lists a Manufacturing / CAM milestone, with "Send to Slicer" and a first toolpath slice in review (issues #1153 and #1621). ToolpathCraft is a separate app (OD-9).
 
 ### 1.2 Why Tauri v2 + Vue 3 + Three.js (instead of `egui` / `wgpu`)
 * **macOS GPU reliability:** SolidCraft's native UI uses `egui` + `wgpu`, which brings AppKit/Metal main-thread initialization, Retina DPI scaling, and fast-moving API changes on macOS.
@@ -86,15 +91,15 @@ Lathe turning and threading are not staged. They are deferred until OD-10 is reo
 ## 3. Repository & Cargo Workspace
 
 ```text
-craftcam/
+tpc/
 ├── Cargo.toml                  # Virtual Rust workspace root
 ├── crates/
-│   ├── craftcam-core/          # ClPoint IR, Setups, native tool library, operation and project schemas, WCS
-│   ├── craftcam-geom/          # OCCT STEP ingest and display meshing, persistent face selection,
+│   ├── tpc-core/          # ClPoint IR, Setups, native tool library, operation and project schemas, WCS
+│   ├── tpc-geom/          # OCCT STEP ingest and display meshing, persistent face selection,
 │   │                           #   2D offsets (cavalier_contours), pocket generation
-│   ├── craftcam-bridge/        # PartSource trait: STEP file import (S1), SolidCraft client (S2, OD-3)
-│   ├── craftcam-sim/           # Stock heightfield, collision and holder checks (S2, parry3d)
-│   └── craftcam-post/          # Neutral motion-block emitter (Rust), Rhai post engine, dialect scripts (S1)
+│   ├── tpc-bridge/        # PartSource trait: STEP file import (S1), SolidCraft client (S2, OD-3)
+│   ├── tpc-sim/           # Stock heightfield, collision and holder checks (S2, parry3d)
+│   └── tpc-post/          # Neutral motion-block emitter (Rust), Rhai post engine, dialect scripts (S1)
 ├── src-tauri/                  # Tauri v2 host, file dialogs, binary IPC mesh/toolpath streaming
 └── src/                        # Vue 3 + TypeScript + Pinia + Three.js frontend
     ├── styles/
@@ -112,7 +117,7 @@ craftcam/
 
 ---
 
-## 4. Core Contracts (`craftcam-core`)
+## 4. Core Contracts (`tpc-core`)
 
 ### 4.1 Cutter-Location IR (`ClPoint`)
 All operations emit a stream of cutter locations. The stream is shared by simulation, viewport, and post-processing. It is not "6-DOF": 3-axis and 3+1 milling need at most a position plus one rotary coordinate.
@@ -163,7 +168,7 @@ Rules:
 * Ingest checks, for the start point (previous `pos`), the end point, and the center: each is within 0.001 mm of `radius` from `center`. Start and end must differ.
 
 ### 4.3 Native tool library (`tool-library.json`, schemaVersion 1)
-Owned by CraftCAM. No Fusion field names (D-2).
+Owned by ToolpathCraft. No Fusion field names (D-2).
 
 ```json
 {
@@ -215,7 +220,7 @@ Each operation in the project file has these fields. Defaults are shown where th
 | `cycle` | drill | `G81` \| `G83` (S1) |
 | `peck`, `dwell`, `zBottom` | drill | `peck` for G83; `dwell` 0; `zBottom` required |
 
-### 4.5 Project file (`project.craftcam.json`, schemaVersion 1)
+### 4.5 Project file (`project.tpc.json`, schemaVersion 1)
 
 ```json
 {
@@ -257,7 +262,7 @@ When `source.kind` is `solidcraft`, the file also stores the SolidCraft commit, 
 
 ---
 
-## 5. Geometry, Toolpaths & Motion (`craftcam-geom`, `craftcam-sim`)
+## 5. Geometry, Toolpaths & Motion (`tpc-geom`, `tpc-sim`)
 
 ### 5.1 Ingest and display [S1]
 * STEP is read through an OCCT binding. **`truck-stepio` is not used**: its docs state that STEP input is not yet available (checked 2026-12-11).
@@ -305,12 +310,12 @@ Not in scope for S1–S4. When lathe is reopened, its rules are specified then. 
 
 ### 5.5 Stock model and collision [S2]
 * **Stock model:** a top-down voxel heightfield per setup, updated after each operation (OD-4). Grid resolution is a profile setting, default 0.1 mm.
-* **Tool and holder sweeps:** the tool and holder are swept along each linear segment. Each sweep is a convex hull of the tool at its two ends. Arcs are sampled at a chord tolerance from the profile. Sweeps are built in CraftCAM; `parry3d` supplies the distance and intersection queries.
+* **Tool and holder sweeps:** the tool and holder are swept along each linear segment. Each sweep is a convex hull of the tool at its two ends. Arcs are sampled at a chord tolerance from the profile. Sweeps are built in ToolpathCraft; `parry3d` supplies the distance and intersection queries.
 * **Checks:**
   * Tool and holder sweep against the stock heightfield, reporting the operation and segment.
   * Holder against the final part tessellation.
   * Rapid-plane clearance against the stock top and the fixture bounds.
-* These checks verify CraftCAM's own output.
+* These checks verify ToolpathCraft's own output.
 
 ---
 
@@ -335,11 +340,11 @@ Not in scope for S1–S4. When lathe is reopened, its rules are specified then. 
 
 ---
 
-## 7. Post-Processing & G-code (`craftcam-post`)
+## 7. Post-Processing & G-code (`tpc-post`)
 
 ### 7.1 Emitter [S1]
 * The Rhai script for the active dialect (OD-2) provides the header, footer, and modal reset blocks. The Rust emitter core produces neutral motion blocks, and the script formats them as G-code (D-13). Other flavours, for example LinuxCNC and Mach4, are added as further scripts when they are scoped.
-* **Rapids:** CraftCAM emits G0 for its own rapid motions. The Fusion-era "rapid restoration" rule is removed (D-1).
+* **Rapids:** ToolpathCraft emits G0 for its own rapid motions. The Fusion-era "rapid restoration" rule is removed (D-1).
 * **Rapid path geometry:** depends on the controller. The machine profile declares `g0_interpolation`:
   * `linear`: G0 is a straight line and may be emitted as a single move.
   * `per_axis`: every G0 is emitted as Z to clearance, then XY at clearance, then Z to target.
@@ -388,7 +393,7 @@ Checked against the local Centroid documentation in `~/Developer/CentroidDocumen
 
 ```
 [SolidCraft] ──export_step (face_names, stamp)──► part.step          (S1: file; S2: live, OD-3)
-[CraftCAM UI] ──► project.craftcam.json + tool-library.json + operations
+[ToolpathCraft UI] ──► project.tpc.json + tool-library.json + operations
       │
       ▼
 [Rust: validate (§6)] ──► toolpaths (ClPoint stream) ──► stock + collision (S2)
@@ -404,7 +409,7 @@ Checked against the local Centroid documentation in `~/Developer/CentroidDocumen
 * **Operation & tool tree (left):** operations grouped by `toolId`, labelled with tool number and name. Estimated cycle time. Visibility toggles. A-angle badges appear only in 3+1 mode (S3).
 * **Timeline & DRO bar (bottom):** play/pause, speed multiplier, single-block stepping, live X/Y/Z readout. An A readout appears only in 3+1 mode.
 * **Playback linkage:** each G-code line maps to a segment with a line index and operation ID. Scrubbing highlights the G-code line, and selecting a line moves the scrubber.
-* **Cycle time:** labelled "estimate." Computed by CraftCAM from move lengths and feeds, plus rapids at `rapid_feed`, plus tool-change time (D-10).
+* **Cycle time:** labelled "estimate." Computed by ToolpathCraft from move lengths and feeds, plus rapids at `rapid_feed`, plus tool-change time (D-10).
 * **Post-processor drawer (right):** dialect, retract style, arc format, `g0_interpolation`, and export of the `.nc` file.
 
 ### 8.3 Binary streaming
@@ -420,7 +425,7 @@ Checked against the local Centroid documentation in `~/Developer/CentroidDocumen
 * **Staging:** project files and imported STEP files are referenced relative to the project folder.
 * **Build:** the chosen OCCT binding must build on both targets before M1 closes.
 
-### 9.2 `PartSource` trait (`craftcam-bridge`)
+### 9.2 `PartSource` trait (`tpc-bridge`)
 1. **`StepFile` (S1, baseline).** Re-imports on file change. Associates operations with faces by persistent face name when the STEP file carries one. Falls back to topological matching (face normal, area, centroid).
 2. **`SolidCraftLive` (S2+, transport per OD-3).**
    * Export through SolidCraft's `file.export_step` with `face_names` for persistent face names and `stamp: true` for the design hash.
@@ -454,7 +459,7 @@ Checked against the local Centroid documentation in `~/Developer/CentroidDocumen
 * **F3 — Rejections:** a 3D operation; an unsupported cycle; an unknown `toolId`; a duplicate tool `number`; a setup rotated about Y; an arc with mismatched radius; retract below stock top; `z_transition` above `z_max_mm`; a non-orthonormal WCS; a commanded angle outside travel.
 
 ### 11.2 Golden test (F1)
-* **Reference:** a hand-written `.nc` for F1 at `craftcam/testdata/f1/F1-golden.nc`, with the fixture definition in `F1.md`. Checked against the Centroid CNC12 mill manual. Arc radii and sweeps were checked mechanically (12 arcs, no failures). Owner reviewed and accepted.
+* **Reference:** a hand-written `.nc` for F1 at `tpc/testdata/f1/F1-golden.nc`, with the fixture definition in `F1.md`. Checked against the Centroid CNC12 mill manual. Arc radii and sweeps were checked mechanically (12 arcs, no failures). Owner reviewed and accepted.
 * **Comparison:** parse the reference and the output into motion segments (position, feed, modal G-code state).
 * **Allowed differences:** header and footer text; G80 placement after cycles; tool-change block placement; arc format (I/J/K versus R, if the reference uses one and the output uses the other).
 
@@ -482,7 +487,7 @@ Every 3+1 program is dry-run on the machine (air cut, spindle off, or stock remo
 * **Done:** OCCT binding pinned (`cadrum` 0.9.3). Builds on macOS. Loads and tessellates a STEP file. 8 geometry tests pass, including exact volume and a SolidCraft AP242 fixture.
 * **Done:** SolidCraft `file.export_step` with `face_names` exports and reads back. The cylinder face names `F2:side` and `F3:side` are unchanged after H 20 → 24 mm, and the geometry follows. Planar face names were not checked.
 * **Done (owner confirmed):** the Tauri v2 + Vue scaffold builds and `tauri dev` launches. It sends one mesh over binary IPC and draws it, and the on-screen PASS panel is confirmed.
-* **Done (owner reviewed):** the hand-written golden `.nc` for F1 (`craftcam/testdata/f1/`).
+* **Done (owner reviewed):** the hand-written golden `.nc` for F1 (`tpc/testdata/f1/`).
 * OD-2, OD-8, and OD-9 are resolved (Section 14).
 
 **M1 — Stage 1**
@@ -533,8 +538,8 @@ Every 3+1 program is dry-run on the machine (air cut, spindle off, or stock remo
 
 | ID | Decision |
 |---|---|
-| **D-1** | CraftCAM emits its own G0. Fusion-style rapid restoration is removed. |
-| **D-2** | The tool library is CraftCAM-native. No Fusion field names in any contract. |
+| **D-1** | ToolpathCraft emits its own G0. Fusion-style rapid restoration is removed. |
+| **D-2** | The tool library is ToolpathCraft-native. No Fusion field names in any contract. |
 | **D-3** | Retract below stock top is a reject for every operation. |
 | **D-4** | Nose-radius compensation, when lathe is scoped, is applied by pre-offsetting paths. G41/G42 are not emitted. |
 | **D-5** | Arcs sweeping more than 180°, and full circles, are split into pieces of at most 180° before emission. |
@@ -542,8 +547,8 @@ Every 3+1 program is dry-run on the machine (air cut, spindle off, or stock remo
 | **D-7** | `tool_axis` is fixed to WCS +Z until 5-axis is in scope. |
 | **D-8** | Geometry references use SolidCraft persistent face names (SolidCraft source) or explicit picks (other sources). |
 | **D-9** | A single rotated setup enters 3+1 mode. |
-| **D-10** | Cycle time is CraftCAM's own estimate. The Fusion `estimatedTime` is not used. |
-| **D-11** | CraftCAM has no runtime, API, file-format, or post-processor dependency on Autodesk Fusion. |
+| **D-10** | Cycle time is ToolpathCraft's own estimate. The Fusion `estimatedTime` is not used. |
+| **D-11** | ToolpathCraft has no runtime, API, file-format, or post-processor dependency on Autodesk Fusion. |
 | **D-12** | The S1 dialect is Centroid CNC12. Arcs are emitted as incremental I, J, K only. |
 | **D-13** | All controller flavours are Rhai scripts, from S1. The Rust core emits neutral motion blocks and does not format G-code. |
 | **D-14** | The OCCT binding is `cadrum` 0.9.3, with a pinned crate version and prebuilt OCCT. |
@@ -562,7 +567,7 @@ Every 3+1 program is dry-run on the machine (air cut, spindle off, or stock remo
 * **#1621** "Research Request for Plugin: CAM (Machining & G-code)": open.
 * **#9649** "A 2.5D CAM module for SolidCraft (starting with LinuxCNC)": open, `needs-triage`. An outside proposal. It is not accepted scope.
 * There is no `crates/cam` upstream. `crates/engine-cam` and `crates/feature-cam` exist. Their contents were not reviewed.
-* Upstream CAM is at proposal stage, not accepted scope. The overlap is real for 2.5D milling and G-code posts. CraftCAM's differentiators (4th-axis A rotary milling, a standalone Tauri/Vue workspace, and Rhai posts) do not appear in any upstream proposal reviewed.
+* Upstream CAM is at proposal stage, not accepted scope. The overlap is real for 2.5D milling and G-code posts. ToolpathCraft's differentiators (4th-axis A rotary milling, a standalone Tauri/Vue workspace, and Rhai posts) do not appear in any upstream proposal reviewed.
 * **Watch:** if #9649 or #1153 is accepted before M1, revisit OD-9.
 
 ### 14.3 Centroid CNC12 dialect: checked against local manuals
@@ -593,7 +598,7 @@ Sources: `CentroidDocumentation_MD/GandMcodes_md/GandMcodes.md` and `CentroidDoc
 **Status:** idea only. It is not in S1–S4 or M0–M4. Evaluate it after the S1 golden test passes (OD-11).
 
 ### 15.1 Idea
-Sync the CraftCAM tool library with the tool table or tool library a controller already holds. Pull the pocket, offset, and description data a machine has. Push CraftCAM's tool definitions back, so the machine and the project agree on tool numbers, pockets, and offsets.
+Sync the ToolpathCraft tool library with the tool table or tool library a controller already holds. Pull the pocket, offset, and description data a machine has. Push ToolpathCraft's tool definitions back, so the machine and the project agree on tool numbers, pockets, and offsets.
 
 Sync would be file exchange (export and import of the controller's table or a snapshot file). It is not a live controller connection, so it does not conflict with the Section 2.2 non-goal on direct controller communication. It does touch the non-goal on importing other CAM tool libraries (see question 5 in 15.4).
 
@@ -605,15 +610,15 @@ Three Rust fragments. None is compiled or wired in. All implement one trait with
 
 | Sample | Provider | Format |
 |---|---|---|
-| `CentroidBridgeProvider.rs` | `centroid_cnc12` | JSON snapshot file (CraftCAM's own JSON, not a controller format) |
+| `CentroidBridgeProvider.rs` | `centroid_cnc12` | JSON snapshot file (ToolpathCraft's own JSON, not a controller format) |
 | `LinuxCncToolTableProvider.rs` | `linuxcnc_tbl` | LinuxCNC `.tbl` text (`T`, `P`, `D`, `Z`, `X`, `Q` words, `;` comments) |
 | `Mach4TlsProvider.rs` | `mach4_tls` | `[ToolN]` sections with `Desc`, `Pocket`, `Height`, `HeightWear`, `Dia`, `DiaWear` keys |
 
-The shared types (`ToolLibraryDoc`, `ToolEntry`, `ControllerOffsets`, `ToolCategory`, `Units`, `SyncSourceMeta`, `ToolSyncError`) are not defined in the samples. Section 4.3 defines CraftCAM's tool library. A sync would map `ToolEntry` onto that library plus a `controllerOffsets` block.
+The shared types (`ToolLibraryDoc`, `ToolEntry`, `ControllerOffsets`, `ToolCategory`, `Units`, `SyncSourceMeta`, `ToolSyncError`) are not defined in the samples. Section 4.3 defines ToolpathCraft's tool library. A sync would map `ToolEntry` onto that library plus a `controllerOffsets` block.
 
 ### 15.3 Review of the samples (2026-12-11)
 1. **Centroid H and D numbers are not the tool number.** The Centroid sample sets `length_offset_num` and `diameter_offset_num` to `tool_num`. The CNC12 mill manual says the H and D numbers can be used independently, and the Tool Library holds a per-tool default H and D number (1–200). The provider must read these associations from the source. It must not infer them.
-2. **The Centroid "push" writes CraftCAM's JSON, not a controller format.** It is a snapshot exchange only. The name should say so, or a real controller format is needed. The sample's header says the Centroid tool library format is "not well documented." The local CNC12 manual now documents the Tool Library and Offset Library fields. The snapshot file format is still undefined.
+2. **The Centroid "push" writes ToolpathCraft's JSON, not a controller format.** It is a snapshot exchange only. The name should say so, or a real controller format is needed. The sample's header says the Centroid tool library format is "not well documented." The local CNC12 manual now documents the Tool Library and Offset Library fields. The snapshot file format is still undefined.
 3. **LinuxCNC `X` sets the category to Turning.** In a `.tbl` file, `X` is an X-axis offset that any tool can carry. `Q` (orientation) is lathe-specific. Category should come from the library entry, not be inferred from which words are present.
 4. **Pull and push are lossy.** The LinuxCNC push writes only `T`, `P`, `D`, `Z`, `X`, and `Q`. Other `.tbl` words are dropped on the next push. Mach4 writes only its six known keys. A sync must preserve fields it does not understand, or refuse to overwrite them.
 5. **Errors are handled inconsistently.** Mach4 uses `unwrap_or` on numeric fields, so a malformed value becomes `0.0` without a message. LinuxCNC returns a parse error with a line number. The rule should be one: a parse error reports the line and field, and the pull is rejected.
@@ -625,11 +630,11 @@ The shared types (`ToolLibraryDoc`, `ToolEntry`, `ControllerOffsets`, `ToolCateg
 ### 15.4 Questions to evaluate later
 1. **Transport for Centroid:** the CNC12 keeps its tool library on the control. What file export or transport does the control offer? Is a manual export enough for S1–S2, or is a live pull needed?
 2. **Scope of the first version:** read-only import of a controller export, or two-way sync?
-3. **Merge policy:** which side wins when a tool number, offset, or description conflicts? Which fields belong to CraftCAM (geometry, cutting data) and which to the controller (H and D values, wear, pocket)?
+3. **Merge policy:** which side wins when a tool number, offset, or description conflicts? Which fields belong to ToolpathCraft (geometry, cutting data) and which to the controller (H and D values, wear, pocket)?
 4. **Interaction with the non-goal:** if sync is adopted, Section 2.2's "importing other CAM tool libraries" becomes "importing and exporting controller tool tables only." The wording would need to change.
 5. **Controller choice:** Centroid first (OD-2), or LinuxCNC or Mach4 as the first target?
 
 ### 15.5 Suggested first step (when picked up)
 1. Confirm the Centroid CNC12 tool library export format from the manual and from a real export off the machine.
-2. Build a pull-only, read-only prototype for one controller. Diff its output against the CraftCAM library. Do not write to the controller yet.
+2. Build a pull-only, read-only prototype for one controller. Diff its output against the ToolpathCraft library. Do not write to the controller yet.
 3. Add the backup and atomic write (point 6) before any push code exists.

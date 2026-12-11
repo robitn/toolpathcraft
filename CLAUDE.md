@@ -1,7 +1,7 @@
-# CLAUDE.md — CraftCAM working rules
+# CLAUDE.md — ToolpathCraft working rules
 
 ## What this project is
-CraftCAM is a standalone 2.5D and 3+1 milling CAM application (Tauri v2 + Rust + Vue 3 + Three.js). It takes STEP geometry and produces Centroid CNC12 G-code. Lathe turning is deferred.
+ToolpathCraft is a standalone 2.5D and 3+1 milling CAM application (Tauri v2 + Rust + Vue 3 + Three.js). It takes STEP geometry and produces Centroid CNC12 G-code. Lathe turning is deferred.
 
 ## Sources of truth
 * `Project Specification.md` is the current spec (v3.3). Check it before designing anything. Its Section 13 lists open decisions (OD-*) and decided items (D-*). Do not contradict a decided item without asking.

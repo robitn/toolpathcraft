@@ -1,4 +1,4 @@
-# ToolpathCraft — Technical Specification (v3.6)
+# ToolpathCraft — Technical Specification (v3.7)
 
 > **Status:** Active, pre-implementation. Replaces the Fusion-based design (archived in `archive/Project Specification - Fusion Archive (v2.2).md`).
 > **Project name:** `ToolpathCraft` (alias `tpc`)
@@ -45,6 +45,10 @@
 - The project is renamed from CraftCAM to ToolpathCraft, alias `tpc`. The name CraftCAM was already in use.
 - Mechanical changes: folder `craftcam/` → `tpc/`; crates `craftcam-*` → `tpc-*` (Rust identifiers `tpc_*`); app crate `tpc-app`; project file `project.tpc.json`; Tauri identifier `app.tpc.desktop`.
 - Design and decisions are unchanged. Earlier revision notes keep the name used at the time.
+
+**Revision notes (v3.7, tool numbers):**
+- Added D-15: the tool number stays on the tool, and the pocket is controller state that the library does not store (Sections 4.3 and 13).
+- Clarified that `number` is the control's tool number (the T word), not a pocket.
 
 ---
 
@@ -196,7 +200,7 @@ Owned by ToolpathCraft. No Fusion field names (D-2).
 ```
 
 Rules:
-* `id` is unique. `number` is the controller slot, unique within the library, and at least 1.
+* `id` is unique. `number` is the control's tool number (the T word), unique within the library, and at least 1. It is not a pocket. The pocket is controller state (D-15).
 * Tool types in S1: `flat_endmill`, `ball_endmill`, `drill`. Others are added with their stage.
 * Lengths are entered in mm. Inch input is converted on entry.
 
@@ -552,6 +556,7 @@ Every 3+1 program is dry-run on the machine (air cut, spindle off, or stock remo
 | **D-12** | The S1 dialect is Centroid CNC12. Arcs are emitted as incremental I, J, K only. |
 | **D-13** | All controller flavours are Rhai scripts, from S1. The Rust core emits neutral motion blocks and does not format G-code. |
 | **D-14** | The OCCT binding is `cadrum` 0.9.3, with a pinned crate version and prebuilt OCCT. |
+| **D-15** | The tool number (`number`, the T word) stays on the tool. The pocket or bin is controller state and is not stored in the tool library. The S1 target is a carousel ATC, so the post emits `T<n> M6` and `G43 H<n>` with no pocket data. Random ATC (`Tnn M107` prefetch) is out of scope until decided. |
 
 ---
 

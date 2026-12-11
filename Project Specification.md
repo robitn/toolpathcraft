@@ -30,6 +30,12 @@
 **Revision notes (v3.3):**
 - Added Section 15, a parked tool-setup sync idea (OD-11), with a review of the three reference providers in `Scrapbook/`. Not scheduled. Nothing in S1–S4 depends on it.
 
+**Revision notes (v3.5, M0 results):**
+- OCCT binding chosen: `cadrum` 0.9.3, with prebuilt OCCT 8.0.2 (Section 5.1, D-14). The earlier 0.7.x / 8.0.0-beta1 note is superseded.
+- SolidCraft exports AP242, not AP214. The reader accepts it (Section 5.1).
+- Tool-change syntax is `T<number> M6`, verified against the Centroid manual. The earlier `M6 T<number>` was wrong (Section 7.1).
+- Golden F1 written by hand and checked against the manual (`craftcam/testdata/f1/`). Section 11.2.
+
 **Revision notes (v3.4):**
 - Rhai is the post engine for all controller flavours, from S1 (D-13). It is no longer tied to S4 or to 4th-axis work.
 - The Rust core emits neutral motion blocks. A Rhai script per flavour formats them.
@@ -255,7 +261,8 @@ When `source.kind` is `solidcraft`, the file also stores the SolidCraft commit, 
 
 ### 5.1 Ingest and display [S1]
 * STEP is read through an OCCT binding. **`truck-stepio` is not used**: its docs state that STEP input is not yet available (checked 2026-12-11).
-* Binding candidates: `cadrum` (OCCT statically linked; the 0.7.x line targets OCCT 8.0.0-beta1, so pin both the crate and OCCT version), or `opencascade-rs`. The binding is chosen in M0 after a macOS build and load test.
+* Binding: `cadrum` 0.9.3 (chosen in M0, D-14). `cargo build` downloads a prebuilt OCCT 8.0.2 for the target (macOS arm64 verified; Windows and Linux listed by the crate). Pin the crate version and record the OCCT version. `opencascade-rs` was not evaluated.
+* STEP input: SolidCraft exports AP242 with face names and a design-hash stamp. The reader accepts it, and the M0 fixture reads with the expected volume and bounds. AP203 and AP214 files are not yet tested.
 * Geometry is selected by persistent SolidCraft face name when the source is SolidCraft, or by an explicit edge loop picked in the viewport. Automatic feature recognition is out of scope for S1 (OD-6).
 * Display meshes come from OCCT `BRepMesh_IncrementalMesh`. Display only; not used for collision.
 
@@ -339,7 +346,7 @@ Not in scope for S1–S4. When lathe is reopened, its rules are specified then. 
 * **Arcs:** G2/G3 with G17, G18, or G19 selected by plane. Return to G17 after a non-XY arc. I/J/K are relative to the start point. R format cannot express sweeps over 180°, so such arcs are split (Section 4.2).
 * **Feeds:** G94 (mm/min) in S1–S3. G93 for rotary wrapping (S4).
 * **Canned cycles:** G98 or G99 per `retract`, then the cycle word with R, Z, Q, P, and F. G80 after each cycle group.
-* **Tool change:** `M6 T<number>` and `G43 H<number>` when `toolId` changes, and before the first operation.
+* **Tool change:** `T<number> M6`, then `G43 H<number>`, when `toolId` changes and before the first operation. The T word comes before M6 (Centroid manual, GandMcodes §M06; verified). M6 also moves Z home and stops the spindle and coolant, so the emitter re-issues the spindle and coolant words after it.
 * **Spindle and coolant:** `S` with `M3`/`M4` on tool change or RPM change. `M7`/`M8`/`M9` on coolant change.
 
 ### 7.2 Machine profile (`profiles/*.json`)
@@ -371,7 +378,7 @@ Checked against the local Centroid documentation in `~/Developer/CentroidDocumen
 * **Absolute mode:** G90 in the header.
 * **Units:** G21 in the header. G20/G21 select how the job file is read and do not change the control's native units. The profile must record the native units.
 * **Inverse time (S4):** G93 with `F = 1.0 / block_time_min` on every simultaneous rotary block. G94 restores mm/min on 3-axis blocks.
-* **Tool and cycles (S1):** M6, G43/H, M3/M4/M5, M7/M8/M9, G80–G85, G98/G99 are all in the mill manual's G-code table. Tool-change block syntax (the T word and the M6 order) is not yet checked against a sample.
+* **Tool and cycles (S1):** M6, G43/H, M3/M4/M5, M7/M8/M9, G80–G85, G98/G99 are all in the mill manual's G-code table. Tool change (`T<n> M6`) and the G81/G83 word syntax (R, Q, G98, G80) are verified against the manual's examples.
 
 ---
 
@@ -447,7 +454,7 @@ Checked against the local Centroid documentation in `~/Developer/CentroidDocumen
 * **F3 — Rejections:** a 3D operation; an unsupported cycle; an unknown `toolId`; a duplicate tool `number`; a setup rotated about Y; an arc with mismatched radius; retract below stock top; `z_transition` above `z_max_mm`; a non-orthonormal WCS; a commanded angle outside travel.
 
 ### 11.2 Golden test (F1)
-* **Reference:** a hand-written `.nc` for F1, checked line by line against the Centroid CNC12 mill manual and reviewed by the owner.
+* **Reference:** a hand-written `.nc` for F1 at `craftcam/testdata/f1/F1-golden.nc`, with the fixture definition in `F1.md`. Checked against the Centroid CNC12 mill manual. Arc radii and sweeps were checked mechanically (12 arcs, no failures). Owner reviewed and accepted.
 * **Comparison:** parse the reference and the output into motion segments (position, feed, modal G-code state).
 * **Allowed differences:** header and footer text; G80 placement after cycles; tool-change block placement; arc format (I/J/K versus R, if the reference uses one and the output uses the other).
 
@@ -472,10 +479,10 @@ Every 3+1 program is dry-run on the machine (air cut, spindle off, or stock remo
 ## 12. Implementation Milestones
 
 **M0 — Feasibility spike**
-* Pin an OCCT binding (`cadrum` or `opencascade-rs`). Build on macOS, load and tessellate one STEP file.
-* Confirm SolidCraft `file.export_step` with `face_names`: names are stable after a parameter change.
-* Tauri v2 scaffold delivers one mesh over binary IPC.
-* Hand-write the golden `.nc` for F1 against the Centroid mill manual.
+* **Done:** OCCT binding pinned (`cadrum` 0.9.3). Builds on macOS. Loads and tessellates a STEP file. 8 geometry tests pass, including exact volume and a SolidCraft AP242 fixture.
+* **Done:** SolidCraft `file.export_step` with `face_names` exports and reads back. The cylinder face names `F2:side` and `F3:side` are unchanged after H 20 → 24 mm, and the geometry follows. Planar face names were not checked.
+* **Done (owner confirmed):** the Tauri v2 + Vue scaffold builds and `tauri dev` launches. It sends one mesh over binary IPC and draws it, and the on-screen PASS panel is confirmed.
+* **Done (owner reviewed):** the hand-written golden `.nc` for F1 (`craftcam/testdata/f1/`).
 * OD-2, OD-8, and OD-9 are resolved (Section 14).
 
 **M1 — Stage 1**
@@ -507,7 +514,6 @@ Every 3+1 program is dry-run on the machine (air cut, spindle off, or stock remo
 | **OD-3** | Live SolidCraft sync on macOS | Owner answer: STEP file only for now. Live sync is deferred until its transport is chosen. The `SolidCraftLive` implementation is blocked on this. |
 | **OD-10** | Lathe turning and threading scope | Open. Default: deferred. Milling is the current focus. Lathe rules, Centroid lathe codes (G95/G96/G97), and G76 are unverified against lathe documentation. |
 | **G18 arc sense** | Direction of G2/G3 in the ZX plane | Open. The Centroid manual notes that G2 in G18 runs counter-clockwise in XZ. Test before any non-XY arc is emitted (Section 14.3). |
-| **Tool-change syntax** | T word and M6 block order | Open. Check against a sample program before M1. |
 | **OD-11** | Tool-setup sync with controller tool tables | Parked. Not scheduled. Evaluate after the S1 golden test. Samples in `Scrapbook/`; see Section 15. |
 
 ### 13.2 Answered (2026-12-11)
@@ -540,6 +546,7 @@ Every 3+1 program is dry-run on the machine (air cut, spindle off, or stock remo
 | **D-11** | CraftCAM has no runtime, API, file-format, or post-processor dependency on Autodesk Fusion. |
 | **D-12** | The S1 dialect is Centroid CNC12. Arcs are emitted as incremental I, J, K only. |
 | **D-13** | All controller flavours are Rhai scripts, from S1. The Rust core emits neutral motion blocks and does not format G-code. |
+| **D-14** | The OCCT binding is `cadrum` 0.9.3, with a pinned crate version and prebuilt OCCT. |
 
 ---
 
@@ -572,7 +579,7 @@ Sources: `CentroidDocumentation_MD/GandMcodes_md/GandMcodes.md` and `CentroidDoc
 * **Lathe codes (OD-10):** G95, G96, and G97 do not appear in any local Centroid document. Lathe is deferred.
 * **G76:** the mill manual lists G76 as Fine Bore (canned cycle), not threading. Threading is deferred with lathe (OD-10). G76 is not emitted in S1–S4.
 * **G18 arc sense:** the manual notes that G2 in G18 moves counter-clockwise in the XZ plane. The `cw` flag mapping for any non-XY arc must follow this note. Test it before any non-XY arc is emitted.
-* **Tool-change syntax:** the T word and the M6 block order are not checked against a sample program.
+* **Tool-change syntax:** verified (`T<n> M6`, GandMcodes §M06 and the 5.42+ manual's tool-change example).
 
 ### 14.4 `cavalier_contours` arc limit (docs.rs 0.7.0, checked)
 * Bulge `tan(θ/4)` is limited to [−1, 1], i.e. at most 180° per segment. The 0.7.0 docs list this as a known limitation. The documented workaround is to chain segments.

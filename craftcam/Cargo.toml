@@ -1,0 +1,7 @@
+[workspace]
+resolver = "2"
+members = ["crates/craftcam-geom", "src-tauri"]
+
+[workspace.package]
+edition = "2021"
+version = "0.0.1"

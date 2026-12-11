@@ -9,6 +9,48 @@
 
 ---
 
+## Entry 3 — 2026-12-11
+
+**Summary:** Started and mostly completed M0, the feasibility spike. The OCCT binding, the STEP round trip, the SolidCraft face-name check, the Tauri binary-IPC scaffold, and the hand-written F1 golden file are in place. The on-screen PASS check and the owner's review of the golden file are still pending.
+
+**Workspace (`craftcam/`)**
+* Created the Cargo workspace with `crates/craftcam-geom` and `src-tauri` (crate `craftcam-app`).
+* Frontend in `src/`: Vue 3 + TypeScript + Vite, with Three.js for the viewport.
+* `.gitignore` now excludes `craftcam/target/`, `craftcam/node_modules/`, `craftcam/dist/`, and `craftcam/src-tauri/gen/`.
+
+**OCCT binding**
+* Chose `cadrum` 0.9.3. Its prebuilt OCCT 8.0.2 downloads at build time, and the build took about 30 s on this Mac. `opencascade-rs` was not tried.
+* 8 geometry tests pass. They cover the exact volume of the test part, the STEP round trip, bounds, tessellation, the IPC mesh packing, and a read of the SolidCraft fixture.
+
+**SolidCraft**
+* Built the test part in SolidCraft (block 60 × 40 × 20, Ø6.6 through-hole, Ø10 boss): the volume matches the closed form to 1e-8.
+* Exported it with `face_names` and a design-hash stamp. The export is AP242, not AP214. The fixture is in `craftcam/testdata/m0_block_v1.step`.
+* Changed H from 20 to 24 mm: the cylinder face names `F2:side` and `F3:side` are unchanged, and the geometry follows. H was restored to 20 mm.
+* Planar face names were not checked. The SolidCraft session was headless (no app).
+
+**Tauri**
+* The host builds, and `tauri dev` launches the window. The app sends one packed mesh over binary IPC and draws it, with on-screen checks for bounds and index counts.
+* The on-screen PASS state was not seen: this session has no screen capture. Check the window.
+
+**Golden F1 (`craftcam/testdata/f1/`)**
+* `F1.md` defines the fixture. `F1-golden.nc` is hand-written: pocket with island, contour, and a drill group (G81 and G83), with one tool change.
+* A check script confirmed all 12 arcs: each has a consistent radius and sweeps at most 180°.
+* Cycle syntax (G81, G83, G98, G80) and the tool-change syntax were checked against the Centroid manual. The G0–G3 cycle-cancel rule was applied.
+
+**Spec (v3.5)**
+* Tool change is `T<number> M6`, not `M6 T<number>`. M6 stops the spindle and coolant, and moves Z home (manual). The emitter re-issues those words after M6.
+* STEP input includes AP242, which SolidCraft writes.
+* D-14 records the binding choice.
+
+**Open items at end of entry**
+* Confirmed by the owner: the Tauri window shows PASS, and the F1 golden file is accepted. The owner also accepted the prebuilt OCCT download from `cadrum`.
+* Planar face names in the SolidCraft export are not yet checked.
+* OD-3 (live SolidCraft sync transport) and OD-10 (lathe) are still deferred.
+* G18 arc sense: test before any non-XY arc is emitted.
+* The M0 work was committed at the owner's request (see git log).
+
+---
+
 ## Entry 2 — 2026-12-11
 
 **Summary:** Set Rhai as the post engine for all controller flavours from S1, added the `CLAUDE.md` working rules, and committed the spec, history, and rules files.

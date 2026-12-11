@@ -1,0 +1,7 @@
+[package]
+name = "craftcam-geom"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+cadrum = "0.9.3"

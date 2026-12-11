@@ -1,0 +1,11 @@
+[package]
+name = "craftcam-app"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+craftcam-geom = { version = "0.0.1", path = "../crates/craftcam-geom" }
+tauri = { version = "2", features = [] }
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }

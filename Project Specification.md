@@ -30,6 +30,11 @@
 **Revision notes (v3.3):**
 - Added Section 15, a parked tool-setup sync idea (OD-11), with a review of the three reference providers in `Scrapbook/`. Not scheduled. Nothing in S1–S4 depends on it.
 
+**Revision notes (v3.4):**
+- Rhai is the post engine for all controller flavours, from S1 (D-13). It is no longer tied to S4 or to 4th-axis work.
+- The Rust core emits neutral motion blocks. A Rhai script per flavour formats them.
+- Renamed the Centroid dialect script to `centroid.rhai` (Section 7.3).
+
 ---
 
 ## 1. Strategic Pivot & Rationale
@@ -54,10 +59,10 @@
 
 | Stage | Scope | Exit gate |
 |---|---|---|
-| **S1** | 3-axis milling. Operations: contour, pocket (contour-parallel offsets), drill. Native tool library. One built-in dialect (OD-2). G-code emitter with arcs. Viewport with toolpaths. STEP file import. | Golden test F1 passes (Section 11.2). |
+| **S1** | 3-axis milling. Operations: contour, pocket (contour-parallel offsets), drill. Native tool library. Rhai post engine with the Centroid CNC12 dialect script (OD-2). G-code emitter with arcs. Viewport with toolpaths. STEP file import. | Golden test F1 passes (Section 11.2). |
 | **S2** | Stock model (voxel heightfield, OD-4). Collision and holder checks. Cycle-time estimate. Full ingest validation. Retract and flute checks. SolidCraft live sync (OD-3). | F1 passes. Collision fixture passes. |
 | **S3** | 3+1 milling for setups rotated about machine X. Transition retracts. A-index emission. | F2 and F3 pass unit and fixture tests. Machine dry run passes (Section 11.4). |
-| **S4** | 4th-axis cylindrical wrapping (milling). Rhai user post-processors. | Per-feature fixture tests. |
+| **S4** | 4th-axis cylindrical wrapping (milling). | Per-feature fixture tests. |
 
 Lathe turning and threading are not staged. They are deferred until OD-10 is reopened.
 
@@ -83,7 +88,7 @@ craftcam/
 │   │                           #   2D offsets (cavalier_contours), pocket generation
 │   ├── craftcam-bridge/        # PartSource trait: STEP file import (S1), SolidCraft client (S2, OD-3)
 │   ├── craftcam-sim/           # Stock heightfield, collision and holder checks (S2, parry3d)
-│   └── craftcam-post/          # G-code emitter, built-in dialects (S1), Rhai user posts (S4)
+│   └── craftcam-post/          # Neutral motion-block emitter (Rust), Rhai post engine, dialect scripts (S1)
 ├── src-tauri/                  # Tauri v2 host, file dialogs, binary IPC mesh/toolpath streaming
 └── src/                        # Vue 3 + TypeScript + Pinia + Three.js frontend
     ├── styles/
@@ -326,7 +331,7 @@ Not in scope for S1–S4. When lathe is reopened, its rules are specified then. 
 ## 7. Post-Processing & G-code (`craftcam-post`)
 
 ### 7.1 Emitter [S1]
-* A built-in dialect (OD-2) provides the header, footer, and modal reset blocks.
+* The Rhai script for the active dialect (OD-2) provides the header, footer, and modal reset blocks. The Rust emitter core produces neutral motion blocks, and the script formats them as G-code (D-13). Other flavours, for example LinuxCNC and Mach4, are added as further scripts when they are scoped.
 * **Rapids:** CraftCAM emits G0 for its own rapid motions. The Fusion-era "rapid restoration" rule is removed (D-1).
 * **Rapid path geometry:** depends on the controller. The machine profile declares `g0_interpolation`:
   * `linear`: G0 is a straight line and may be emitted as a single move.
@@ -341,7 +346,7 @@ Not in scope for S1–S4. When lathe is reopened, its rules are specified then. 
 
 | Field | Purpose | Default |
 |---|---|---|
-| `dialect` | Built-in dialect (OD-2) | — |
+| `dialect` | Name of the Rhai dialect script (OD-2) | — |
 | `rapid_feed` | Machine max rapid, for cycle-time estimates | — |
 | `g0_interpolation` | `linear` \| `per_axis` (Section 7.1) | `per_axis` (conservative) |
 | `clearance_z` | Z used for `per_axis` rapids and rapid-plane checks | — |
@@ -358,7 +363,7 @@ Not in scope for S1–S4. When lathe is reopened, its rules are specified then. 
 | `grid_mm` | Stock heightfield resolution (S2) | `0.1` |
 | `allowed_op_types` | Operation types accepted, per stage | S1: `contour`, `pocket`, `drill` |
 
-### 7.3 Centroid CNC12 dialect (`centroid_cnc12.rhai`, S1)
+### 7.3 Centroid CNC12 dialect (`centroid.rhai`, S1)
 Checked against the local Centroid documentation in `~/Developer/CentroidDocumentation_MD` (Section 14.3).
 
 * **Planes:** G17 = XY (mill default), G18 = ZX, G19 = YZ. G18 is used only for non-XY arcs.
@@ -474,7 +479,7 @@ Every 3+1 program is dry-run on the machine (air cut, spindle off, or stock remo
 * OD-2, OD-8, and OD-9 are resolved (Section 14).
 
 **M1 — Stage 1**
-* Tool library, project file, contour, pocket (offsets), drill, G-code emitter for the Centroid dialect, viewport with toolpaths.
+* Tool library, project file, contour, pocket (offsets), drill, G-code emitter with the Rhai post engine and the Centroid dialect script, viewport with toolpaths.
 * Exit: F1 golden test passes (Section 11.2).
 * Windows build check at M1 exit (OD-7).
 
@@ -487,7 +492,7 @@ Every 3+1 program is dry-run on the machine (air cut, spindle off, or stock remo
 * Exit: F2 and F3 pass unit and fixture tests. F2 passes the machine dry run.
 
 **M4 — Stage 4**
-* 4th-axis cylindrical wrapping (milling), Rhai user posts.
+* 4th-axis cylindrical wrapping (milling).
 * Exit: per-feature fixtures.
 * Lathe is not in M4 (OD-10).
 
@@ -510,7 +515,7 @@ Every 3+1 program is dry-run on the machine (air cut, spindle off, or stock remo
 | ID | Question | Answer | Consequence in this spec |
 |---|---|---|---|
 | **OD-1** | Fusion's role | No Fusion dependency. | D-11. Golden references are hand-written. |
-| **OD-2** | Stage 1 controller dialect | Centroid CNC12. | Built-in dialect `centroid_cnc12` (Section 7.3). |
+| **OD-2** | Stage 1 controller dialect | Centroid CNC12. | Rhai dialect script `centroid.rhai` (Section 7.3). |
 | **OD-4** | Stock model and collision in S2 | Voxel heightfield, 0.1 mm grid. | Section 5.5. |
 | **OD-5** | Pocketing strategies in S1 | Contour-parallel only. | Section 5.2. Zig-zag and adaptive are deferred. |
 | **OD-6** | Geometry input in S1 | Explicit selection. | D-8. No feature recognition in S1. |
@@ -534,6 +539,7 @@ Every 3+1 program is dry-run on the machine (air cut, spindle off, or stock remo
 | **D-10** | Cycle time is CraftCAM's own estimate. The Fusion `estimatedTime` is not used. |
 | **D-11** | CraftCAM has no runtime, API, file-format, or post-processor dependency on Autodesk Fusion. |
 | **D-12** | The S1 dialect is Centroid CNC12. Arcs are emitted as incremental I, J, K only. |
+| **D-13** | All controller flavours are Rhai scripts, from S1. The Rust core emits neutral motion blocks and does not format G-code. |
 
 ---
 

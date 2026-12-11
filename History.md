@@ -9,6 +9,26 @@
 
 ---
 
+## Entry 2 — 2026-12-11
+
+**Summary:** Set Rhai as the post engine for all controller flavours from S1, added the `CLAUDE.md` working rules, and committed the spec, history, and rules files.
+
+**Spec (v3.4)**
+* Rhai covers all G-code flavours from S1 (D-13), not only 4th-axis work. The Rust core emits neutral motion blocks, and each flavour's Rhai script formats them.
+* The Centroid dialect script is `centroid.rhai` (Section 7.3). The `.rs` name in the request was read as `.rhai`, the Rhai script extension. Confirm this.
+* Stage map, crate layout, and milestones updated to match.
+
+**Project files**
+* Added `CLAUDE.md` at the project root with the project summary, sources of truth, scope rules, spec rules, and session workflow.
+* Committed the spec, history, and rules files together.
+
+**Open items**
+* Confirm the Rust-core / Rhai-script split matches the intended design.
+* Confirm the `centroid.rhai` file name.
+* Carried over from Entry 1: OD-3, OD-10, G18 arc sense, tool-change syntax, and the M0 items.
+
+---
+
 ## Entry 1 — 2026-12-11
 
 **Summary:** Reviewed and rewrote the CraftCAM spec from a Fusion add-in design to a standalone milling CAM design (v3 to v3.3). Checked the key technical and upstream facts, answered the open decisions, and parked a tool-setup sync idea for later evaluation.

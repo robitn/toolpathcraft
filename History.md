@@ -9,6 +9,76 @@
 
 ---
 
+## Entry 10 — 2026-12-11
+
+**Summary:** A Z-only rapid is now one move under `per_axis`, following the Centroid G0 convention. The F1 golden is updated to match. Spec v3.11 records the change as D-23. The golden comparison and all Rust tests pass.
+
+**Convention used**
+* Centroid's G0 description and the G28 note (`GandMcodes.md`) say Z moves separately: Z up first, then XY, then Z down last.
+* The CNC12 mill manual (10.7.1) says a rapid with a higher Z is raised first, then moved in XY, and a lower Z is moved in XY first, then plunged.
+* A move with no XY change has nothing to clear, so it is one Z move.
+
+**Changed**
+* `tpc-post` emitter: a `per_axis` rapid with no XY change emits one Z move. A rapid that changes XY keeps the three-move sequence. New test `per_axis_z_only_rapid_is_one_move`.
+* Golden (`F1-golden.nc`): the OP02 level change (same XY) is one `G0 Z5.000`. Its earlier two-move form is removed.
+* Spec: 7.1, the v3.11 revision note, and D-23 (the decided list). F1.md rapid rule.
+
+**Verified**
+* `cargo test --workspace`: `tpc-core` 42, `tpc-geom` 10, `tpc-post` 2 unit, `golden_f1` 2. All pass.
+
+**Open**
+* Under `per_axis`, a loop start at retract is still lifted to clearance first (D-18). The manual's order (Z up first) would let a single rapid do that. Keep the clearance hop as a conservative choice, or switch to the controller's order? Owner to decide.
+* Golden review: owner-reviewed by a non-expert only (11.2).
+* Not verified: the Tauri app run and the `npm`/Vue build.
+* Nothing committed or pushed.
+
+---
+
+## Entry 9 — 2026-12-11
+
+**Summary:** Fixed the two planner defects found by the F1 golden comparison. `f1_matches_golden` now passes. The planner no longer emits a redundant retract before each XY rapid, and no longer emits M9 before M6 (D-17).
+
+**Fixed (`tpc-core::plan`)**
+* Redundant retract: the planner no longer emits a separate retract move before each loop's XY rapid. The rapid goes straight to the loop start at retract height. With `per_axis`, the emitter lifts to clearance first (spec 7.1). With `linear`, the planner emits the Z lift to retract first, so a diagonal G0 never runs low over the part. The loop end stays at cut depth. The last loop before a tool change or program end still goes to clearance.
+* M9 before M6: the tool-group start no longer emits `CoolantOff`. M6 stops coolant, and coolant is re-issued after the tool change (D-17).
+
+**Tests**
+* `tpc-core`: 42 pass (2 new). `no_coolant_off_before_tool_change` checks that only the program-end M9 is emitted. `linear_mode_lifts_before_any_xy_rapid` checks that no XY rapid starts from a cut in `linear` mode. The linear test fails when the lift is disabled, and passes when restored.
+* `tpc-geom`: 10 pass. `tpc-post`: 1 unit pass, 2 golden pass (`f1_plan_has_expected_structure`, `f1_matches_golden`).
+
+**Open**
+* Spec question (unchanged): under the literal per_axis rule, a Z-only rapid with no XY change becomes two moves (Z 25, then Z target). The golden follows the rule as written. Owner to confirm.
+* Golden review: owner-reviewed by a non-expert only (11.2).
+* Not verified: the Tauri app run and the `npm`/Vue build after these changes. `src-tauri` is a workspace member, so `cargo test --workspace` compiled it. It calls only `plan()`, whose signature is unchanged.
+* Nothing committed or pushed.
+
+---
+
+## Entry 8 — 2026-12-11
+
+**Summary:** Regenerated the F1 golden by hand from `F1.md` and spec 7.1, with the crescent loops (D-21), no M9 before M6 (D-17), and per-axis rapids (D-18). The golden is not copied from planner output. The live golden test still fails on two planner defects, which are not yet fixed.
+
+**Golden (`tpc/testdata/f1/F1-golden.nc`)**
+* One rapid per move, expanded as Z to clearance, XY at clearance, Z to target. Steps that do not change an axis are omitted.
+* Crescent loops for level 1 at each depth, written from the geometry in `F1.md`. Order per level: outer, island, crescent left, crescent right.
+* OP03 (G81) and OP04 (G83) split; no M9 before the drill's M6.
+
+**Verified**
+* A scratch copy of the planner output with the two defects below removed matches the golden segment for segment (temporary comparison, deleted).
+* `f1_plan_has_expected_structure` passes. `f1_matches_golden` fails on the live planner output at segment 5 (output 116 segments, golden 98).
+
+**Planner defects (not fixed; see spec 11.2)**
+* The planner emits a retract move (`G0 Z5`) before each clearance move. Every XY rapid is preceded by a redundant up-and-down pair: 18 lines in F1.
+* The planner emits `M9` before `T2 M6`. D-17 rules this out.
+
+**Open**
+* Fix the two planner defects, or decide otherwise. Both are planner changes, so they wait for the owner's go-ahead.
+* Spec question: under the literal per_axis rule, a Z-only rapid (for example, Z −2 to retract 5 with no XY change) becomes two moves (Z 25, then Z 5). The golden follows the rule as written. Owner to confirm.
+* Golden review: owner-reviewed by a non-expert only (11.2). A CNC-experienced review is still needed.
+* Nothing committed or pushed.
+
+---
+
 ## Entry 7 — 2026-12-11
 
 **Summary:** Reworked the M1 code to spec Section 4.4: operations carry a `strategy` block with declared parameters, four-layer defaults, validation, and unknown-key preservation at every level. F1 is now one G81 and one G83 operation (OP03, OP04). The code is not committed. The golden test still fails, as expected, and the operation dialog is not started.

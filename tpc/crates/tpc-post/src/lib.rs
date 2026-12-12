@@ -129,6 +129,12 @@ impl<'a> Emitter<'a> {
                 if !xy_changed && !z_changed {
                     return Ok(());
                 }
+                // A move with no XY change has nothing to clear: it is one Z move.
+                // Centroid's G0 description (GandMcodes, G00 and the G28 note) and
+                // the CNC12 mill manual (10.7.1) treat Z as its own move.
+                if !xy_changed {
+                    return self.rapid_words([f64::NAN, f64::NAN, target[2]]);
+                }
                 // Spec 7.1: Z to clearance, then XY at clearance, then Z to target.
                 if self.pos[2].is_nan() || (self.pos[2] - clear).abs() > TOL {
                     self.rapid_words([f64::NAN, f64::NAN, clear])?;
@@ -313,6 +319,39 @@ mod tests {
                 "G0 Z5.000",
                 "G0 Z25.000",
                 "G0 X10.000",
+                "G0 Z5.000",
+            ]
+        );
+    }
+    #[test]
+    fn per_axis_z_only_rapid_is_one_move() {
+        // No XY change means nothing to clear, so the move is a single Z move
+        // (Centroid G0 convention; see the emitter comment).
+        let profile = MachineProfile {
+            dialect: "centroid.rhai".into(),
+            g0_interpolation: G0Interpolation::PerAxis,
+            clearance_z: Some(25.0),
+            z_max_mm: None,
+            rapid_feed: None,
+            units: "mm".into(),
+            allowed_strategies: tpc_core::strategy::s1_strategy_ids(),
+            extra: Default::default(),
+        };
+        let events = vec![
+            Event::ProgramStart { clearance_z: 25.0 },
+            rapid(0.0, 0.0, 5.0),
+            rapid(0.0, 0.0, -2.0),
+            rapid(0.0, 0.0, 5.0),
+        ];
+        let lines = emit(&events, &profile, &Dialect::centroid_cnc12()).unwrap();
+        assert_eq!(
+            lines,
+            vec![
+                "G21 G90 G17 G94",
+                "G0 Z25.000",
+                "G0 X0.000 Y0.000",
+                "G0 Z5.000",
+                "G0 Z-2.000",
                 "G0 Z5.000",
             ]
         );

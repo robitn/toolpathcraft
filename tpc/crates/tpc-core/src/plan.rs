@@ -2,11 +2,15 @@
 //!
 //! Rules that shape the output, checked against the F1 golden program:
 //! * Program starts at clearance Z. Each tool group starts with a Z move to
-//!   clearance if needed, then the tool change, the spindle, and coolant.
-//! * An operation starts at retract height. Each pocket or contour loop: rapid
-//!   XY at retract, plunge at feed Z, cut at feed XY, rapid back to retract.
-//!   The last loop goes to clearance when the next operation changes tool or
-//!   the program ends.
+//!   clearance if needed, then the tool change, the spindle, and coolant. M6
+//!   stops the spindle and coolant, so no M9 is emitted before it (D-17).
+//! * Each pocket or contour loop: rapid to its start at retract height, plunge
+//!   at feed Z, cut at feed XY. The loop end stays at cut depth. The next rapid
+//!   lifts it. The last loop goes to clearance when the next operation changes
+//!   tool or the program ends.
+//! * Lifting before an XY rapid depends on `g0_interpolation`. With `per_axis`
+//!   the emitter raises to clearance first (spec 7.1). With `linear` the planner
+//!   emits the Z lift to retract first, so a diagonal G0 never runs low.
 //! * Drill: rapid XY at clearance, cycle, G80, rapid to clearance.
 //!
 //! The planner reads typed settings (`strategy::OpSettings`) built from each
@@ -14,6 +18,7 @@
 
 use crate::ir::*;
 use crate::project::{settings_for, Geometry, Operation, Project, Setup};
+use crate::profile::G0Interpolation;
 use crate::strategy::{Coolant, Kind, OpSettings};
 use crate::tool::{Tool, ToolKind, ToolLibrary};
 use tpc_geom::offset::{closed_pline, loop_segments, offset_outward, pocket_levels, Pline, Seg2};
@@ -74,7 +79,7 @@ pub fn plan(project: &Project, tools: &ToolLibrary) -> Result<Vec<Event>, String
         return Err("all operations must share one clearance Z in M1".into());
     }
 
-    let mut p = Planner::new(clearance);
+    let mut p = Planner::new(clearance, profile.g0_interpolation == G0Interpolation::PerAxis);
     p.ev.push(Event::ProgramStart { clearance_z: clearance });
 
     for (i, (op, setup, tool, s)) in planned.iter().enumerate() {
@@ -93,15 +98,14 @@ pub fn plan(project: &Project, tools: &ToolLibrary) -> Result<Vec<Event>, String
         let next_same_tool = planned.get(i + 1).map_or(false, |n| n.0.tool_id == op.tool_id);
         let coolant_on = s.coolant == Coolant::Flood;
 
-        // Tool group start: clearance, coolant off, tool change, spindle, coolant on.
+        // Tool group start: clearance, tool change, spindle, coolant on.
+        // M6 stops the spindle and coolant (GandMcodes 6), so no M9 is emitted
+        // before it (D-17). Coolant is re-issued below.
         if p.tool.as_deref() != Some(tool.id.as_str()) {
             if p.pos[2] != clearance {
                 p.rapid(&setup.id, &op.id, [UNDEFINED, UNDEFINED, clearance])?;
             }
-            if p.coolant_on {
-                p.ev.push(Event::CoolantOff);
-                p.coolant_on = false;
-            }
+            p.coolant_on = false;
             p.ev.push(Event::ToolChange { number: tool.number });
             p.tool = Some(tool.id.clone());
             p.ev.push(Event::SpindleOn { rpm: s.spindle_rpm });
@@ -124,18 +128,13 @@ pub fn plan(project: &Project, tools: &ToolLibrary) -> Result<Vec<Event>, String
                     return Err(format!("operation '{}': lead-in is not in M1", op.id));
                 }
                 let (loops, depths) = loops_for_op(op, s, tool)?;
-                // Operation start: move to retract height.
-                if p.pos[2] != retract {
-                    p.rapid(&setup.id, &op.id, [UNDEFINED, UNDEFINED, retract])?;
-                }
                 let n_loops = loops.len();
                 for (di, &z) in depths.iter().enumerate() {
                     for (li, lp) in loops.iter().enumerate() {
                         let is_last = di + 1 == depths.len() && li + 1 == n_loops;
-                        let end_z = if is_last && !next_same_tool { op_clearance } else { retract };
                         let (start, segs) = loop_segments(lp)?;
                         let s_xy = [start[0], start[1]];
-                        p.rapid(&setup.id, &op.id, [s_xy[0], s_xy[1], retract])?;
+                        p.rapid_to_retract(&setup.id, &op.id, s_xy, retract)?;
                         p.cut(&setup.id, &op.id, Motion::Linear, [s_xy[0], s_xy[1], z], s.feed_z)?;
                         for seg in segs {
                             match seg {
@@ -154,7 +153,9 @@ pub fn plan(project: &Project, tools: &ToolLibrary) -> Result<Vec<Event>, String
                                 }
                             }
                         }
-                        p.rapid(&setup.id, &op.id, [s_xy[0], s_xy[1], end_z])?;
+                        if is_last && !next_same_tool {
+                            p.rapid(&setup.id, &op.id, [s_xy[0], s_xy[1], op_clearance])?;
+                        }
                     }
                 }
             }
@@ -311,10 +312,13 @@ struct Planner {
     rpm: Option<f64>,
     coolant_on: bool,
     feed: f64,
+    /// True when the profile uses `per_axis` G0. The emitter then lifts to
+    /// clearance before any XY rapid.
+    per_axis: bool,
 }
 
 impl Planner {
-    fn new(clearance: f64) -> Self {
+    fn new(clearance: f64, per_axis: bool) -> Self {
         Planner {
             ev: Vec::new(),
             pos: [UNDEFINED, UNDEFINED, clearance],
@@ -322,12 +326,24 @@ impl Planner {
             rpm: None,
             coolant_on: false,
             feed: 0.0,
+            per_axis,
         }
     }
 
     fn rapid(&mut self, setup: &str, op: &str, pos: [f64; 3]) -> Result<(), String> {
         let feed = self.feed;
         self.point(setup, op, Motion::Rapid, pos, feed)
+    }
+
+    /// Rapid to a loop start at retract height. With `linear` G0 the Z lift
+    /// comes first, at the current XY, so a diagonal move never runs low over
+    /// the part. With `per_axis` the emitter does the lift, so no separate
+    /// retract move is needed (it would only add an up-and-down pair).
+    fn rapid_to_retract(&mut self, setup: &str, op: &str, xy: [f64; 2], retract: f64) -> Result<(), String> {
+        if !self.per_axis && (self.pos[2] - retract).abs() > TOL {
+            self.rapid(setup, op, [UNDEFINED, UNDEFINED, retract])?;
+        }
+        self.rapid(setup, op, [xy[0], xy[1], retract])
     }
 
     fn cut(&mut self, setup: &str, op: &str, motion: Motion, pos: [f64; 3], feed: f64) -> Result<(), String> {
@@ -480,5 +496,40 @@ mod tests {
         let mm = lib.validated_mm().unwrap();
         assert!((mm.tools[0].diameter - 6.35).abs() < 1e-9);
         assert_eq!(mm.units, "mm");
+    }
+    #[test]
+    fn no_coolant_off_before_tool_change() {
+        // M6 stops spindle and coolant, so no M9 is emitted before it (D-17).
+        let (p, t) = f1();
+        let ev = plan(&p, &t).unwrap();
+        let coolant_offs = ev.iter().filter(|e| matches!(e, Event::CoolantOff)).count();
+        assert_eq!(coolant_offs, 1, "only the program-end M9");
+        for (i, e) in ev.iter().enumerate() {
+            if matches!(e, Event::ToolChange { .. }) && i > 0 {
+                assert!(!matches!(ev[i - 1], Event::CoolantOff), "M9 directly before the tool change");
+            }
+        }
+    }
+
+    #[test]
+    fn linear_mode_lifts_before_any_xy_rapid() {
+        // With linear G0 the planner lifts to retract first, so no rapid that
+        // moves XY starts straight from a cut. A Z-only lift at the same XY is fine.
+        let (mut p, t) = f1();
+        p.machine.snapshot.g0_interpolation = crate::profile::G0Interpolation::Linear;
+        let ev = plan(&p, &t).unwrap();
+        let mut prev: Option<&ClPoint> = None;
+        for e in &ev {
+            if let Event::Point(pt) = e {
+                if let Some(a) = prev {
+                    let xy_moves = !pt.pos[0].is_nan()
+                        && ((pt.pos[0] - a.pos[0]).abs() > TOL || (pt.pos[1] - a.pos[1]).abs() > TOL);
+                    let xy_rapid = matches!(pt.motion, Motion::Rapid) && xy_moves;
+                    let from_cut = matches!(a.motion, Motion::Linear | Motion::Arc { .. });
+                    assert!(!(xy_rapid && from_cut), "XY rapid to {:?} starts from a cut at {:?}", pt.pos, a.pos);
+                }
+                prev = Some(pt);
+            }
+        }
     }
 }

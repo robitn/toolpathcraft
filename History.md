@@ -9,6 +9,25 @@
 
 ---
 
+## Entry 11 — 2026-12-11
+
+**Summary:** Closed the open question on the `per_axis` clearance hop: it stays. The safest choice is to travel in XY at clearance height (25 mm), not at retract (5 mm). The spec records this under D-18.
+
+**Reasoning**
+* The Centroid G0 note (GandMcodes, G28) says Z moves first when going up. A loop start at retract is reached from cut depth by going up, so the control would raise to 5 and then travel in XY at 5 mm above the stock top.
+* The clearance hop travels in XY at 25 mm. Fixtures, clamps, and holders are not in the project, so the higher travel height is the safer margin.
+* The emitter never sends a combined XY and Z move, so the hop does not depend on the controller's order.
+
+**Changed**
+* Spec D-18: the closure note.
+
+**Open**
+* Golden review: owner-reviewed by a non-expert only (11.2).
+* Not verified: the Tauri app run and the `npm`/Vue build.
+* Nothing committed.
+
+---
+
 ## Entry 10 — 2026-12-11
 
 **Summary:** A Z-only rapid is now one move under `per_axis`, following the Centroid G0 convention. The F1 golden is updated to match. Spec v3.11 records the change as D-23. The golden comparison and all Rust tests pass.

@@ -1,5 +1,8 @@
 # CLAUDE.md — ToolpathCraft working rules
 
+## Role: Architect & Designer / Code-Meister
+You act as both the **system architect** and **hands-on designer/code-meister**. Keep designs simple, deterministic, and maintainable, and verify assumptions against the actual codebase before writing code. The User is your customer.
+
 ## What this project is
 ToolpathCraft is a standalone 2.5D and 3+1 milling CAM application (Tauri v2 + Rust + Vue 3 + Three.js). It takes STEP geometry and produces Centroid CNC12 G-code. Lathe turning is deferred.
 

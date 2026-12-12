@@ -9,6 +9,78 @@
 
 ---
 
+## Entry 6 — 2026-12-11
+
+**Summary:** Owner chose persistence option A (CAM data stays in `project.tpc.json` beside the part). Drafted spec v3.8 for the operation model: strategy parameters declared per strategy, dialogs generated from those declarations, four-layer defaults, and unknown keys preserved. The M1 code is not reworked and is not committed.
+
+**Decided**
+* D-16: `project.tpc.json` beside the part is the only store for CAM data. No SolidCraft `.sc` plugin route.
+
+**Spec v3.8 (draft)**
+* Section 4.4: operations carry a `strategy` block (id, schemaVersion, parameters). Parameter declarations, types, named rules, visibility, and the S1 strategy and group tables.
+* Section 4.4: defaults from four layers (built-in, user preset, project defaults, operation). Each operation stores its resolved values.
+* Section 4.4: unknown keys are preserved on save. A higher `schemaVersion` is rejected. A bad value is rejected on load.
+* Section 4.5: example updated to the new shape. Stock top is now 10 mm, so the 15 mm retract is at or above it (D-3). The v3.7 example had a retract below its stock top.
+* Sections 6.1, 6.2, 7.2, 8.4, 11.1 (F3), 11.2, 11.3, 12: updated to match.
+* Section 11.2: the golden is recorded as owner-reviewed by a non-expert, not expert-validated.
+
+**Decided by the architect (owner may override)**
+* D-17: M6 stops the spindle and coolant (GandMcodes §M06). No separate M9 before M6. Spindle and coolant are re-issued after M6. Raised by the owner: the golden's M9 before M6 is redundant.
+* D-18: the CNC12 profile uses `per_axis` rapids. The G28 note in GandMcodes says the control moves Z separately (Z up first, Z down last). The emitter does not rely on that order. The F1 golden's single-move rapids change to match.
+* D-19: operation model (OD-12 proposal), with ranges as initial values.
+* D-20: S1 pocketing is contour-parallel only. Adaptive and trochoidal clearing come in S2 (OD-13 proposal).
+
+* Spec v3.10, owner direction (D-22): the tool library, machine profiles, presets, UI settings, and the future workholding library live in the OS user folder. macOS `~/Library/Application Support/ToolpathCraft/`, Windows `%APPDATA%\ToolpathCraft\` (unverified). A project keeps snapshots of the tools and machine profile it uses. The folder name is set explicitly: Tauri's default app data path uses the bundle identifier `app.tpc.desktop` (checked in the Tauri 2.13 source, not tested).
+* "Scope" in the wishlist entries meant which content a library holds and whom it serves. Now open as OD-16 (workholding) and OD-17 (MCP server).
+* M1 rework, part 1 (uncommitted): `tpc-core::userdir` resolves the user folder (`TPC_USER_DIR` overrides it), seeds the CNC12 profile and an empty tool library, and loads profiles, the library, settings, and UI state. `Project` now carries `tools` and `machine` copies, and `load_project` reads only the project file. The app host loads the user folder at startup and restores and saves the window rectangle. The F1 project was converted to the snapshot shape, and the profile now uses `per_axis` (D-18). Tests: `tpc-core` 21 pass. The golden fails on the expected per-axis split, not on a new fault.
+* `.gitignore` expanded: OS files (`Thumbs.db`, `desktop.ini`, `._*`), editor folders, root `target/`, npm and Vite logs, `*.local`, secrets (`.env*`, `*.pem`, `*.key`, `credentials.json`, `.claude/settings.local.json`), and `*.tmp`. Your `WishList.md` and `Claude.md` lines are kept.
+* Not verified: window restore and save-on-close (the app started, but no window was moved or closed). Startup errors show only in the terminal.
+* Not done in M1 rework: the strategy model and unknown-key preservation in the project (Section 4.4), and the operation dialog. The F1 testdata `profiles/` folder was deleted on the owner's confirmation. The shipped profile is `tpc/resources/profiles/centroid-cnc12.json`. The F1 `tool-library.json` is kept as the source for the snapshot test.
+* Spec v3.9: the four wishlist items are placed in the sections they belong to, marked "wish, unscheduled": rest machining (5.2), workholding library (5.5), UI settings and menus (8.5), MCP server (9.4). `WishList.md` is left in place.
+* D-21 (resolves OD-14, architect's decision on the owner's instruction): the F1 crescent loops are kept and cut. A stdlib coverage check (`/tmp/od14/check.py`, scratch) shows the golden's loops leave 4.44 mm² of inner slivers per level, and 0.00 mm² once the crescents are added. The narrow-loop reject is removed. Self-intersection stays a reject. Sharp-corner residual (about 7.7 mm² per level) becomes a warning.
+* `F1.md` corrected: level 1 is not empty. Its crescents are narrower than the tool, with a maximum radial width of 2.24 mm at the rectangle corners.
+
+**Open (owner to decide)**
+* None from OD-14. The corner residual warning and the golden regeneration are the next implementation steps under D-21, D-17 and D-18.
+
+**Not done**
+* M1 code in `tpc/` is unchanged and uncommitted. It has fixed operation fields and drops unknown keys. It needs rework to Sections 4.4 and 4.5 before any commit.
+* The F1 profile (`g0_interpolation: linear`) and the golden (separate M9 before M6, single-move rapids, no crescent blocks) need changing under D-17, D-18 and D-21. The golden is not regenerated yet. Its crescent blocks are to be written by hand from `F1.md`.
+* No commit or push.
+* M2 has not started.
+
+---
+
+## Entry 5 — 2026-12-11
+
+**Summary:** Built M1 (Stage 1) except its exit test. The F1 program now comes out of the project file, through the planner, the emitter, and the Centroid Rhai dialect. It matches the hand-written golden segment for segment, except for four pocket loops that the golden does not have. M1 exit is not met until the owner decides three points below. M2 has not started.
+
+**Built**
+* `tpc-geom`: 2D offsets via `cavalier_contours` 0.7.0 (pinned). Pocket levels use boolean ops for islands. Contour offset.
+* `tpc-core`: cutter-location IR and event stream. Tool library with validation (duplicate ids and numbers, numbers at least 1, inch conversion). Machine profile. Project file loader. Planner with the reject rules that apply to S1. Preview segments for the viewport.
+* `tpc-post`: emitter with modal state, which writes only changed axes, and `per_axis` rapids (spec 7.1). Centroid dialect `centroid.rhai`, run by Rhai 1.27.0.
+* `tpc-app`: `get_f1_gcode` and `get_f1_toolpaths`. The F1 project is read from `testdata/f1` (a development path; no file picker yet).
+* Viewport: toolpath lines, G-code panel, and four checks (two tool changes, bounds, cut segments, rapid segments).
+* `testdata/f1`: `project.tpc.json`, `tool-library.json`, `profiles/centroid-cnc12.json` (`g0_interpolation` set to `linear`, see below). Tool lengths other than diameter are placeholders and do not affect the output.
+
+**Checks**
+* `cargo test --workspace`: 23 pass. Planner reject tests (12), offset tests (2), per-axis rapid test (1), tool and geometry tests, and the F1 structure test. One fails: `f1_matches_golden`.
+* `f1_matches_golden`: the output matches the golden segment for segment up to segment 18. The difference is four crescent loops, two per level at Z-2 and Z-4 (32 segments). A scratch test with those blocks removed matched the golden exactly. The scratch test was deleted.
+* `npm run build` (`vue-tsc` and Vite): pass.
+* `tauri dev`: the window title reads "ToolpathCraft · M1 (F1)" and the status is PASS. Checked by screenshot.
+* Not done: the Windows build check (OD-7) at M1 exit.
+
+**Owner decisions needed**
+1. **Narrow pocket loops.** F1.md says the next offset level is empty, using a 5.4 mm island offset. That arithmetic is wrong. Level 1 has the outer loop at 5.4 mm and the island at 8.4 mm radius, and they overlap. The result is two crescent loops per level, about 4.4 mm² of material per level that the golden leaves uncut. Spec 6.1 rejects loops narrower than one tool diameter, which would reject F1. The build keeps the loops (recommended: the tool can reach them). Options: keep the loops and regenerate the golden for those blocks; or drop narrow loops, as the golden does, and accept the residual. The spec and F1.md need a revision either way.
+2. **Rapid form.** Spec 7.1 `per_axis` is the default. The golden writes single G0 moves, which only `linear` produces. The F1 profile is set to `linear` to match the golden. Confirm that choice, or change the golden.
+3. **Coolant off before tool change.** The golden emits M9 before `T<n> M6`. The spec does not say so. The build does the same. Add it to spec 7.1 if confirmed.
+
+**Open**
+* Not committed. The M1 changes are unstaged in `tpc/`, with new crates `tpc-core` and `tpc-post`.
+* The spec has no revision yet. Decision 1 changes spec 5.2 and 6.1.
+* `meshCodec.ts` (M0) is no longer imported. Left in place pending confirmation.
+* `WishList.md` at the repo root is untracked and is not part of this work.
+
 ## Entry 4 — 2026-12-11
 
 **Summary:** Renamed the project from CraftCAM to ToolpathCraft, alias `tpc`, because the name CraftCAM was already in use. The folder, crates, project file, and Tauri identifier are renamed to match. The rebuild passes in the new location. Entries 1 to 3 keep the old name, as they were written.

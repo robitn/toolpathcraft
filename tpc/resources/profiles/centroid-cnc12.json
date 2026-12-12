@@ -1,0 +1,6 @@
+{
+  "dialect": "centroid.rhai",
+  "g0_interpolation": "per_axis",
+  "clearance_z": 25.0,
+  "units": "mm"
+}

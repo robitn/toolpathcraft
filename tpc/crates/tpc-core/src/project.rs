@@ -1,0 +1,500 @@
+//! Project file (spec 4.4, 4.5, D-16, D-19, D-22): `project.tpc.json`, schemaVersion 1.
+//!
+//! Every struct keeps the keys it does not know (`extra`) and writes them back on save
+//! (spec 4.4). The tools and the machine profile are copies taken from the user folder
+//! (D-22), so loading a project reads only the project file.
+
+use crate::profile::MachineProfile;
+use crate::strategy::{self, Ctx, OpSettings, Params, Strategy, SCHEMA_VERSION};
+use crate::tool::{Tool, ToolLibrary};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::path::{Path, PathBuf};
+
+/// Keys this build does not declare. Kept in place and written back on save.
+pub type Extra = Map<String, Value>;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Project {
+    pub schema_version: u32,
+    pub units: String,
+    #[serde(default)]
+    pub source: Option<Source>,
+    /// Copies of the library tools the operations use (D-22). Full library entries.
+    #[serde(default)]
+    pub tools: Vec<Tool>,
+    /// The machine profile this project was built for (D-22).
+    pub machine: MachineSnapshot,
+    pub setups: Vec<Setup>,
+    /// Project layer of the defaults (spec 4.4): values by strategy id. Absent means none.
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub defaults: Extra,
+    pub operations: Vec<Operation>,
+    #[serde(flatten)]
+    pub extra: Extra,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Source {
+    pub kind: String,
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(flatten)]
+    pub extra: Extra,
+}
+
+/// A copy of a machine profile from the user folder, with the id it came from.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MachineSnapshot {
+    pub profile_id: String,
+    pub snapshot: MachineProfile,
+    #[serde(flatten)]
+    pub extra: Extra,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Setup {
+    pub id: String,
+    pub name: String,
+    pub wcs_slot: String,
+    pub wcs: Wcs,
+    pub stock_box: StockBox,
+    #[serde(flatten)]
+    pub extra: Extra,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Wcs {
+    pub origin: [f64; 3],
+    pub x: [f64; 3],
+    pub y: [f64; 3],
+    pub z: [f64; 3],
+    #[serde(flatten)]
+    pub extra: Extra,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StockBox {
+    pub min: [f64; 3],
+    pub max: [f64; 3],
+    #[serde(flatten)]
+    pub extra: Extra,
+}
+
+/// Closed loop: `vertices` are `[x, y, bulge]` in WCS, and each bulge applies to
+/// the segment that starts at that vertex.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Loop {
+    pub vertices: Vec<[f64; 3]>,
+    #[serde(flatten)]
+    pub extra: Extra,
+}
+
+/// A drill position. The cycle and peck come from the operation's parameters (spec 4.4).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DrillPoint {
+    pub x: f64,
+    pub y: f64,
+    #[serde(flatten)]
+    pub extra: Extra,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Geometry {
+    #[serde(default)]
+    pub outline: Option<Loop>,
+    #[serde(default)]
+    pub islands: Vec<Loop>,
+    #[serde(default)]
+    pub points: Vec<DrillPoint>,
+    /// Reserved: SolidCraft persistent face name (not supported in M1).
+    #[serde(default)]
+    pub face_name: Option<String>,
+    #[serde(flatten)]
+    pub extra: Extra,
+}
+
+/// The strategy block of an operation (spec 4.4). `parameters` holds the values the
+/// program uses, as stored in the file.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StrategyBlock {
+    pub id: String,
+    pub schema_version: u32,
+    pub parameters: Params,
+    #[serde(flatten)]
+    pub extra: Extra,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Operation {
+    pub id: String,
+    pub name: String,
+    pub setup_id: String,
+    pub tool_id: String,
+    pub geometry: Geometry,
+    pub strategy: StrategyBlock,
+    #[serde(flatten)]
+    pub extra: Extra,
+}
+
+/// A project with its referenced data checked and filled.
+#[derive(Debug, Clone)]
+pub struct LoadedProject {
+    pub dir: PathBuf,
+    pub project: Project,
+    pub tools: ToolLibrary,
+    pub profile: MachineProfile,
+    /// Warnings: filled defaults and keys the strategy does not declare (spec 6.2).
+    pub warnings: Vec<String>,
+}
+
+fn ctx_of(setup: &Setup, tool: &Tool) -> Ctx {
+    Ctx { stock_top: setup.stock_box.max[2], tool_diameter: tool.diameter }
+}
+
+/// The strategy declaration for an operation. Refuses an id the machine profile does not
+/// allow, and a schema version this build does not support.
+fn check_strategy(op_id: &str, id: &str, version: u32, profile: &MachineProfile) -> Result<&'static Strategy, String> {
+    let s = strategy::strategy(id).ok_or_else(|| format!("operation '{op_id}': unknown strategy '{id}'"))?;
+    if !profile.allowed_strategies.iter().any(|a| a == id) {
+        return Err(format!("operation '{op_id}': strategy '{id}' is not allowed by the machine profile"));
+    }
+    if version > SCHEMA_VERSION {
+        return Err(format!("operation '{op_id}': strategy '{id}' schemaVersion {version} is newer than this build"));
+    }
+    if version < SCHEMA_VERSION {
+        return Err(format!("operation '{op_id}': strategy '{id}' schemaVersion {version} has no migration yet"));
+    }
+    Ok(s)
+}
+
+/// Fill and validate one operation's parameters. Returns the filled keys.
+fn resolve_op(
+    op_id: &str,
+    s: &Strategy,
+    ctx: Ctx,
+    params: &mut Params,
+    project_defaults: Option<&Params>,
+    preset: Option<&Params>,
+) -> Result<Vec<String>, String> {
+    let filled = strategy::fill(s, ctx, params, project_defaults, preset)
+        .map_err(|e| format!("operation '{op_id}': {e}"))?;
+    strategy::validate(s, ctx, params).map_err(|e| format!("operation '{op_id}': {e}"))?;
+    Ok(filled)
+}
+
+/// Typed settings for one operation. Validates; does not fill. The planner uses this.
+pub fn settings_for(op: &Operation, setup: &Setup, tool: &Tool, profile: &MachineProfile) -> Result<OpSettings, String> {
+    let s = check_strategy(&op.id, &op.strategy.id, op.strategy.schema_version, profile)?;
+    let ctx = ctx_of(setup, tool);
+    strategy::validate(s, ctx, &op.strategy.parameters).map_err(|e| format!("operation '{}': {e}", op.id))?;
+    strategy::settings(s, &op.strategy.parameters).map_err(|e| format!("operation '{}': {e}", op.id))
+}
+
+impl Project {
+    /// Project-level defaults for one strategy (spec 4.4, layer 3).
+    pub fn defaults_for(&self, strategy_id: &str) -> Result<Option<&Params>, String> {
+        match self.defaults.get(strategy_id) {
+            None => Ok(None),
+            Some(v) => v
+                .as_object()
+                .map(Some)
+                .ok_or_else(|| format!("defaults for '{strategy_id}' must be an object")),
+        }
+    }
+
+    /// Replace `tools` with copies of the library entries that the operations use, in first-use
+    /// order. This is the explicit refresh (D-22). The library must already be validated in mm.
+    pub fn snapshot_tools(&mut self, library: &ToolLibrary) -> Result<(), String> {
+        let mut used: Vec<Tool> = Vec::new();
+        for op in &self.operations {
+            if used.iter().any(|t| t.id == op.tool_id) {
+                continue;
+            }
+            let t = library
+                .tools
+                .iter()
+                .find(|t| t.id == op.tool_id)
+                .ok_or_else(|| format!("operation {}: tool '{}' is not in the library", op.id, op.tool_id))?;
+            used.push(t.clone());
+        }
+        self.tools = used;
+        Ok(())
+    }
+
+    /// Replace `machine` with a copy of `profile` (D-22).
+    pub fn snapshot_machine(&mut self, profile_id: &str, profile: &MachineProfile) {
+        self.machine = MachineSnapshot { profile_id: profile_id.to_string(), snapshot: profile.clone(), extra: Map::new() };
+    }
+
+    /// Create an operation with every parameter resolved (spec 4.4). `explicit` holds the
+    /// values the user set. Missing values come from the project defaults, then `preset`,
+    /// then the built-in defaults. The result is validated.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_operation(
+        &self,
+        op_id: &str,
+        name: &str,
+        setup_id: &str,
+        tool_id: &str,
+        geometry: Geometry,
+        strategy_id: &str,
+        explicit: Params,
+        preset: Option<&Params>,
+    ) -> Result<Operation, String> {
+        let s = check_strategy(op_id, strategy_id, SCHEMA_VERSION, &self.machine.snapshot)?;
+        let setup = self
+            .setups
+            .iter()
+            .find(|x| x.id == setup_id)
+            .ok_or_else(|| format!("operation '{op_id}' references unknown setupId '{setup_id}'"))?;
+        let tool = self
+            .tools
+            .iter()
+            .find(|t| t.id == tool_id)
+            .ok_or_else(|| format!("operation '{op_id}' references unknown toolId '{tool_id}'"))?;
+        let mut params = explicit;
+        let project_defaults = self.defaults_for(strategy_id)?;
+        resolve_op(op_id, s, ctx_of(setup, tool), &mut params, project_defaults, preset)?;
+        Ok(Operation {
+            id: op_id.to_string(),
+            name: name.to_string(),
+            setup_id: setup_id.to_string(),
+            tool_id: tool_id.to_string(),
+            geometry,
+            strategy: StrategyBlock {
+                id: strategy_id.to_string(),
+                schema_version: SCHEMA_VERSION,
+                parameters: params,
+                extra: Map::new(),
+            },
+            extra: Map::new(),
+        })
+    }
+}
+
+fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Read a project file. The tools and machine profile come from the file's own copies (D-22),
+/// so the project needs nothing outside its folder and the user folder is not read here.
+///
+/// Missing parameters that have a built-in or project default are filled (and reported as
+/// warnings). Every declared value is then validated. Unknown keys are kept.
+pub fn load_project(path: &Path) -> Result<LoadedProject, String> {
+    let dir = path.parent().unwrap_or(Path::new(".")).to_path_buf();
+    let mut project: Project = read_json(path)?;
+    if project.schema_version > SCHEMA_VERSION {
+        return Err(format!("project schemaVersion {} is newer than this build", project.schema_version));
+    }
+    if project.schema_version < SCHEMA_VERSION {
+        return Err(format!("project schemaVersion {} has no migration yet", project.schema_version));
+    }
+    let tools = ToolLibrary { schema_version: 1, units: "mm".into(), tools: project.tools.clone(), extra: Map::new() }
+        .validated_mm()?;
+    let profile = project.machine.snapshot.clone();
+    let mut warnings = Vec::new();
+
+    // Project defaults: known strategy, object values, and values of the declared type.
+    for (sid, value) in &project.defaults {
+        let s = strategy::strategy(sid).ok_or_else(|| format!("defaults: unknown strategy '{sid}'"))?;
+        let obj = value.as_object().ok_or_else(|| format!("defaults for '{sid}' must be an object"))?;
+        for (k, v) in obj {
+            match s.decl(k) {
+                Some(d) => strategy::check_value(d, v).map_err(|e| format!("defaults for '{sid}': {e}"))?,
+                None => warnings.push(format!("defaults for '{sid}': key '{k}' is not declared; kept")),
+            }
+        }
+    }
+
+    let mut ops = std::mem::take(&mut project.operations);
+    for op in ops.iter_mut() {
+        let s = check_strategy(&op.id, &op.strategy.id, op.strategy.schema_version, &profile)?;
+        let setup = project
+            .setups
+            .iter()
+            .find(|x| x.id == op.setup_id)
+            .ok_or_else(|| format!("operation '{}' references unknown setupId '{}'", op.id, op.setup_id))?;
+        let tool = tools
+            .by_id(&op.tool_id)
+            .ok_or_else(|| format!("operation '{}' references unknown toolId '{}'", op.id, op.tool_id))?;
+        let project_defaults = project.defaults_for(s.id)?;
+        let filled = resolve_op(&op.id, s, ctx_of(setup, tool), &mut op.strategy.parameters, project_defaults, None)?;
+        for f in filled {
+            warnings.push(format!("operation '{}': {f} filled from defaults", op.id));
+        }
+        for k in strategy::unknown_keys(s, &op.strategy.parameters) {
+            warnings.push(format!("operation '{}': parameter '{k}' is not declared; kept", op.id));
+        }
+    }
+    project.operations = ops;
+
+    Ok(LoadedProject { dir, project, tools, profile, warnings })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn f1_dir() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/f1")
+    }
+
+    fn library() -> ToolLibrary {
+        let text = std::fs::read_to_string(f1_dir().join("tool-library.json")).unwrap();
+        serde_json::from_str::<ToolLibrary>(&text).unwrap().validated_mm().unwrap()
+    }
+
+    fn f1() -> LoadedProject {
+        load_project(&f1_dir().join("project.tpc.json")).unwrap()
+    }
+
+    #[test]
+    fn f1_loads_from_its_own_snapshots_alone() {
+        let lp = f1();
+        assert_eq!(lp.tools.tools.len(), 2);
+        assert_eq!(lp.profile.g0_interpolation, crate::profile::G0Interpolation::PerAxis);
+        assert_eq!(lp.project.machine.profile_id, "centroid-cnc12");
+        assert!(lp.warnings.is_empty(), "{:?}", lp.warnings);
+    }
+
+    #[test]
+    fn snapshot_copies_only_used_tools_in_first_use_order() {
+        let mut p = f1().project;
+        p.tools.clear();
+        p.snapshot_tools(&library()).unwrap();
+        let ids: Vec<&str> = p.tools.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, ["t1-6mm-flat", "t2-3p3-drill"]);
+    }
+
+    #[test]
+    fn snapshot_fails_for_a_tool_missing_from_the_library() {
+        let mut p = f1().project;
+        let empty = ToolLibrary { schema_version: 1, units: "mm".into(), tools: vec![], extra: Map::new() };
+        assert!(p.snapshot_tools(&empty).unwrap_err().contains("not in the library"));
+    }
+
+    #[test]
+    fn snapshot_machine_records_the_profile_id() {
+        let lp = f1();
+        let mut p = lp.project.clone();
+        p.snapshot_machine("other-machine", &lp.profile);
+        assert_eq!(p.machine.profile_id, "other-machine");
+        assert_eq!(p.machine.snapshot, lp.profile);
+    }
+
+    #[test]
+    fn unknown_keys_survive_a_round_trip_at_every_level() {
+        let text = std::fs::read_to_string(f1_dir().join("project.tpc.json")).unwrap();
+        let mut v: Value = serde_json::from_str(&text).unwrap();
+        v["futureProjectKey"] = Value::from(1);
+        v["operations"][0]["futureOpKey"] = Value::from("x");
+        v["operations"][0]["strategy"]["futureStrategyKey"] = Value::from(true);
+        v["operations"][0]["strategy"]["parameters"]["futureParam"] = Value::from(2.5);
+        v["operations"][0]["strategy"]["parameters"]["heights"]["futureHeight"] = Value::from(3);
+        v["setups"][0]["futureSetupKey"] = Value::from("s");
+        let p: Project = serde_json::from_value(v).unwrap();
+        let out = serde_json::to_value(&p).unwrap();
+        assert_eq!(out["futureProjectKey"], 1);
+        assert_eq!(out["operations"][0]["futureOpKey"], "x");
+        assert_eq!(out["operations"][0]["strategy"]["futureStrategyKey"], true);
+        assert_eq!(out["operations"][0]["strategy"]["parameters"]["futureParam"], 2.5);
+        assert_eq!(out["operations"][0]["strategy"]["parameters"]["heights"]["futureHeight"], 3);
+        assert_eq!(out["setups"][0]["futureSetupKey"], "s");
+    }
+
+    #[test]
+    fn unknown_parameter_is_kept_and_warned() {
+        let text = std::fs::read_to_string(f1_dir().join("project.tpc.json")).unwrap();
+        let mut v: Value = serde_json::from_str(&text).unwrap();
+        let dir = std::env::temp_dir().join(format!("tpc-unknown-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        v["operations"][0]["strategy"]["parameters"]["futureParam"] = Value::from(1);
+        let path = dir.join("project.tpc.json");
+        std::fs::write(&path, serde_json::to_string(&v).unwrap()).unwrap();
+        let lp = load_project(&path).unwrap();
+        assert!(lp.warnings.iter().any(|w| w.contains("futureParam")), "{:?}", lp.warnings);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn newer_schema_versions_are_refused() {
+        let text = std::fs::read_to_string(f1_dir().join("project.tpc.json")).unwrap();
+        let dir = std::env::temp_dir().join(format!("tpc-schema-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("project.tpc.json");
+
+        let mut v: Value = serde_json::from_str(&text).unwrap();
+        v["operations"][0]["strategy"]["schemaVersion"] = Value::from(2);
+        std::fs::write(&path, serde_json::to_string(&v).unwrap()).unwrap();
+        assert!(load_project(&path).unwrap_err().contains("newer than this build"));
+
+        let mut v: Value = serde_json::from_str(&text).unwrap();
+        v["schemaVersion"] = Value::from(2);
+        std::fs::write(&path, serde_json::to_string(&v).unwrap()).unwrap();
+        assert!(load_project(&path).unwrap_err().contains("newer than this build"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn new_operation_resolves_every_value_from_the_layers() {
+        let p = f1().project;
+        let preset = crate::strategy::Params::from_iter([("stepover".to_string(), Value::from(1.5))]);
+        let geometry = Geometry { outline: None, islands: vec![], points: vec![], face_name: None, extra: Map::new() };
+        let explicit = crate::strategy::Params::from_iter([
+            ("depthBottom".to_string(), Value::from(-4.0)),
+            ("stepdown".to_string(), Value::from(2.0)),
+            ("feedXY".to_string(), Value::from(1200.0)),
+            ("feedZ".to_string(), Value::from(400.0)),
+            ("spindleRpm".to_string(), Value::from(12000.0)),
+            ("coolant".to_string(), Value::from("flood")),
+            ("heights".to_string(), serde_json::json!({ "clearance": 25.0, "feed": 5.0 })),
+        ]);
+        let op = p
+            .new_operation("OP09", "Pocket 9", "S1", "t1-6mm-flat", geometry, "pocket.contour_parallel", explicit, Some(&preset))
+            .unwrap();
+        let params = &op.strategy.parameters;
+        assert_eq!(params["stepover"], 1.5, "preset fills stepover");
+        assert_eq!(params["depthTop"], 0.0, "stock top fills depthTop");
+        assert_eq!(params["stockToLeave"], 0.0, "built-in fills stockToLeave");
+        assert_eq!(params["heights"]["retract"], 5.0, "stock top + 5 fills retract");
+        assert_eq!(op.strategy.schema_version, 1);
+    }
+
+    #[test]
+    fn new_operation_rejects_a_bad_explicit_value() {
+        let p = f1().project;
+        let geometry = Geometry { outline: None, islands: vec![], points: vec![], face_name: None, extra: Map::new() };
+        let explicit = crate::strategy::Params::from_iter([
+            ("depthBottom".to_string(), Value::from(-4.0)),
+            ("stepdown".to_string(), Value::from(2.0)),
+            ("feedXY".to_string(), Value::from("fast")),
+            ("feedZ".to_string(), Value::from(400.0)),
+            ("spindleRpm".to_string(), Value::from(12000.0)),
+            ("coolant".to_string(), Value::from("flood")),
+            ("heights".to_string(), serde_json::json!({ "clearance": 25.0, "feed": 5.0 })),
+        ]);
+        let err = p
+            .new_operation("OP09", "x", "S1", "t1-6mm-flat", geometry, "pocket.contour_parallel", explicit, None)
+            .unwrap_err();
+        assert!(err.contains("feedXY"), "{err}");
+    }
+
+    #[test]
+    fn strategy_not_allowed_by_profile_is_refused() {
+        let p = f1().project;
+        let mut profile = p.machine.snapshot.clone();
+        profile.allowed_strategies = vec!["contour".into()];
+        let err = settings_for(&p.operations[0], &p.setups[0], &library().tools[0], &profile).unwrap_err();
+        assert!(err.contains("not allowed"), "{err}");
+    }
+}

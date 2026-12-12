@@ -1,0 +1,10 @@
+[package]
+name = "tpc-core"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+tpc-geom = { path = "../tpc-geom" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+dirs = "7"

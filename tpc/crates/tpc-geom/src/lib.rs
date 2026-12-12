@@ -4,6 +4,8 @@
 //! Tessellation output is for display only. It is never used for collision or
 //! gouge checks (spec Section 5.1).
 
+pub mod offset;
+
 use cadrum::{DVec3, Mesh, Solid, Step, Tessellation};
 use std::fs::File;
 use std::io::BufReader;

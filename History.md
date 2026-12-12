@@ -9,6 +9,41 @@
 
 ---
 
+## Entry 7 — 2026-12-11
+
+**Summary:** Reworked the M1 code to spec Section 4.4: operations carry a `strategy` block with declared parameters, four-layer defaults, validation, and unknown-key preservation at every level. F1 is now one G81 and one G83 operation (OP03, OP04). The code is not committed. The golden test still fails, as expected, and the operation dialog is not started.
+
+**Built (uncommitted, `tpc/`)**
+* `tpc-core::strategy`: parameter declarations for `contour`, `pocket.contour_parallel`, and `drill.cycle`, grouped as in 4.4. Named rules (`stockTop`, `stockTop + 5`, `toolDiameter`, `0.4 * toolDiameter`). Visibility, ranges, enums. Layer fill (project defaults, then preset, then built-in), validation, unknown-key reporting, and a typed `OpSettings` view for the planner.
+* `tpc-core::project`: `strategy` block on each operation, `tools` and `machine` snapshots, `new_operation` (resolves and validates through the layers), and `load_project` checks for strategy id, profile allow-list, and schema version. A newer or older `schemaVersion` is refused.
+* `tpc-core::userdir`: `load_preset` reads `presets/<id>.json`. The app does not call it yet.
+* `tpc-core::plan`: reads the typed settings. Lead-in other than `none` is rejected in M1.
+* `tpc-core::profile`: `allowed_strategies` (defaults to the S1 set).
+* `tpc/testdata/f1/project.tpc.json`: converted to the 4.4 and 4.5 shape. OP03 is G81 at (−26, 0), OP04 is G83 peck 2 at (26, 0), both on tool 2.
+* `tpc/testdata/f1/F1.md`: OP03 and OP04 split to match. The tool table and the tool-change note are updated.
+
+**Verified**
+* `cargo build --workspace`: clean.
+* `cargo test --workspace`: `tpc-core` 40 pass. `tpc-geom` 10 pass. `tpc-post` unit 1 pass. `golden_f1`: `f1_plan_has_expected_structure` pass. `f1_matches_golden` FAIL at segment 6 (116 planner segments against 57 in the golden). This is the expected difference from D-17, D-18 and D-21.
+
+**Not verified**
+* The app binary and the `npm`/Vue build were not run after this rework.
+* Window restore and save-on-close are still unverified.
+* The app reads its startup errors from the terminal only.
+
+**Decided**
+* None new. The split of F1 OP03 into two operations follows from the one-`cycle`-per-operation rule in 4.4. Both operations share tool 2, so there is still one tool change.
+
+**Open**
+* Regenerate `F1-golden.nc`: per-axis rapids, no M9 before M6, and hand-written crescent blocks from `F1.md`.
+* Operation dialog (8.4), preset writing (S2), and the startup error dialog.
+* Migrations: a lower `schemaVersion` is refused until one exists.
+* `.gitignore`: whether to remove the `Claude.md` line. It matches the tracked `CLAUDE.md` on this case-insensitive setup.
+* Commit: waiting for the owner's go-ahead. Nothing committed or pushed.
+* M2 not started.
+
+---
+
 ## Entry 6 — 2026-12-11
 
 **Summary:** Owner chose persistence option A (CAM data stays in `project.tpc.json` beside the part). Drafted spec v3.8 for the operation model: strategy parameters declared per strategy, dialogs generated from those declarations, four-layer defaults, and unknown keys preserved. The M1 code is not reworked and is not committed.

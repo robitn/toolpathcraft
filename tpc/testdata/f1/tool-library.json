@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "units": "mm",
+  "tools": [
+    {
+      "id": "t1-6mm-flat",
+      "number": 1,
+      "name": "6 mm flat endmill",
+      "type": "flat_endmill",
+      "diameter": 6.0,
+      "cornerRadius": 0.0,
+      "fluteLength": 18.0,
+      "shoulderLength": 12.0,
+      "overallLength": 50.0,
+      "shankDiameter": 6.0,
+      "holder": {
+        "gaugeLength": 38.1,
+        "segments": [ { "height": 17.46, "lowerDiameter": 47.0, "upperDiameter": 47.0 } ]
+      }
+    },
+    {
+      "id": "t2-3p3-drill",
+      "number": 2,
+      "name": "3.3 mm drill",
+      "type": "drill",
+      "diameter": 3.3,
+      "cornerRadius": 0.0,
+      "fluteLength": 20.0,
+      "shoulderLength": 20.0,
+      "overallLength": 60.0,
+      "shankDiameter": 3.3,
+      "holder": { "gaugeLength": 38.1, "segments": [] }
+    }
+  ]
+}

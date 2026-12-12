@@ -5,3 +5,4 @@ version.workspace = true
 
 [dependencies]
 cadrum = "0.9.3"
+cavalier_contours = "=0.7.0"

@@ -1,0 +1,12 @@
+//! ToolpathCraft core contracts (spec Section 4): the cutter-location IR, the
+//! native tool library, the machine profile, the project file, and the planner
+//! that turns a project into a program event stream. Units are mm.
+
+pub mod ir;
+pub mod plan;
+pub mod preview;
+pub mod strategy;
+pub mod profile;
+pub mod project;
+pub mod tool;
+pub mod userdir;

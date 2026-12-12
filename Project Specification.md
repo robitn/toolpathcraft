@@ -276,7 +276,7 @@ Each operation has identity fields and one `strategy` block. The strategy block 
 
 | Strategy id | Parameters, by group |
 |---|---|
-| `contour` | Geometry: `depthTop`, `depthBottom`. Passes: `stepdown`, `stockToLeave`. Linking: `leadIn` (`none` \| `arc` \| `line`), `leadInLength` (mm; used when `leadIn` is not `none`). Plus Tool & Speeds and Heights. |
+| `contour` | Geometry: `depthTop`, `depthBottom`. Passes: `stepdown`, `stockToLeave`. Linking: `leadIn` (`none` \| `arc` \| `line`), `leadInLength` (mm; used when `leadIn` is not `none`). Plus Tool & Speeds and Heights. M1 accepts `leadIn` = `none` only; the planner rejects other values. |
 | `pocket.contour_parallel` | Geometry: `depthTop`, `depthBottom`. Passes: `stepdown`, `stepover`, `stockToLeave`. Plus Tool & Speeds and Heights. |
 | `drill.cycle` | Cycle: `cycle` (`G81` \| `G83`), `peck` (G83 only), `dwell` (default 0), `zBottom`. Plus Tool & Speeds and Heights. |
 
@@ -672,7 +672,7 @@ Every 3+1 program is dry-run on the machine (air cut, spindle off, or stock remo
 **M1 — Stage 1**
 * Tool library, project file, contour, pocket (offsets), drill, G-code emitter with the Rhai post engine and the Centroid dialect script, viewport with toolpaths.
 * Operation dialogs generated from parameter declarations (Section 8.4), with built-in defaults and per-operation edits. Presets and project defaults are read (Section 4.4, D-19).
-* **Status (v3.10):** the M1 code in the working tree is not committed. Done: the user folder, machine-profile and tool-library snapshots in the project, settings and UI state (window position), and the app startup checks (D-22). Not done: the operation strategy model and unknown-key preservation in the project and operations (Section 4.4), and the operation dialog. The golden test fails until the golden is regenerated with the crescent loops (D-21) and the rapid and M9 changes (D-17, D-18). The app's startup errors are visible only in the terminal, not in a dialog.
+* **Status (v3.10, M1 rework to 4.4):** not committed. Done: the user folder, profile and tool-library snapshots, settings and UI state (D-22). Done: strategy declarations and four-layer defaults (`strategy.rs`), load-time fill and validation, unknown keys kept at every level, the typed view the planner reads, and `new_operation`. F1 is split into one G81 and one G83 operation (OP03, OP04). No migrations exist yet: a lower `schemaVersion` is refused, not migrated. Presets are read by `load_preset` but the app does not call it yet. Not done: the operation dialog (8.4), and writing presets (S2). The golden test fails until it is regenerated with the crescent loops (D-21) and the rapid and M9 changes (D-17, D-18). Startup errors show only in the terminal, not in a dialog.
 * Exit: F1 golden test passes (Section 11.2).
 * Windows build check at M1 exit (OD-7).
 

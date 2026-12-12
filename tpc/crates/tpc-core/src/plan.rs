@@ -1,0 +1,484 @@
+//! Planner: validated project -> program event stream (spec 5.2, 6, 7.1).
+//!
+//! Rules that shape the output, checked against the F1 golden program:
+//! * Program starts at clearance Z. Each tool group starts with a Z move to
+//!   clearance if needed, then the tool change, the spindle, and coolant.
+//! * An operation starts at retract height. Each pocket or contour loop: rapid
+//!   XY at retract, plunge at feed Z, cut at feed XY, rapid back to retract.
+//!   The last loop goes to clearance when the next operation changes tool or
+//!   the program ends.
+//! * Drill: rapid XY at clearance, cycle, G80, rapid to clearance.
+//!
+//! The planner reads typed settings (`strategy::OpSettings`) built from each
+//! operation's validated parameters (spec 4.4). It never reads raw JSON.
+
+use crate::ir::*;
+use crate::project::{settings_for, Geometry, Operation, Project, Setup};
+use crate::strategy::{Coolant, Kind, OpSettings};
+use crate::tool::{Tool, ToolKind, ToolLibrary};
+use tpc_geom::offset::{closed_pline, loop_segments, offset_outward, pocket_levels, Pline, Seg2};
+
+const MAX_POCKET_LEVELS: usize = 1000;
+const TOL: f64 = 1e-9;
+
+/// Plan a whole project. `tools` is validated (duplicates, numbers, units) inside.
+pub fn plan(project: &Project, tools: &ToolLibrary) -> Result<Vec<Event>, String> {
+    if project.schema_version != 1 {
+        return Err(format!("project schemaVersion {} is not supported", project.schema_version));
+    }
+    if project.units != "mm" {
+        return Err(format!("project units '{}' must be mm", project.units));
+    }
+    let tools = tools.validated_mm()?;
+    if project.operations.is_empty() {
+        return Err("project has no operations".into());
+    }
+
+    for (i, s) in project.setups.iter().enumerate() {
+        if project.setups[..i].iter().any(|o| o.id == s.id) {
+            return Err(format!("duplicate setup id '{}'", s.id));
+        }
+        check_wcs(s.id.as_str(), &s.wcs)?;
+        let z = s.wcs.z;
+        if (z[0].abs() > 1e-6) || (z[1].abs() > 1e-6) || ((z[2] - 1.0).abs() > 1e-6) {
+            return Err(format!(
+                "setup '{}' is rotated; 3+1 (S3) is not in M1",
+                s.id
+            ));
+        }
+        let (mn, mx) = (s.stock_box.min, s.stock_box.max);
+        if !(mx[0] > mn[0] && mx[1] > mn[1] && mx[2] > mn[2]) {
+            return Err(format!("setup '{}' stock box has zero or negative extent", s.id));
+        }
+    }
+
+    // Resolve every operation first: its setup, its tool, and its validated settings.
+    let profile = &project.machine.snapshot;
+    let mut planned: Vec<(&Operation, &Setup, &Tool, OpSettings)> = Vec::with_capacity(project.operations.len());
+    for op in &project.operations {
+        let setup = project
+            .setups
+            .iter()
+            .find(|s| s.id == op.setup_id)
+            .ok_or_else(|| format!("operation '{}' references unknown setupId '{}'", op.id, op.setup_id))?;
+        let tool = tools
+            .by_id(&op.tool_id)
+            .ok_or_else(|| format!("operation '{}' references unknown toolId '{}'", op.id, op.tool_id))?;
+        let s = settings_for(op, setup, tool, profile)?;
+        check_op_tool(op, &s, tool)?;
+        planned.push((op, setup, tool, s));
+    }
+
+    let clearance = planned[0].3.clearance;
+    if planned.iter().any(|(_, _, _, s)| (s.clearance - clearance).abs() > TOL) {
+        return Err("all operations must share one clearance Z in M1".into());
+    }
+
+    let mut p = Planner::new(clearance);
+    p.ev.push(Event::ProgramStart { clearance_z: clearance });
+
+    for (i, (op, setup, tool, s)) in planned.iter().enumerate() {
+        let top = setup.stock_box.max[2];
+        let retract = s.retract;
+        let op_clearance = s.clearance;
+        if retract < top - TOL {
+            return Err(format!(
+                "operation '{}': retract Z {retract} is below stock top {top} (D-3)",
+                op.id
+            ));
+        }
+        if op_clearance < retract - TOL {
+            return Err(format!("operation '{}': clearance Z is below retract Z", op.id));
+        }
+        let next_same_tool = planned.get(i + 1).map_or(false, |n| n.0.tool_id == op.tool_id);
+        let coolant_on = s.coolant == Coolant::Flood;
+
+        // Tool group start: clearance, coolant off, tool change, spindle, coolant on.
+        if p.tool.as_deref() != Some(tool.id.as_str()) {
+            if p.pos[2] != clearance {
+                p.rapid(&setup.id, &op.id, [UNDEFINED, UNDEFINED, clearance])?;
+            }
+            if p.coolant_on {
+                p.ev.push(Event::CoolantOff);
+                p.coolant_on = false;
+            }
+            p.ev.push(Event::ToolChange { number: tool.number });
+            p.tool = Some(tool.id.clone());
+            p.ev.push(Event::SpindleOn { rpm: s.spindle_rpm });
+            p.rpm = Some(s.spindle_rpm);
+        } else if p.rpm != Some(s.spindle_rpm) {
+            p.ev.push(Event::SpindleOn { rpm: s.spindle_rpm });
+            p.rpm = Some(s.spindle_rpm);
+        }
+        if coolant_on && !p.coolant_on {
+            p.ev.push(Event::CoolantOn);
+            p.coolant_on = true;
+        } else if !coolant_on && p.coolant_on {
+            p.ev.push(Event::CoolantOff);
+            p.coolant_on = false;
+        }
+
+        match s.kind {
+            Kind::Pocket | Kind::Contour => {
+                if s.lead_in.as_deref().unwrap_or("none") != "none" {
+                    return Err(format!("operation '{}': lead-in is not in M1", op.id));
+                }
+                let (loops, depths) = loops_for_op(op, s, tool)?;
+                // Operation start: move to retract height.
+                if p.pos[2] != retract {
+                    p.rapid(&setup.id, &op.id, [UNDEFINED, UNDEFINED, retract])?;
+                }
+                let n_loops = loops.len();
+                for (di, &z) in depths.iter().enumerate() {
+                    for (li, lp) in loops.iter().enumerate() {
+                        let is_last = di + 1 == depths.len() && li + 1 == n_loops;
+                        let end_z = if is_last && !next_same_tool { op_clearance } else { retract };
+                        let (start, segs) = loop_segments(lp)?;
+                        let s_xy = [start[0], start[1]];
+                        p.rapid(&setup.id, &op.id, [s_xy[0], s_xy[1], retract])?;
+                        p.cut(&setup.id, &op.id, Motion::Linear, [s_xy[0], s_xy[1], z], s.feed_z)?;
+                        for seg in segs {
+                            match seg {
+                                Seg2::Line { end } => {
+                                    p.cut(&setup.id, &op.id, Motion::Linear, [end[0], end[1], z], s.feed_xy)?;
+                                }
+                                Seg2::Arc { end, center, cw } => {
+                                    let radius = ((end[0] - center[0]).powi(2) + (end[1] - center[1]).powi(2)).sqrt();
+                                    let motion = Motion::Arc {
+                                        plane: Plane::Xy,
+                                        cw,
+                                        center: [center[0], center[1], z],
+                                        radius,
+                                    };
+                                    p.cut(&setup.id, &op.id, motion, [end[0], end[1], z], s.feed_xy)?;
+                                }
+                            }
+                        }
+                        p.rapid(&setup.id, &op.id, [s_xy[0], s_xy[1], end_z])?;
+                    }
+                }
+            }
+            Kind::Drill => {
+                if p.pos[2] != op_clearance {
+                    p.rapid(&setup.id, &op.id, [UNDEFINED, UNDEFINED, op_clearance])?;
+                }
+                let z_bottom = s.z_bottom.ok_or_else(|| format!("drill operation '{}' needs zBottom", op.id))?;
+                let name = s.cycle.as_deref().ok_or_else(|| format!("drill operation '{}' has no cycle", op.id))?;
+                let kind = match name {
+                    "G81" => CycleKind::G81,
+                    "G83" => CycleKind::G83,
+                    other => return Err(format!("cycle {other} is not supported in S1 (G81, G83)")),
+                };
+                let peck = if kind == CycleKind::G83 {
+                    Some(s.peck.ok_or_else(|| format!("G83 in '{}' needs a peck depth", op.id))?)
+                } else {
+                    None
+                };
+                for pt in &op.geometry.points {
+                    p.rapid(&setup.id, &op.id, [pt.x, pt.y, op_clearance])?;
+                    let cycle = CannedCycle {
+                        kind,
+                        xy: [pt.x, pt.y],
+                        r_plane: retract,
+                        z_bottom,
+                        peck,
+                        feed: s.feed_z,
+                    };
+                    p.cut(&setup.id, &op.id, Motion::Cycle(cycle), [pt.x, pt.y, z_bottom], s.feed_z)?;
+                    p.ev.push(Event::CycleOff);
+                    p.rapid(&setup.id, &op.id, [pt.x, pt.y, op_clearance])?;
+                }
+            }
+        }
+    }
+
+    // Program end: coolant off, spindle off, end.
+    if p.coolant_on {
+        p.ev.push(Event::CoolantOff);
+    }
+    p.ev.push(Event::SpindleOff);
+    p.ev.push(Event::ProgramEnd);
+    Ok(p.ev)
+}
+
+fn check_op_tool(op: &Operation, s: &OpSettings, tool: &Tool) -> Result<(), String> {
+    let ok = match s.kind {
+        Kind::Drill => tool.kind == ToolKind::Drill,
+        Kind::Pocket | Kind::Contour => {
+            matches!(tool.kind, ToolKind::FlatEndmill | ToolKind::BallEndmill)
+        }
+    };
+    if ok {
+        Ok(())
+    } else {
+        Err(format!("operation '{}' cannot use tool '{}' ({:?})", op.id, tool.id, tool.kind))
+    }
+}
+
+/// Tool-centre loops for a pocket or contour, and the Z levels it cuts at.
+fn loops_for_op(op: &Operation, s: &OpSettings, tool: &Tool) -> Result<(Vec<Pline>, Vec<f64>), String> {
+    let g: &Geometry = &op.geometry;
+    if let Some(face) = &g.face_name {
+        return Err(format!(
+            "operation '{}' references face '{face}': SolidCraft face selection is not in M1",
+            op.id
+        ));
+    }
+    let outline = g
+        .outline
+        .as_ref()
+        .ok_or_else(|| format!("operation '{}' needs an outline", op.id))?;
+    let outline = closed_pline(&to_verts(&outline.vertices))?;
+    let tool_r = tool.diameter / 2.0;
+    let stock_to_leave = s.stock_to_leave.ok_or_else(|| format!("operation '{}' needs stockToLeave", op.id))?;
+    let offset_r = tool_r + stock_to_leave;
+
+    let loops: Vec<Pline> = match s.kind {
+        Kind::Pocket => {
+            let stepover = s.stepover.ok_or_else(|| format!("operation '{}' needs stepover", op.id))?;
+            let mut islands = Vec::new();
+            for isl in &g.islands {
+                islands.push(closed_pline(&to_verts(&isl.vertices))?);
+            }
+            pocket_levels(&outline, &islands, offset_r, stepover, MAX_POCKET_LEVELS)?
+                .into_iter()
+                .flatten()
+                .collect()
+        }
+        Kind::Contour => offset_outward(&outline, offset_r)?,
+        Kind::Drill => unreachable!("drill is planned separately"),
+    };
+
+    let depth_top = s.depth_top.ok_or_else(|| format!("operation '{}' needs depthTop", op.id))?;
+    let depth_bottom = s.depth_bottom.ok_or_else(|| format!("operation '{}' needs depthBottom", op.id))?;
+    let stepdown = s.stepdown.ok_or_else(|| format!("operation '{}' needs stepdown", op.id))?;
+    let depths = depth_levels(depth_top, depth_bottom, stepdown)?;
+    Ok((loops, depths))
+}
+
+fn to_verts(v: &[[f64; 3]]) -> Vec<(f64, f64, f64)> {
+    v.iter().map(|p| (p[0], p[1], p[2])).collect()
+}
+
+/// Z levels from the top down to the bottom, each at most `stepdown` apart.
+/// The bottom level is always included.
+pub fn depth_levels(top: f64, bottom: f64, stepdown: f64) -> Result<Vec<f64>, String> {
+    if !(stepdown > 0.0) {
+        return Err("stepdown must be positive".into());
+    }
+    if !(bottom < top) {
+        return Err("depthBottom must be below depthTop".into());
+    }
+    let mut out = Vec::new();
+    let mut n = 1usize;
+    loop {
+        let z = top - n as f64 * stepdown;
+        if z <= bottom + TOL {
+            out.push(bottom);
+            break;
+        }
+        out.push(z);
+        n += 1;
+    }
+    Ok(out)
+}
+
+fn check_wcs(id: &str, w: &crate::project::Wcs) -> Result<(), String> {
+    let (x, y, z) = (w.x, w.y, w.z);
+    let norm = |v: [f64; 3]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let cross = |a: [f64; 3], b: [f64; 3]| {
+        [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+    };
+    let ok_norms = [x, y, z].iter().all(|v| (norm(*v) - 1.0).abs() < 1e-6);
+    let ok_orth = (dot(x, y).abs() < 1e-6) && (dot(y, z).abs() < 1e-6) && (dot(x, z).abs() < 1e-6);
+    let det = dot(x, cross(y, z));
+    if !(ok_norms && ok_orth) {
+        return Err(format!("setup '{id}': WCS is not a rotation (axes not orthonormal)"));
+    }
+    if (det - 1.0).abs() > 1e-6 {
+        return Err(format!("setup '{id}': WCS is not a rotation (left-handed or reflected)"));
+    }
+    Ok(())
+}
+
+/// Planner state: tracked position (NaN where undefined), modal feed, tool and
+/// spindle state, and the event list.
+struct Planner {
+    ev: Vec<Event>,
+    pos: [f64; 3],
+    tool: Option<String>,
+    rpm: Option<f64>,
+    coolant_on: bool,
+    feed: f64,
+}
+
+impl Planner {
+    fn new(clearance: f64) -> Self {
+        Planner {
+            ev: Vec::new(),
+            pos: [UNDEFINED, UNDEFINED, clearance],
+            tool: None,
+            rpm: None,
+            coolant_on: false,
+            feed: 0.0,
+        }
+    }
+
+    fn rapid(&mut self, setup: &str, op: &str, pos: [f64; 3]) -> Result<(), String> {
+        let feed = self.feed;
+        self.point(setup, op, Motion::Rapid, pos, feed)
+    }
+
+    fn cut(&mut self, setup: &str, op: &str, motion: Motion, pos: [f64; 3], feed: f64) -> Result<(), String> {
+        self.feed = feed;
+        self.point(setup, op, motion, pos, feed)
+    }
+
+    fn point(&mut self, setup: &str, op: &str, motion: Motion, pos: [f64; 3], feed: f64) -> Result<(), String> {
+        if pos.iter().any(|c| !c.is_nan() && !c.is_finite()) {
+            return Err("non-finite coordinate in toolpath".into());
+        }
+        self.ev.push(Event::Point(ClPoint {
+            setup: setup.to_string(),
+            pos,
+            a_deg: None,
+            motion: motion.clone(),
+            feed: FeedMode::UnitsPerMin(feed),
+            op: op.to_string(),
+        }));
+        match motion {
+            Motion::Cycle(ref c) => {
+                self.pos[0] = c.xy[0];
+                self.pos[1] = c.xy[1];
+            }
+            _ => {
+                for k in 0..3 {
+                    if !pos[k].is_nan() {
+                        self.pos[k] = pos[k];
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::project::{Loop, Wcs};
+    use crate::tool::{Holder, Tool, ToolKind, ToolLibrary};
+    use serde_json::{Map, Value};
+    use std::path::Path;
+
+    fn set_param(op: &mut Operation, key: &str, v: Value) {
+        crate::strategy::set_path(&mut op.strategy.parameters, key, v).unwrap();
+    }
+
+    fn f1() -> (Project, ToolLibrary) {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/f1");
+        let lp = crate::project::load_project(&dir.join("project.tpc.json")).unwrap();
+        (lp.project, lp.tools)
+    }
+
+    #[test]
+    fn depth_levels_clamp_to_bottom() {
+        assert_eq!(depth_levels(0.0, -4.0, 2.0).unwrap(), vec![-2.0, -4.0]);
+        assert_eq!(depth_levels(0.0, -5.0, 2.0).unwrap(), vec![-2.0, -4.0, -5.0]);
+        assert!(depth_levels(0.0, 0.0, 2.0).is_err());
+        assert!(depth_levels(0.0, -4.0, 0.0).is_err());
+    }
+
+    #[test]
+    fn f1_plans_two_tool_changes() {
+        let (p, t) = f1();
+        let ev = plan(&p, &t).unwrap();
+        let changes = ev.iter().filter(|e| matches!(e, Event::ToolChange { .. })).count();
+        assert_eq!(changes, 2);
+        assert_eq!(ev.last(), Some(&Event::ProgramEnd));
+    }
+
+    #[test]
+    fn duplicate_tool_number_is_rejected() {
+        let (p, mut t) = f1();
+        t.tools[1].number = 1;
+        let err = plan(&p, &t).unwrap_err();
+        assert!(err.contains("share number 1"), "{err}");
+    }
+
+    #[test]
+    fn unknown_tool_is_rejected() {
+        let (mut p, t) = f1();
+        p.operations[0].tool_id = "nope".into();
+        assert!(plan(&p, &t).unwrap_err().contains("unknown toolId"));
+    }
+
+    #[test]
+    fn retract_below_stock_top_is_rejected() {
+        let (mut p, t) = f1();
+        set_param(&mut p.operations[0], "heights.retract", Value::from(-1.0));
+        assert!(plan(&p, &t).unwrap_err().contains("heights.retract"));
+    }
+
+    #[test]
+    fn rotated_setup_is_rejected() {
+        let (mut p, t) = f1();
+        p.setups[0].wcs = Wcs { origin: [0.0; 3], x: [1.0, 0.0, 0.0], y: [0.0, 0.0, 1.0], z: [0.0, -1.0, 0.0], extra: Map::new() };
+        assert!(plan(&p, &t).unwrap_err().contains("rotated"));
+    }
+
+    #[test]
+    fn reflected_wcs_is_rejected() {
+        let (mut p, t) = f1();
+        p.setups[0].wcs.y = [0.0, -1.0, 0.0];
+        assert!(plan(&p, &t).unwrap_err().contains("not a rotation"));
+    }
+
+    #[test]
+    fn unsupported_cycle_is_rejected() {
+        let (mut p, t) = f1();
+        set_param(&mut p.operations[2], "cycle", Value::from("G84"));
+        assert!(plan(&p, &t).unwrap_err().contains("G84"));
+    }
+
+    #[test]
+    fn over_180_degree_bulge_is_rejected() {
+        let (mut p, t) = f1();
+        p.operations[0].geometry.outline = Some(Loop { vertices: vec![[15.0, -10.0, 2.0], [15.0, 10.0, 0.0]], extra: Map::new() });
+        assert!(plan(&p, &t).unwrap_err().contains("bulge"));
+    }
+
+    #[test]
+    fn tool_kind_must_fit_operation() {
+        let (p, mut t) = f1();
+        t.tools[0].kind = ToolKind::Drill;
+        assert!(plan(&p, &t).unwrap_err().contains("cannot use tool"));
+    }
+
+    #[test]
+    fn inch_library_converts_to_mm() {
+        let lib = ToolLibrary {
+            schema_version: 1,
+            units: "in".into(),
+            tools: vec![Tool {
+                id: "a".into(),
+                number: 1,
+                name: "a".into(),
+                kind: ToolKind::FlatEndmill,
+                diameter: 0.25,
+                corner_radius: 0.0,
+                flute_length: 0.0,
+                shoulder_length: 0.0,
+                overall_length: 0.0,
+                shank_diameter: 0.0,
+                holder: Holder { gauge_length: 0.0, segments: vec![], extra: Map::new() },
+                extra: Map::new(),
+            }],
+            extra: Map::new(),
+        };
+        let mm = lib.validated_mm().unwrap();
+        assert!((mm.tools[0].diameter - 6.35).abs() < 1e-9);
+        assert_eq!(mm.units, "mm");
+    }
+}

@@ -1,9 +1,50 @@
-//! ToolpathCraft Tauri host. M0 spike: one test mesh over binary IPC.
+//! ToolpathCraft Tauri host.
+//!
+//! M0 kept `get_test_mesh`. M1 adds the F1 program: G-code text and binary
+//! preview segments. The F1 project is read from the repo's testdata, which is
+//! a development path. A project picker comes later.
 
+use std::path::{Path, PathBuf};
+use tauri::{Manager, PhysicalPosition, PhysicalSize, WebviewWindow, WindowEvent};
+use tpc_core::ir::Event;
+use tpc_core::plan::plan;
+use tpc_core::preview::{pack, preview};
+use tpc_core::profile::MachineProfile;
+use tpc_core::project::load_project;
+use tpc_core::userdir::{
+    ensure_user_dir, load_profile, load_settings, load_tool_library, load_ui_state, save_ui_state,
+    user_dir, UiState, WindowRect, DEFAULT_PROFILE_ID,
+};
 use tpc_geom::{m0_test_part, pack_mesh_for_ipc, tessellate_display};
+use tpc_post::{emit, Dialect};
+
+fn f1_project_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../testdata/f1/project.tpc.json")
+}
+
+/// Plan the F1 project. Returns events and the profile used to emit them.
+fn f1_events() -> Result<(Vec<Event>, MachineProfile), String> {
+    let lp = load_project(&f1_project_path())?;
+    let events = plan(&lp.project, &lp.tools)?;
+    Ok((events, lp.profile))
+}
+
+/// G-code for F1, one line per block.
+#[tauri::command]
+fn get_f1_gcode() -> Result<String, String> {
+    let (events, profile) = f1_events()?;
+    let lines = emit(&events, &profile, &Dialect::centroid_cnc12())?;
+    Ok(lines.join("\n") + "\n")
+}
+
+/// Preview segments for F1 as binary (see `tpc_core::preview::pack`).
+#[tauri::command]
+fn get_f1_toolpaths() -> Result<tauri::ipc::Response, String> {
+    let (events, _) = f1_events()?;
+    Ok(tauri::ipc::Response::new(pack(&preview(&events))))
+}
 
 /// Returns the M0 test part as a raw binary buffer (see `pack_mesh_for_ipc`).
-/// The frontend receives it as an `ArrayBuffer`, not JSON.
 #[tauri::command]
 fn get_test_mesh() -> Result<tauri::ipc::Response, String> {
     let part = m0_test_part().map_err(|e| e.to_string())?;
@@ -11,9 +52,75 @@ fn get_test_mesh() -> Result<tauri::ipc::Response, String> {
     Ok(tauri::ipc::Response::new(pack_mesh_for_ipc(&mesh)))
 }
 
+/// Load the user folder at startup (D-22). Settings, profile, and tool library errors stop
+/// the app with a message: a bad user file must not be silently replaced. UI state is
+/// optional, so a bad file only logs and the window opens at its default size.
+fn load_user_folder(dir: &Path) -> Result<(), String> {
+    ensure_user_dir(dir)?;
+    load_settings(dir)?;
+    load_profile(dir, DEFAULT_PROFILE_ID)?;
+    load_tool_library(dir)?;
+    Ok(())
+}
+
+/// The window's rectangle is kept only if its top-left corner is on a connected monitor,
+/// so a window saved on a disconnected display is not restored off screen.
+fn on_screen(win: &WebviewWindow, r: &WindowRect) -> bool {
+    let Ok(monitors) = win.available_monitors() else {
+        return false;
+    };
+    monitors.iter().any(|m| {
+        let (mx, my) = (m.position().x, m.position().y);
+        let (mw, mh) = (m.size().width as i32, m.size().height as i32);
+        r.x >= mx && r.x < mx + mw && r.y >= my && r.y < my + mh
+    })
+}
+
+fn restore_window(win: &WebviewWindow, dir: &Path) {
+    let state = load_ui_state(dir).unwrap_or_else(|e| {
+        eprintln!("ui-state.json ignored: {e}");
+        UiState::default()
+    });
+    let Some(r) = state.window else {
+        return;
+    };
+    let _ = win.set_size(PhysicalSize::new(r.width, r.height));
+    if on_screen(win, &r) {
+        let _ = win.set_position(PhysicalPosition::new(r.x, r.y));
+    }
+}
+
+/// Save the window rectangle when the user closes the window.
+fn save_window_on_close(win: &WebviewWindow, dir: PathBuf) {
+    let w = win.clone();
+    win.on_window_event(move |event| {
+        if let WindowEvent::CloseRequested { .. } = event {
+            let (Ok(pos), Ok(size)) = (w.outer_position(), w.outer_size()) else {
+                return;
+            };
+            let state = UiState {
+                window: Some(WindowRect { x: pos.x, y: pos.y, width: size.width, height: size.height }),
+                ..load_ui_state(&dir).unwrap_or_default()
+            };
+            if let Err(e) = save_ui_state(&dir, &state) {
+                eprintln!("ui-state.json not saved: {e}");
+            }
+        }
+    });
+}
+
 fn main() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![get_test_mesh])
+        .setup(|app| {
+            let dir = user_dir()?;
+            load_user_folder(&dir)?;
+            if let Some(win) = app.get_webview_window("main") {
+                restore_window(&win, &dir);
+                save_window_on_close(&win, dir);
+            }
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![get_test_mesh, get_f1_gcode, get_f1_toolpaths])
         .run(tauri::generate_context!())
         .expect("error while running ToolpathCraft");
 }

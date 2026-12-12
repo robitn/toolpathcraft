@@ -1,0 +1,8 @@
+[package]
+name = "tpc-post"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+tpc-core = { path = "../tpc-core" }
+rhai = "1.27.0"

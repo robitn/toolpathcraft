@@ -5,6 +5,8 @@ version.workspace = true
 
 [dependencies]
 tpc-geom = { version = "0.0.1", path = "../crates/tpc-geom" }
+tpc-core = { path = "../crates/tpc-core" }
+tpc-post = { path = "../crates/tpc-post" }
 tauri = { version = "2", features = [] }
 
 [build-dependencies]

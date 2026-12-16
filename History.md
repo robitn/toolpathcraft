@@ -9,6 +9,45 @@
 
 ---
 
+## Entry 40 — 2026-12-15
+
+**Summary:** Added the Update model preview (spec 4.6), so the report for a new STEP can be shown before anything is applied. The preview runs the same checks as Apply, and it leaves the session unchanged. Also checked the IDE's Problems tab: its stale diagnostics came from an earlier file state, and the frontend dependencies were not installed.
+
+**Work completed**
+* `tpc-core/src/session.rs`: `Session::preview_model_update(new_step)` returns the 4.6 report for a new STEP, with the session unchanged. Four tests. The preview and the recorded failures agree after an apply, which one test checks.
+* `tpc-core/src/update.rs`: `read_solids` moved here from `command.rs`, so the session and Apply share it.
+* `tpc-app/src/project_commands.rs`: `preview_update` returns the frame shift and each operation's validity, failed checks and flags. It is refused when no project is open. Two tests.
+* `tpc-app/src/main.rs`: registers `preview_update`.
+
+**Problems tab**
+* The Problems tab showed 17 entries. Seven were `rustc` errors in `project_commands.rs`, at lines 41 to 63, saying `open_in` and related functions were not found. Those lines match the file before the functions were added. The current file compiles with no errors, so the IDE was showing an earlier state. Reloading the window or restarting rust-analyzer clears them.
+* The other ten are probably the clippy lints listed below, if clippy is enabled in the IDE. I have not confirmed this.
+* `tpc/node_modules` was missing. I installed the locked dependencies with `npm ci`. The directory is git-ignored, and no tracked file changed. `vue-tsc --noEmit` then passes with no errors.
+* Compiler warnings: none.
+
+**Decisions**
+* The preview is a separate method, not a flag on Apply, so the UI can show the report and then apply the same STEP. Apply still runs the checks itself, so a stale preview cannot be applied.
+
+**Checks**
+* `cargo test --workspace`: tpc-core 104 unit and 5 F4 integration, tpc-app 9, tpc-geom 30, tpc-post 2, F1 golden 2. All pass.
+* Clippy: no warnings in the files changed in this entry. The ten lints in the workspace predate this work, in `plan.rs`, `strategy.rs`, `tool.rs`, `offset.rs` and `tpc-post/src/lib.rs`.
+* Process: the preview tests were written first and failed to compile before the implementation, both in the core and in the Tauri crate.
+
+**Commits**
+* `bd4929d`: the Update model preview.
+
+**Open items**
+* Not built: clearing `modelCheck` when an operation's geometry is re-picked. This needs a geometry-edit command, which does not exist yet (spec 4.5).
+* Not built: a frontend that calls the commands, including the preview.
+* Not built: native file dialogs.
+* Not built: an undo entry for Save As, which is not a command.
+* Not tested: the import's user-folder profile lookup. It runs only inside the app.
+* Not decided: the import's setup, stock box and WCS defaults. The spec is silent. Owner to confirm, and the spec may need a rule.
+* F5, the owner's own F1 export, is still needed for the M1a gate (spec 11.1).
+* Ten clippy lints predate this work. Not fixed, pending a decision.
+* Uncommitted and not this work: the deletions of `Scrapbook/*.svg` and `*.svg.png`, and the untracked Scrapbook dialog notes and STEP files.
+* Assumed, not checked: the owner has no real projects in the old `project.tpc.json` form (spec 4.5).
+
 ## Entry 39 — 2026-12-15
 
 **Summary:** Wired the project session into the Tauri app, so the frontend can open, edit, save, undo and update a project through commands. Started a project from a STEP file, and made the import's profile come from the user folder. No frontend calls the commands yet, and the Update model preview is not built.

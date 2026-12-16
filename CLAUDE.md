@@ -31,7 +31,7 @@ ToolpathCraft is a standalone 2.5D and 3+1 milling CAM application (Tauri v2 + R
 ## Licensing & Dependency Rules
 
 - **Project License:** This application is licensed under `MIT`.
-- **Allowed Dependency Licenses:** Only add dependencies licensed under `MIT`, `BSD-2-Clause`, `BSD-3-Clause`, `ISC`, `Zlib`, `Unicode-3.0`, `MPL-2.0`, or `LGPL-2.1-only` (with `OCCT-exception-1.0` for Cadrum/OpenCASCADE).
+- **Allowed Dependency Licenses:** Only add dependencies licensed under `MIT`, `BSD-2-Clause`, `BSD-3-Clause`, `ISC`, `Zlib`, `Unicode-3.0`, `MPL-2.0`, `MIT-0`, or `LGPL-2.1-only` (with `OCCT-exception-1.0` for Cadrum/OpenCASCADE).
 - **Dual-Licensed Crates:** Dual-licensed crates (`MIT OR Apache-2.0`) are allowed; always elect the `MIT` option.
 - **Forbidden Licenses:** Do **not** add crates licensed solely under `Apache-2.0`, `GPL-*`, `AGPL-*`, or `LGPL-3.0` to the main binary. `Apache-2.0`-only is strictly incompatible with `LGPL-2.1-only` (OCCT) when linked into the same binary.
 - **Verification:** Before introducing any new crate, verify its SPDX license expression on `crates.io` or `Cargo.toml`. If a needed crate is `Apache-2.0`-only, find an `MIT`/`BSD` alternative or isolate it in a separate helper process rather than linking it into the main binary.

@@ -9,6 +9,35 @@
 
 ---
 
+## Entry 22 — 2026-12-13
+
+**Summary:** The S3 stock gap is recorded in the spec: one top-down heightfield per setup does not carry removed material between setups with different orientations. The structure is left open as OD-20. Nothing changes in S1 or S2, and no code was changed.
+
+**Decisions**
+* Keep the Z-map (heightfield) for S1 and S2. No tri-dexel code is built before S3 (architect's call from the discussion of the truck suggestion; the owner agreed by asking for it to be recorded).
+* The S3 stock structure is not chosen. It is decided when S3 starts (OD-20).
+
+**Changed**
+* `Project Specification.md` v4.15: Section 5.5 gains a "Cross-setup stock (S3, gap, OD-20)" bullet. It lists three options: a tri-dexel grid in the stock frame, a voxel grid, and resampling the heightfield into each setup's frame. It notes that a polar or cylindrical grid may suit S4 wrapping. OD-20 is added to Section 13.1, and a v4.15 revision note is added.
+* `History.md`: this entry.
+
+**Reasoning recorded (not tested)**
+* A tri-dexel grid is exact for A indexes of 0, 90, 180, and 270 degrees because they line up with the machine axes, and approximate at any other angle.
+* Resampling loses undercut and side-wall detail.
+* The removal itself is a per-cell minimum over the tool profile, so it needs no `parry3d`. `parry3d` is for the holder and part collision checks.
+* `fast-surface-nets` and `transvoxel` (both MIT or Apache-2.0 on crates.io) are only relevant if a dexel or voxel grid is chosen. A heightfield is already a triangle grid.
+
+**Not verified**
+* The tri-dexel exactness claim and the resampling losses are reasoning, not checked against a prototype or a reference.
+* No performance or memory figures exist for any option.
+
+**Open**
+* OD-20: choose the S3 stock structure at the start of S3.
+* OD-19 still needs the independent AP214 and holes-and-fillets tests on both candidates.
+* The spec change (`d02e17b`) is committed locally and not pushed. This History entry is not committed. `Scrapbook/ui-mockup/` is still untracked.
+
+---
+
 ## Entry 21 — 2026-12-13
 
 **Summary:** truck (`truck-stepio`, `truck-meshalgo`, `truck-modeling`) was run against the M0 STEP fixture as a second OD-19 candidate, and a fork to fix its `SameVertex` limit was assessed. truck passed on the fixture, with one limit on closed circular edges. No product code was changed.

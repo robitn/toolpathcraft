@@ -96,11 +96,16 @@ fn check_op(op: &Operation, setup: &Setup, new: &[Solid], circles: &[CircleEdge]
 
     // Check 3: each drill point matches a circle centre in X and Y.
     for (i, pt) in op.geometry.points.iter().enumerate() {
+        // A non-finite coordinate has no distance, so it is reported as such, not as "inf mm".
+        if !pt.x.is_finite() || !pt.y.is_finite() {
+            check.failures.push(format!("drill point {i} is not a finite number"));
+            continue;
+        }
         let d = circles
             .iter()
             .map(|c| (c.centre.x - pt.x).hypot(c.centre.y - pt.y))
             .fold(f64::INFINITY, f64::min);
-        if d.is_nan() || d > TOLERANCE_MM {
+        if d > TOLERANCE_MM {
             check.failures.push(format!(
                 "drill point {i} ({}, {}) is {d:.3} mm from the nearest circle centre",
                 pt.x, pt.y
@@ -139,8 +144,12 @@ fn check_loop(check: &mut OpCheck, kind: &str, lp: &Loop, depth_top: Option<f64>
         return;
     };
     for (i, v) in lp.vertices.iter().enumerate() {
+        if !v.iter().all(|c| c.is_finite()) {
+            check.failures.push(format!("{kind} vertex {i} is not a finite number"));
+            continue;
+        }
         let d = distance_to_edges(new, DVec3::new(v[0], v[1], z));
-        if d.is_nan() || d > TOLERANCE_MM {
+        if d > TOLERANCE_MM {
             check.failures.push(format!("{kind} vertex {i} is {d:.3} mm from the nearest edge"));
         }
     }
@@ -223,7 +232,15 @@ mod tests {
     fn a_loop_vertex_with_a_nan_coordinate_fails_and_does_not_pass() {
         let p = contour_with_outline(&[[f64::NAN, 0.0, 0.0], [20.0, 5.0, 0.0]]);
         let c = check_of(&p, "OP02", &block(-20.0, 0.0));
-        assert!(c.failures.iter().any(|f| f.starts_with("outline vertex 0")), "failures: {:?}", c.failures);
+        assert!(c.failures.iter().any(|f| f == "outline vertex 0 is not a finite number"), "failures: {:?}", c.failures);
+    }
+
+    #[test]
+    fn a_drill_point_with_a_nan_coordinate_fails_as_not_finite() {
+        let mut p = only(f1_project(), "OP03");
+        p.operations.iter_mut().find(|o| o.id == "OP03").unwrap().geometry.points[0].x = f64::NAN;
+        let c = check_of(&p, "OP03", &f1_model());
+        assert!(c.failures.iter().any(|f| f == "drill point 0 is not a finite number"), "failures: {:?}", c.failures);
     }
 
     #[test]

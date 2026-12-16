@@ -38,6 +38,20 @@ pub fn plan(project: &Project, tools: &ToolLibrary) -> Result<Vec<Event>, String
     if project.operations.is_empty() {
         return Err("project has no operations".into());
     }
+    // Spec 4.6: an invalid operation produces no toolpath and no G-code. The whole program is
+    // refused rather than planned without it, so a missing operation cannot go unnoticed.
+    let invalid: Vec<&str> = project
+        .operations
+        .iter()
+        .filter(|o| o.model_check.as_ref().is_some_and(|c| c.is_invalid()))
+        .map(|o| o.id.as_str())
+        .collect();
+    if !invalid.is_empty() {
+        return Err(format!(
+            "operations {} are invalid against the model: fix or re-pick them before planning (spec 4.6)",
+            invalid.join(", ")
+        ));
+    }
 
     for (i, s) in project.setups.iter().enumerate() {
         if project.setups[..i].iter().any(|o| o.id == s.id) {
@@ -404,6 +418,27 @@ mod tests {
         assert_eq!(depth_levels(0.0, -5.0, 2.0).unwrap(), vec![-2.0, -4.0, -5.0]);
         assert!(depth_levels(0.0, 0.0, 2.0).is_err());
         assert!(depth_levels(0.0, -4.0, 0.0).is_err());
+    }
+
+    #[test]
+    fn a_project_with_an_invalid_operation_is_not_planned() {
+        let (mut p, t) = f1();
+        p.operations[2].model_check = Some(crate::project::ModelCheck {
+            valid: false,
+            failed_checks: vec!["drill point 0 (-26, 0) is 5.000 mm from the nearest circle centre".into()],
+            extra: Default::default(),
+        });
+        let err = plan(&p, &t).unwrap_err();
+        assert!(err.contains("OP03"), "{err}");
+        assert!(err.contains("invalid"), "{err}");
+    }
+
+    #[test]
+    fn a_stored_check_with_valid_false_stops_planning_even_with_no_messages() {
+        let (mut p, t) = f1();
+        p.operations[0].model_check =
+            Some(crate::project::ModelCheck { valid: false, failed_checks: Vec::new(), extra: Default::default() });
+        assert!(plan(&p, &t).unwrap_err().contains("OP01"));
     }
 
     #[test]

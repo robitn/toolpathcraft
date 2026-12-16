@@ -110,7 +110,7 @@ pub struct SetParameter {
     op_id: String,
     key: String,
     value: Value,
-    old: Option<Params>,
+    old: Option<(Params, Option<ModelCheck>)>,
 }
 
 impl SetParameter {
@@ -133,20 +133,29 @@ impl Command for SetParameter {
             return Err(format!("operation '{}': '{}' is not a parameter of its strategy", self.op_id, self.key));
         }
         let before = p.operations[i].strategy.parameters.clone();
-        let checked = strategy::set_path(&mut p.operations[i].strategy.parameters, &self.key, self.value.clone())
-            .and_then(|()| check_operation(p, &p.operations[i]));
-        if let Err(e) = checked {
-            p.operations[i].strategy.parameters = before;
-            return Err(e);
+        let before_check = p.operations[i].model_check.clone();
+        let outcome = strategy::set_path(&mut p.operations[i].strategy.parameters, &self.key, self.value.clone())
+            .and_then(|()| check_operation(p, &p.operations[i]))
+            .and_then(|()| stored_check_for(p, &p.operations[i], &doc.step));
+        match outcome {
+            Err(e) => {
+                p.operations[i].strategy.parameters = before;
+                Err(e)
+            }
+            // The edit is kept even when the model check fails, as with a geometry edit (D-57).
+            Ok(check) => {
+                self.old = Some((before, before_check));
+                p.operations[i].model_check = check;
+                Ok(())
+            }
         }
-        self.old = Some(before);
-        Ok(())
     }
 
     fn revert(&mut self, doc: &mut Document) {
         let p = &mut doc.project;
-        if let (Ok(i), Some(old)) = (op_index(p, &self.op_id), self.old.take()) {
+        if let (Ok(i), Some((old, check))) = (op_index(p, &self.op_id), self.old.take()) {
             p.operations[i].strategy.parameters = old;
+            p.operations[i].model_check = check;
         }
     }
 }
@@ -255,7 +264,9 @@ impl Command for InsertOperation {
             return Err(format!("insert index {} is past the end", self.index));
         }
         check_operation(p, &self.op)?;
-        p.operations.insert(self.index, self.op.clone());
+        let mut op = self.op.clone();
+        op.model_check = stored_check_for(p, &op, &doc.step)?;
+        p.operations.insert(self.index, op);
         Ok(())
     }
 
@@ -433,6 +444,18 @@ impl SetGeometry {
     }
 }
 
+/// The `modelCheck` an operation stores against the embedded model (spec 4.5, D-57): the failed
+/// checks, or `None` when every check passes. Used by every command that changes an operation's
+/// geometry or a checked parameter, so the stored result is never stale.
+fn stored_check_for(project: &Project, op: &Operation, step: &[u8]) -> Result<Option<ModelCheck>, String> {
+    let result = check_operation_model(project, op, &read_solids(step)?)?;
+    Ok(if result.is_valid() {
+        None
+    } else {
+        Some(ModelCheck { valid: false, failed_checks: result.failures, extra: Default::default() })
+    })
+}
+
 /// A drill cycle takes points only. A milling strategy takes an outline loop and optional
 /// island loops, and each loop needs at least three vertices. This only checks the kind of
 /// geometry. The model check is done in `apply`.
@@ -472,15 +495,11 @@ impl Command for SetGeometry {
         // Every fallible step runs before the document changes.
         let mut candidate = p.operations[i].clone();
         candidate.geometry = self.geometry.clone();
-        let result = check_operation_model(p, &candidate, &read_solids(&doc.step)?)?;
+        let check = stored_check_for(p, &candidate, &doc.step)?;
         let op = &mut p.operations[i];
         self.saved = Some((op.geometry.clone(), op.model_check.clone()));
         op.geometry = candidate.geometry;
-        op.model_check = if result.is_valid() {
-            None
-        } else {
-            Some(ModelCheck { valid: false, failed_checks: result.failures, extra: Default::default() })
-        };
+        op.model_check = check;
         Ok(())
     }
 
@@ -807,6 +826,47 @@ mod tests {
         st.execute(&mut d, Box::new(SetGeometry::new("OP02", off_model))).unwrap();
         let check = stored_check(&d, "OP02").expect("the edit is checked against the model");
         assert!(check.failed_checks.iter().any(|f| f.starts_with("outline vertex")), "{:?}", check.failed_checks);
+    }
+
+    #[test]
+    fn a_parameter_edit_is_checked_against_the_embedded_model() {
+        // F4 (d) raises the model bottom to Z -6. OP01 is valid at depthBottom -4.
+        let mut d = f1();
+        let mut st = CommandStack::new();
+        st.execute(&mut d, Box::new(ApplyModelUpdate::new(step_bytes("f4/f4-d-shallow-bottom.step")))).unwrap();
+        assert_eq!(stored_check(&d, "OP01"), None);
+        let before = bytes(&d);
+        st.execute(&mut d, Box::new(SetParameter::new("OP01", "depthBottom", json!(-7.0)))).unwrap();
+        let check = stored_check(&d, "OP01").expect("the edit is checked against the model");
+        assert!(!check.valid);
+        assert!(check.failed_checks.iter().any(|f| f.starts_with("depth bottom")), "{:?}", check.failed_checks);
+        st.undo(&mut d);
+        assert_eq!(bytes(&d), before, "undo restores the parameter and the stored check");
+    }
+
+    #[test]
+    fn a_parameter_edit_that_fixes_the_model_clears_the_stored_check() {
+        let mut d = f1();
+        let mut st = CommandStack::new();
+        st.execute(&mut d, Box::new(ApplyModelUpdate::new(step_bytes("f4/f4-d-shallow-bottom.step")))).unwrap();
+        assert!(stored_check(&d, "OP03").is_some());
+        st.execute(&mut d, Box::new(SetParameter::new("OP03", "zBottom", json!(-5.0)))).unwrap();
+        assert_eq!(stored_check(&d, "OP03"), None);
+    }
+
+    #[test]
+    fn an_inserted_operation_is_checked_against_the_embedded_model() {
+        let mut d = f1();
+        let mut st = CommandStack::new();
+        st.execute(&mut d, Box::new(ApplyModelUpdate::new(step_bytes("f4/f4-d-shallow-bottom.step")))).unwrap();
+        let mut op = d.project.operations[0].clone();
+        op.id = "OP05".into();
+        op.name = "Deeper pocket".into();
+        op.model_check = None;
+        crate::strategy::set_path(&mut op.strategy.parameters, "depthBottom", json!(-7.0)).unwrap();
+        st.execute(&mut d, Box::new(InsertOperation::new(4, op))).unwrap();
+        let check = stored_check(&d, "OP05").expect("the inserted operation is checked");
+        assert!(check.failed_checks.iter().any(|f| f.starts_with("depth bottom")), "{:?}", check.failed_checks);
     }
 
     #[test]

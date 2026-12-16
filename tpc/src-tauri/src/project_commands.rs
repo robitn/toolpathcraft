@@ -73,7 +73,7 @@ fn summarize(s: &Session) -> SessionSummary {
         .map(|op| {
             let failed_checks = op.model_check.as_ref().map(|c| c.failed_checks.clone()).unwrap_or_default();
             // A stored check that says `valid: false` is invalid even with no messages.
-            let valid = op.model_check.as_ref().is_none_or(|c| c.valid && c.failed_checks.is_empty());
+            let valid = !op.model_check.as_ref().is_some_and(|c| c.is_invalid());
             OperationStatus { id: op.id.clone(), name: op.name.clone(), valid, failed_checks }
         })
         .collect();

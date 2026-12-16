@@ -150,6 +150,14 @@ pub struct ModelCheck {
     pub extra: Extra,
 }
 
+impl ModelCheck {
+    /// True when the stored result says the operation fails the model. A `valid: false` with no
+    /// messages still counts as invalid.
+    pub fn is_invalid(&self) -> bool {
+        !self.valid || !self.failed_checks.is_empty()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Operation {

@@ -28,8 +28,11 @@ ToolpathCraft is a standalone 2.5D and 3+1 milling CAM application (Tauri v2 + R
 * Do not delete files without confirming first.
 * Report unverified claims as unverified. Do not present a guess as a checked fact.
 
-## Build Sources
-* Libraries and crates must be permissively licensed (MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0); do not use copyleft (GPL/AGPL) or brand-restricted (`LICENSE-BRAND`) dependencies.
-* Dependencies must be pulled from source (Git repositories, `crates.io`, or `npm`) rather than prebuilt binaries or proprietary SDKs.
-* Prefer geometry, STEP, and kernel crates from `tangency-labs` (e.g., `tangency-labs/solidcraft` core crates) and `storytold/craft-libs` first; use broader ecosystem crates only when they offer a clearly better solution. Exclude SolidCraft UI/branding crates (`ui-kit`, `theme`, `look`).
+## Licensing & Dependency Rules
+
+- **Project License:** This application is licensed under `MIT`.
+- **Allowed Dependency Licenses:** Only add dependencies licensed under `MIT`, `BSD-2-Clause`, `BSD-3-Clause`, `ISC`, `Zlib`, `Unicode-3.0`, `MPL-2.0`, or `LGPL-2.1-only` (with `OCCT-exception-1.0` for Cadrum/OpenCASCADE).
+- **Dual-Licensed Crates:** Dual-licensed crates (`MIT OR Apache-2.0`) are allowed; always elect the `MIT` option.
+- **Forbidden Licenses:** Do **not** add crates licensed solely under `Apache-2.0`, `GPL-*`, `AGPL-*`, or `LGPL-3.0` to the main binary. `Apache-2.0`-only is strictly incompatible with `LGPL-2.1-only` (OCCT) when linked into the same binary.
+- **Verification:** Before introducing any new crate, verify its SPDX license expression on `crates.io` or `Cargo.toml`. If a needed crate is `Apache-2.0`-only, find an `MIT`/`BSD` alternative or isolate it in a separate helper process rather than linking it into the main binary.
 

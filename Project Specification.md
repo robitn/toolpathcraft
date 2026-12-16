@@ -1,4 +1,4 @@
-# ToolpathCraft — Technical Specification (v4.24)
+# ToolpathCraft — Technical Specification (v4.25)
 
 > **Status:** Active. Standalone CAM application for a single user. Replaces the Fusion-based design (archived in `archive/Project Specification - Fusion Archive (v2.2).md`).
 > **Project name:** `ToolpathCraft` (alias `tpc`)
@@ -6,6 +6,12 @@
 > **Target stack:** Tauri v2 + Rust + Vue 3 (TypeScript / Pinia) + Three.js
 > **Current focus:** milling. Lathe turning is deferred (OD-10).
 > **Decisions:** Section 13. Open items are listed in Section 13.1.
+
+**Revision notes (v4.25, 2026-12-15):**
+- **F5 fixture provided (11.1).** The owner's Fusion export of F1 is in `tpc/testdata/`: `F_testblock-AP214.step` (AP214) and `F_testblock-AP242.step` (AP242). Both read with the F1 volume and bounds, and every F1 operation passes the model-update checks against them.
+- **Import defaults confirmed (5.1, D-55).** A STEP import starts with one setup, `S1` "Top", at the identity WCS and `G54`. Its stock box is the model's bounding box with no allowance.
+- **Picked-geometry rules confirmed (4.5, D-55).** A drill cycle takes points, and a milling strategy takes loops.
+- **No real projects confirmed (4.5, D-55).** The owner has no real projects in the old `project.tpc.json` form.
 
 **Revision notes (v4.24, 2026-12-15):**
 - **Invalid state is stored in the operation (4.5, 4.6, D-54).** Section 4.6 says invalid operations "stay in the file, with the failed check named", but the 4.5 schema had no field for it. An optional `modelCheck` key on each operation now holds the failed checks. Load shows the stored state and does not re-run the checks. The key is optional, so `schemaVersion` stays 1. Owner direction, 2026-12-15, on the architect's recommendation.
@@ -527,11 +533,12 @@ Rules:
 * **Opening a STEP (S1):** opening a `.step` file creates an unsaved project. The first save writes `<name>.tpc` beside the STEP file, by default. `.tpc` files open directly.
 * **Snapshots (D-22):** `tools` holds a copy of each library tool the operations use, as the full library entry (Section 4.3), in first-use order. `machine` holds the profile id and a copy of the machine profile. The example abbreviates the holder and the profile. The program is generated from these copies alone. Changing the library or the user folder does not change an existing project. Refreshing a copy is an explicit user action (`Project::snapshot_tools`, `Project::snapshot_machine`).
 * Each tool's `id` is the `toolId` that operations use.
-* **Migration:** the `project.tpc.json` form is retired. The S1 test fixtures are converted to the container (Section 11.1). The app does not read the old form. Assumed, not checked: the owner has no real projects in the old form. Confirm before M1 closes.
+* **Migration:** the `project.tpc.json` form is retired. The S1 test fixtures are converted to the container (Section 11.1). The app does not read the old form. Confirmed by the owner, 2026-12-15: the owner has no real projects in the old form (D-55).
 * **`defaults`** (optional): values by strategy id. This is the project layer of the defaults in Section 4.4. Absent means no project defaults.
 * **`operations`:** list order is program order. There is no separate history or rollback marker (D-47).
 * **`modelCheck`** (optional, D-54) on an operation: set by a model update (Section 4.6) when the operation fails a check. It is an object with `valid: false` and `failedChecks`, a list of the failed check messages, for example `{ "valid": false, "failedChecks": ["outline vertex 0 is 0.011 mm from the nearest edge"] }`. Absent means the operation passed the last check, or has not been checked against the current model. The file holds failed checks only. Flags (4.6 check 4) go to the report and are not stored. Load shows the stored state and does not re-run the checks. An update sets or clears `modelCheck` on every operation in the same command. Re-picking, editing or replacing an operation's geometry clears its `modelCheck` in the same command as the edit.
 * The key is optional and unknown to older builds, which keep it on save (Section 4.4). `schemaVersion` stays 1.
+* **Picked geometry (v4.25, D-55).** A drill cycle (`drill.cycle`) takes points only, and at least one. A milling strategy (`contour`, `pocket.contour_parallel`) takes an outline loop and optional island loops, and each loop needs at least three vertices. Picked geometry is not checked against the model when it is picked. Update model does that (Section 4.6).
 * **Unknown keys and versions:** Section 4.4.
 * The example's stock top is 10 mm, so the retract of 15 mm is at or above it (D-3).
 
@@ -571,6 +578,7 @@ The owner re-exports a part from a CAD application and imports the new STEP file
 * STEP input (v4.0): the targets are AP214 and AP242, from any CAD application. The reader accepts an AP242 file exported by SolidCraft, and the M0 fixture reads with the expected volume and bounds. AP214 is not yet tested. S1 adds an AP214 fixture exported from Fusion (Section 11.1). AP203 is not a target.
 * Geometry is selected by explicit picks in the viewport: edge loops (outline and islands) and drill points, stored as coordinates (D-8, D-24). Automatic feature recognition is out of scope for S1 (OD-6). Face names from a CAD file are not used.
 * Display meshes come from OCCT `BRepMesh_IncrementalMesh`. Display only; not used for collision.
+* **Import defaults (v4.25, D-55).** A STEP import starts an unsaved project with one setup, `S1` "Top", at the identity WCS (origin 0, `G54`). Its stock box is the model's bounding box with no allowance. A model with no extent on an axis is refused.
 
 ### 5.2 2D offsets and pocketing [S1]
 * `cavalier_contours` provides offsets of closed polylines with arc segments. It does not provide pocketing strategies.
@@ -891,7 +899,7 @@ The layout is the draft in `Scrapbook/ui-main-window-v1.svg`. Its regions, top t
   * (b) one pocket wall moved 2 mm inward, so the pocket shrinks to X 13 (v4.23): that operation invalid, the others valid;
   * (c) the body moved in the model frame: all operations invalid, with the frame shift reported;
   * (d) the model made shallower, with its bottom raised to Z −6 (v4.23): the operations whose depth lies below the new bottom are invalid. In F1 these are OP03 and OP04 (`zBottom` −8). OP01 and OP02 stay valid.
-* **F5 — AP214 (S1, v4.0):** a STEP file exported from Fusion as AP214. It reads with the expected volume and bounds, and F1's pocket loops match its edges. The fixture is the owner's Fusion export, to be added to `tpc/testdata/`. Not yet present.
+* **F5 — AP214 (S1, v4.0):** a STEP file exported from Fusion as AP214. It reads with the expected volume and bounds, and F1's pocket loops match its edges. The fixture is the owner's Fusion export of F1: `tpc/testdata/F_testblock-AP214.step` (AP214) and `F_testblock-AP242.step` (AP242) (v4.25). Both read with the F1 volume and bounds, and every F1 operation passes the model-update checks against them.
 * **F6 — Design History (removed; D-47):** no fixture or acceptance test. The operations list remains program order; Undo/Redo covers project edits (D-35).
 * **F7 — Material-removal display (S2, D-36):** F1's sequence run. The stock volume removed after each operation matches the expected volume for that operation to the grid resolution. Playback of one operation removes material only within its tool sweeps.
 
@@ -1127,6 +1135,7 @@ Every 3+1 program is dry-run on the machine (air cut, spindle off, or stock remo
 | **D-52** | My call, 2026-12-14; the owner may move it. The UI mockup is ported into `tpc/` in a second stage of M1 (M1b), after the engine stage (M1a) passes its gates: F1 golden, F4 and F5 fixtures, and the `tpc-core` command stack. The mockup is frozen at the gate and is a design reference; mock state is not ported; the frontend becomes a view over Tauri commands shared with the MCP server. Staging, port order, and exit are in Section 12. |
 | **D-53** | Owner decision, 2026-12-15. Two readings of Section 4.6 and 11.1 are fixed. (1) Check 4 depth: `depthBottom` (or `zBottom`) must not be below the new model's bottom, within 0.01 mm. The v4.22 wording was inverted and failed F4 (a). (2) F4 (b) moves the pocket wall 2 mm inward. An outward move passes check 2 and is recorded as a limit of the coordinate check. F4 (d) invalidates OP03 and OP04, which share depth −8; the single-operation reading is dropped (architect's call, see v4.23). |
 | **D-54** | Owner direction, 2026-12-15, on the architect's recommendation. An invalid operation is stored in the container. Its `modelCheck` key holds the failed check messages (Section 4.5). Load shows the stored state and does not re-run the checks. Flags are reported and not stored. The key is optional and `schemaVersion` stays 1. Records the failed checks so a reopened project shows them without the old model. |
+| **D-55** | Owner confirmation, 2026-12-15, of the architect's choices. (1) A STEP import starts with one setup, `S1` "Top", at the identity WCS, and a stock box equal to the model's bounding box (Section 5.1). (2) Picked geometry: a drill cycle takes points, and a milling strategy takes loops of at least three vertices (Section 4.5). (3) No real projects exist in the old `project.tpc.json` form (Section 4.5). (4) F5 is the owner's Fusion export of F1, `F_testblock-AP214.step` and `F_testblock-AP242.step` (Section 11.1). |
 
 ---
 

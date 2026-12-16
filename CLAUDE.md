@@ -10,7 +10,7 @@ ToolpathCraft is a standalone 2.5D and 3+1 milling CAM application (Tauri v2 + R
 * `Project Specification.md` is the current spec. Check it before designing anything. Its Section 13 lists open decisions (OD-*) and decided items (D-*). Do not contradict a decided item without asking.
 * `History.md` is the session log. Its top section describes the entry format.
 * `archive/` holds the superseded Fusion-era design. Read it for reference only. Do not build from it.
-* `Scrapbook/` holds reference samples. They are not compiled or wired in.
+* `Scrapbook/` is local to the owner's Mac and is not in the repository (git-ignored, untracked since commit `5736c5f`). It holds reference samples and the UI mockup, the M1b port source. They are not compiled or wired in.
 * Centroid facts come from the local manuals in `~/Developer/CentroidDocumentation_MD`. Check a fact there before writing it into the spec.
 
 ## Scope rules

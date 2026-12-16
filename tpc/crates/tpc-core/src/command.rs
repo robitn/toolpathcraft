@@ -4,9 +4,12 @@
 //! The stack is held in memory. It is never written to the `.tpc` file, and it is cleared
 //! when the project is closed.
 
-use crate::project::{settings_for, Operation, Project};
+use crate::container::STEP_ENTRY;
+use crate::project::{settings_for, Document, ModelCheck, Operation, Project, Source};
 use crate::strategy::{self, Params};
+use crate::update::check_model_update;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 /// One undoable edit. `apply` makes the change and records the state it replaced. `revert`
 /// restores that state. `apply` runs again on redo, so it must overwrite what it recorded.
@@ -14,9 +17,9 @@ use serde_json::Value;
 pub trait Command: std::fmt::Debug {
     /// Menu label, for example "Set stepover".
     fn label(&self) -> String;
-    fn apply(&mut self, p: &mut Project) -> Result<(), String>;
+    fn apply(&mut self, doc: &mut Document) -> Result<(), String>;
     /// Called only after a successful `apply`, with the project in the state `apply` left.
-    fn revert(&mut self, p: &mut Project);
+    fn revert(&mut self, doc: &mut Document);
 }
 
 /// The undo and redo stacks. Held by the session, outside the project.
@@ -33,30 +36,30 @@ impl CommandStack {
 
     /// Apply a new command and record it. A new command clears the redo stack. A failed
     /// command is not recorded.
-    pub fn execute(&mut self, p: &mut Project, mut cmd: Box<dyn Command>) -> Result<(), String> {
-        cmd.apply(p)?;
+    pub fn execute(&mut self, doc: &mut Document, mut cmd: Box<dyn Command>) -> Result<(), String> {
+        cmd.apply(doc)?;
         self.done.push(cmd);
         self.undone.clear();
         Ok(())
     }
 
     /// Reverse the most recent command. Returns its label, or `None` if there is nothing to undo.
-    pub fn undo(&mut self, p: &mut Project) -> Option<String> {
+    pub fn undo(&mut self, doc: &mut Document) -> Option<String> {
         let mut cmd = self.done.pop()?;
         let label = cmd.label();
-        cmd.revert(p);
+        cmd.revert(doc);
         self.undone.push(cmd);
         Some(label)
     }
 
     /// Re-apply the most recently undone command. Returns its label, or `None` if there is
     /// nothing to redo.
-    pub fn redo(&mut self, p: &mut Project) -> Result<Option<String>, String> {
+    pub fn redo(&mut self, doc: &mut Document) -> Result<Option<String>, String> {
         let Some(mut cmd) = self.undone.pop() else {
             return Ok(None);
         };
         let label = cmd.label();
-        match cmd.apply(p) {
+        match cmd.apply(doc) {
             Ok(()) => {
                 self.done.push(cmd);
                 Ok(Some(label))
@@ -121,7 +124,8 @@ impl Command for SetParameter {
         format!("Set {}", self.key)
     }
 
-    fn apply(&mut self, p: &mut Project) -> Result<(), String> {
+    fn apply(&mut self, doc: &mut Document) -> Result<(), String> {
+        let p = &mut doc.project;
         let i = op_index(p, &self.op_id)?;
         let s = strategy::strategy(&p.operations[i].strategy.id)
             .ok_or_else(|| format!("operation '{}': unknown strategy", self.op_id))?;
@@ -139,7 +143,8 @@ impl Command for SetParameter {
         Ok(())
     }
 
-    fn revert(&mut self, p: &mut Project) {
+    fn revert(&mut self, doc: &mut Document) {
+        let p = &mut doc.project;
         if let (Ok(i), Some(old)) = (op_index(p, &self.op_id), self.old.take()) {
             p.operations[i].strategy.parameters = old;
         }
@@ -165,7 +170,8 @@ impl Command for ChangeTool {
         "Change tool".into()
     }
 
-    fn apply(&mut self, p: &mut Project) -> Result<(), String> {
+    fn apply(&mut self, doc: &mut Document) -> Result<(), String> {
+        let p = &mut doc.project;
         let i = op_index(p, &self.op_id)?;
         let before = p.operations[i].tool_id.clone();
         p.operations[i].tool_id = self.tool_id.clone();
@@ -177,7 +183,8 @@ impl Command for ChangeTool {
         Ok(())
     }
 
-    fn revert(&mut self, p: &mut Project) {
+    fn revert(&mut self, doc: &mut Document) {
+        let p = &mut doc.project;
         if let (Ok(i), Some(old)) = (op_index(p, &self.op_id), self.old.take()) {
             p.operations[i].tool_id = old;
         }
@@ -203,7 +210,8 @@ impl Command for RenameOperation {
         "Rename operation".into()
     }
 
-    fn apply(&mut self, p: &mut Project) -> Result<(), String> {
+    fn apply(&mut self, doc: &mut Document) -> Result<(), String> {
+        let p = &mut doc.project;
         if self.name.trim().is_empty() {
             return Err("an operation name cannot be blank".into());
         }
@@ -212,7 +220,8 @@ impl Command for RenameOperation {
         Ok(())
     }
 
-    fn revert(&mut self, p: &mut Project) {
+    fn revert(&mut self, doc: &mut Document) {
+        let p = &mut doc.project;
         if let (Ok(i), Some(old)) = (op_index(p, &self.op_id), self.old.take()) {
             p.operations[i].name = old;
         }
@@ -237,7 +246,8 @@ impl Command for InsertOperation {
         "Insert operation".into()
     }
 
-    fn apply(&mut self, p: &mut Project) -> Result<(), String> {
+    fn apply(&mut self, doc: &mut Document) -> Result<(), String> {
+        let p = &mut doc.project;
         if p.operations.iter().any(|o| o.id == self.op.id) {
             return Err(format!("operation id '{}' is already in use", self.op.id));
         }
@@ -249,7 +259,8 @@ impl Command for InsertOperation {
         Ok(())
     }
 
-    fn revert(&mut self, p: &mut Project) {
+    fn revert(&mut self, doc: &mut Document) {
+        let p = &mut doc.project;
         if let Ok(i) = op_index(p, &self.op.id) {
             p.operations.remove(i);
         }
@@ -274,14 +285,16 @@ impl Command for DeleteOperation {
         "Delete operation".into()
     }
 
-    fn apply(&mut self, p: &mut Project) -> Result<(), String> {
+    fn apply(&mut self, doc: &mut Document) -> Result<(), String> {
+        let p = &mut doc.project;
         let i = op_index(p, &self.op_id)?;
         let op = p.operations.remove(i);
         self.removed = Some((i, op));
         Ok(())
     }
 
-    fn revert(&mut self, p: &mut Project) {
+    fn revert(&mut self, doc: &mut Document) {
+        let p = &mut doc.project;
         if let Some((i, op)) = self.removed.take() {
             p.operations.insert(i, op);
         }
@@ -307,7 +320,8 @@ impl Command for MoveOperation {
         "Move operation".into()
     }
 
-    fn apply(&mut self, p: &mut Project) -> Result<(), String> {
+    fn apply(&mut self, doc: &mut Document) -> Result<(), String> {
+        let p = &mut doc.project;
         let i = op_index(p, &self.op_id)?;
         if self.to >= p.operations.len() {
             return Err(format!("move index {} is past the last operation", self.to));
@@ -318,7 +332,8 @@ impl Command for MoveOperation {
         Ok(())
     }
 
-    fn revert(&mut self, p: &mut Project) {
+    fn revert(&mut self, doc: &mut Document) {
+        let p = &mut doc.project;
         if let (Ok(i), Some(from)) = (op_index(p, &self.op_id), self.from.take()) {
             let op = p.operations.remove(i);
             p.operations.insert(from, op);
@@ -326,25 +341,112 @@ impl Command for MoveOperation {
     }
 }
 
+/// Update model (spec 4.6, D-26). The new STEP is checked against the document's current model
+/// and the operations' stored coordinates. On apply, the new STEP replaces the embedded one,
+/// `source.sha256` is set, and each operation's `modelCheck` holds its failed checks, or is
+/// cleared when it passed. This is one undo step. Saving the container is the caller's job.
+#[derive(Debug)]
+pub struct ApplyModelUpdate {
+    new_step: Vec<u8>,
+    saved: Option<Saved>,
+}
+
+/// What an apply replaces, so that undo restores it exactly.
+#[derive(Debug, Clone)]
+struct Saved {
+    step: Vec<u8>,
+    source: Option<Source>,
+    model_checks: Vec<(String, Option<ModelCheck>)>,
+}
+
+impl ApplyModelUpdate {
+    pub fn new(new_step: Vec<u8>) -> Self {
+        Self { new_step, saved: None }
+    }
+}
+
+fn solids_of(step: &[u8]) -> Result<Vec<tpc_geom::Solid>, String> {
+    tpc_geom::read_step_bytes(step)
+        .map(|f| f.solids)
+        .map_err(|e| format!("STEP does not read: {e}"))
+}
+
+/// SHA-256 of `bytes` as lower-case hex (spec 4.5, `source.sha256`).
+fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+impl Command for ApplyModelUpdate {
+    fn label(&self) -> String {
+        "Update model".into()
+    }
+
+    fn apply(&mut self, doc: &mut Document) -> Result<(), String> {
+        // Every fallible step runs before the document changes.
+        let report = check_model_update(&doc.project, &solids_of(&doc.step)?, &solids_of(&self.new_step)?)?;
+        let sha = sha256_hex(&self.new_step);
+        let saved = Saved {
+            step: doc.step.clone(),
+            source: doc.project.source.clone(),
+            model_checks: doc.project.operations.iter().map(|o| (o.id.clone(), o.model_check.clone())).collect(),
+        };
+
+        doc.step = self.new_step.clone();
+        let source = doc.project.source.get_or_insert_with(|| Source {
+            kind: "step".into(),
+            entry: Some(STEP_ENTRY.into()),
+            original_name: None,
+            sha256: None,
+            extra: Default::default(),
+        });
+        source.sha256 = Some(sha);
+        for op_check in report.ops {
+            if let Some(op) = doc.project.operations.iter_mut().find(|o| o.id == op_check.op_id) {
+                op.model_check = if op_check.is_valid() {
+                    None
+                } else {
+                    Some(ModelCheck { valid: false, failed_checks: op_check.failures, extra: Default::default() })
+                };
+            }
+        }
+        self.saved = Some(saved);
+        Ok(())
+    }
+
+    fn revert(&mut self, doc: &mut Document) {
+        let Some(saved) = self.saved.clone() else {
+            return;
+        };
+        doc.step = saved.step;
+        doc.project.source = saved.source;
+        for (id, check) in saved.model_checks {
+            if let Some(op) = doc.project.operations.iter_mut().find(|o| o.id == id) {
+                op.model_check = check;
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::project::{load_project, Project};
+    use crate::project::{load_project, Document};
     use serde_json::json;
     use std::path::PathBuf;
 
-    fn f1() -> Project {
+    fn f1() -> Document {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/f1/f1.tpc");
-        load_project(&path).unwrap().project
+        let loaded = load_project(&path).unwrap();
+        Document { project: loaded.project, step: loaded.step }
     }
 
     /// The whole project as text. Equal text means equal project bytes (spec 8.7).
-    fn bytes(p: &Project) -> String {
-        serde_json::to_string(p).unwrap()
+    fn bytes(d: &Document) -> (String, Vec<u8>) {
+        (serde_json::to_string(&d.project).unwrap(), d.step.clone())
     }
 
-    fn ids(p: &Project) -> Vec<&str> {
-        p.operations.iter().map(|o| o.id.as_str()).collect()
+    fn ids(d: &Document) -> Vec<&str> {
+        d.project.operations.iter().map(|o| o.id.as_str()).collect()
     }
 
     #[test]
@@ -353,7 +455,7 @@ mod tests {
         let before = bytes(&p);
         let mut st = CommandStack::new();
         st.execute(&mut p, Box::new(SetParameter::new("OP01", "stepover", json!(2.0)))).unwrap();
-        assert_eq!(p.operations[0].strategy.parameters["stepover"], 2.0);
+        assert_eq!(p.project.operations[0].strategy.parameters["stepover"], 2.0);
         assert_eq!(st.undo(&mut p).as_deref(), Some("Set stepover"));
         assert_eq!(bytes(&p), before);
     }
@@ -379,7 +481,7 @@ mod tests {
         st.execute(&mut p, Box::new(SetParameter::new("OP01", "stepover", json!(1.8)))).unwrap();
         assert_eq!(st.redo_label(), None);
         assert_eq!(st.redo(&mut p).unwrap(), None);
-        assert_eq!(p.operations[0].strategy.parameters["stepover"], 1.8);
+        assert_eq!(p.project.operations[0].strategy.parameters["stepover"], 1.8);
     }
 
     #[test]
@@ -401,7 +503,7 @@ mod tests {
         let original = bytes(&p);
         let mut st = CommandStack::new();
         st.execute(&mut p, Box::new(SetParameter::new("OP01", "stepover", json!(2.0)))).unwrap();
-        let mut extra = p.operations[1].clone();
+        let mut extra = p.project.operations[1].clone();
         extra.id = "OP05".into();
         extra.name = "Extra contour".into();
         st.execute(&mut p, Box::new(InsertOperation::new(2, extra))).unwrap();
@@ -409,7 +511,7 @@ mod tests {
 
         assert_eq!(st.undo(&mut p).as_deref(), Some("Insert operation"));
         assert_eq!(ids(&p), ["OP01", "OP02", "OP03", "OP04"]);
-        assert_eq!(p.operations[0].strategy.parameters["stepover"], 2.0, "earlier edit still in place");
+        assert_eq!(p.project.operations[0].strategy.parameters["stepover"], 2.0, "earlier edit still in place");
 
         assert_eq!(st.undo(&mut p).as_deref(), Some("Set stepover"));
         assert_eq!(bytes(&p), original);
@@ -421,7 +523,7 @@ mod tests {
         let mut p = f1();
         let before = bytes(&p);
         let mut st = CommandStack::new();
-        let dup = p.operations[0].clone();
+        let dup = p.project.operations[0].clone();
         assert!(st.execute(&mut p, Box::new(InsertOperation::new(0, dup))).is_err());
         assert_eq!(bytes(&p), before);
     }
@@ -463,7 +565,7 @@ mod tests {
         let original = bytes(&p);
         let mut st = CommandStack::new();
         st.execute(&mut p, Box::new(RenameOperation::new("OP01", "Renamed"))).unwrap();
-        assert_eq!(p.operations[0].name, "Renamed");
+        assert_eq!(p.project.operations[0].name, "Renamed");
         st.undo(&mut p);
         assert_eq!(bytes(&p), original);
         assert!(st.execute(&mut p, Box::new(RenameOperation::new("OP01", "  "))).is_err());
@@ -486,5 +588,85 @@ mod tests {
         assert_eq!(st.redo(&mut p).unwrap(), None);
         assert_eq!(st.undo_label(), None);
         assert_eq!(st.redo_label(), None);
+    }
+
+    fn step_bytes(rel: &str) -> Vec<u8> {
+        std::fs::read(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/f1").join(rel)).unwrap()
+    }
+
+    #[test]
+    fn apply_replaces_the_step_and_marks_the_failed_operations() {
+        let mut d = f1();
+        let mut st = CommandStack::new();
+        let shifted = step_bytes("f4/f4-c-shifted.step");
+        st.execute(&mut d, Box::new(ApplyModelUpdate::new(shifted.clone()))).unwrap();
+        assert_eq!(d.step, shifted);
+        assert_eq!(st.undo_label(), Some("Update model".to_string()));
+        for op in &d.project.operations {
+            let check = op.model_check.as_ref().unwrap_or_else(|| panic!("{} has no modelCheck", op.id));
+            assert!(!check.valid && !check.failed_checks.is_empty(), "{}: {:?}", op.id, check);
+        }
+        let sha = d.project.source.as_ref().unwrap().sha256.clone();
+        assert_eq!(sha.as_deref(), Some(sha256_hex(&shifted).as_str()));
+    }
+
+    #[test]
+    fn apply_of_the_same_step_leaves_every_operation_without_a_model_check() {
+        let mut d = f1();
+        let mut st = CommandStack::new();
+        st.execute(&mut d, Box::new(ApplyModelUpdate::new(step_bytes("f1-fusion.step")))).unwrap();
+        assert!(d.project.operations.iter().all(|o| o.model_check.is_none()));
+    }
+
+    #[test]
+    fn undo_restores_the_step_the_source_and_every_model_check() {
+        let mut d = f1();
+        let before = bytes(&d);
+        let mut st = CommandStack::new();
+        st.execute(&mut d, Box::new(ApplyModelUpdate::new(step_bytes("f4/f4-d-shallow-bottom.step")))).unwrap();
+        assert_ne!(bytes(&d), before);
+        st.undo(&mut d);
+        assert_eq!(bytes(&d), before);
+    }
+
+    #[test]
+    fn redo_gives_the_same_state_as_the_first_apply() {
+        let mut d = f1();
+        let mut st = CommandStack::new();
+        st.execute(&mut d, Box::new(ApplyModelUpdate::new(step_bytes("f4/f4-b-pocket-wall-moved.step")))).unwrap();
+        let after = bytes(&d);
+        st.undo(&mut d);
+        st.redo(&mut d).unwrap();
+        assert_eq!(bytes(&d), after);
+    }
+
+    #[test]
+    fn a_step_that_does_not_read_is_refused_and_nothing_changes() {
+        let mut d = f1();
+        let before = bytes(&d);
+        let mut st = CommandStack::new();
+        assert!(st.execute(&mut d, Box::new(ApplyModelUpdate::new(b"not a step file".to_vec()))).is_err());
+        assert_eq!(bytes(&d), before);
+        assert_eq!(st.undo_label(), None);
+    }
+
+    #[test]
+    fn failed_checks_survive_a_save_and_load() {
+        let mut d = f1();
+        let mut st = CommandStack::new();
+        st.execute(&mut d, Box::new(ApplyModelUpdate::new(step_bytes("f4/f4-b-pocket-wall-moved.step")))).unwrap();
+        let path = std::env::temp_dir().join(format!("tpc-modelcheck-{}.tpc", std::process::id()));
+        crate::project::save_project(&path, &d.project, &d.step).unwrap();
+        let loaded = crate::project::load_project(&path).unwrap();
+        std::fs::remove_file(&path).ok();
+        assert_eq!(loaded.project, d.project);
+        assert_eq!(loaded.step, d.step);
+        let op1 = loaded.project.operations.iter().find(|o| o.id == "OP01").unwrap();
+        assert_eq!(op1.model_check.as_ref().unwrap().failed_checks.len(), 2);
+    }
+
+    #[test]
+    fn sha256_hex_matches_the_known_digest_of_abc() {
+        assert_eq!(sha256_hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     }
 }

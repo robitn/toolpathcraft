@@ -4041,6 +4041,7 @@ dependencies = [
  "dirs",
  "serde",
  "serde_json",
+ "sha2",
  "tpc-geom",
  "zip",
 ]

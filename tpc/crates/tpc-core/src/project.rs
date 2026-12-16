@@ -139,6 +139,17 @@ pub struct StrategyBlock {
     pub extra: Extra,
 }
 
+/// The failed checks of an operation after a model update (spec 4.5, D-54). The file holds
+/// failed checks only, so `valid` is always false when this is present.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelCheck {
+    pub valid: bool,
+    pub failed_checks: Vec<String>,
+    #[serde(flatten)]
+    pub extra: Extra,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Operation {
@@ -148,8 +159,20 @@ pub struct Operation {
     pub tool_id: String,
     pub geometry: Geometry,
     pub strategy: StrategyBlock,
+    /// Set by a model update when the operation fails a check. Absent when it passed, or was
+    /// not checked against the current model (spec 4.5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_check: Option<ModelCheck>,
     #[serde(flatten)]
     pub extra: Extra,
+}
+
+/// The state a command edits: the project and the STEP model embedded in its container.
+/// Undo and redo restore both (spec 8.7, 4.6).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Document {
+    pub project: Project,
+    pub step: Vec<u8>,
 }
 
 /// A project with its referenced data checked and filled.
@@ -285,6 +308,7 @@ impl Project {
                 parameters: params,
                 extra: Map::new(),
             },
+            model_check: None,
             extra: Map::new(),
         })
     }

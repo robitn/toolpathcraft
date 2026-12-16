@@ -133,6 +133,7 @@ fn main() {
             project_commands::save_project,
             project_commands::save_project_as,
             project_commands::set_parameter,
+            project_commands::set_geometry,
             project_commands::undo,
             project_commands::redo,
             project_commands::preview_update,

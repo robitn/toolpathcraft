@@ -9,9 +9,10 @@ use serde_json::Value;
 use std::path::Path;
 use std::sync::Mutex;
 use tauri::State;
-use tpc_core::command::SetParameter;
+use tpc_core::command::{SetGeometry, SetParameter};
 use tpc_core::import::new_project_from_step;
 use tpc_core::profile::MachineProfile;
+use tpc_core::project::Geometry;
 use tpc_core::session::Session;
 use tpc_core::userdir::{load_profile, user_dir, DEFAULT_PROFILE_ID};
 
@@ -143,6 +144,14 @@ pub fn set_parameter_in(
     Ok(summarize(s))
 }
 
+/// Replace an operation's picked geometry. One undo step, which also clears the operation's
+/// `modelCheck` (spec 4.5).
+pub fn set_geometry_in(slot: &mut Option<Session>, op_id: &str, geometry: Geometry) -> Result<SessionSummary, String> {
+    let s = open_session_mut(slot)?;
+    s.execute(Box::new(SetGeometry::new(op_id, geometry)))?;
+    Ok(summarize(s))
+}
+
 pub fn undo_in(slot: &mut Option<Session>) -> Result<SessionSummary, String> {
     let s = open_session_mut(slot)?;
     s.undo();
@@ -228,6 +237,12 @@ pub fn set_parameter(
 ) -> Result<SessionSummary, String> {
     let mut guard = lock(&state)?;
     set_parameter_in(&mut guard, &op_id, &key, value)
+}
+
+#[tauri::command]
+pub fn set_geometry(op_id: String, geometry: Geometry, state: State<SessionState>) -> Result<SessionSummary, String> {
+    let mut guard = lock(&state)?;
+    set_geometry_in(&mut guard, &op_id, geometry)
 }
 
 #[tauri::command]
@@ -378,6 +393,20 @@ mod tests {
         let s = state_in(&slot).unwrap();
         assert!(!s.dirty);
         assert_eq!(s.undo_label, None);
+    }
+
+    #[test]
+    fn set_geometry_is_one_undoable_edit() {
+        let path = scratch_copy("set-geometry");
+        let mut slot = None;
+        open_in(&mut slot, &path).unwrap();
+        let geometry: tpc_core::project::Geometry =
+            serde_json::from_value(json!({ "points": [{ "x": -25.0, "y": 1.0 }] })).unwrap();
+        let edited = set_geometry_in(&mut slot, "OP03", geometry).unwrap();
+        std::fs::remove_file(&path).ok();
+        assert!(edited.dirty);
+        assert_eq!(edited.undo_label.as_deref(), Some("Edit geometry"));
+        assert_eq!(undo_in(&mut slot).unwrap().undo_label, None);
     }
 
     #[test]

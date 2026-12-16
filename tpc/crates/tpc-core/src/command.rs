@@ -5,7 +5,7 @@
 //! when the project is closed.
 
 use crate::container::{sha256_hex, STEP_ENTRY};
-use crate::project::{settings_for, Document, ModelCheck, Operation, Project, Source};
+use crate::project::{settings_for, Document, Geometry, Loop, ModelCheck, Operation, Project, Source};
 use crate::strategy::{self, Params};
 use crate::update::{check_model_update, read_solids};
 use serde_json::Value;
@@ -416,9 +416,78 @@ impl Command for ApplyModelUpdate {
     }
 }
 
+/// Replace an operation's picked geometry (spec 4.5): loops for a milling strategy, points for a
+/// drill cycle. The operation's `modelCheck` is cleared in the same command, so undo restores both.
+#[derive(Debug)]
+pub struct SetGeometry {
+    op_id: String,
+    geometry: Geometry,
+    saved: Option<(Geometry, Option<ModelCheck>)>,
+}
+
+impl SetGeometry {
+    pub fn new(op_id: &str, geometry: Geometry) -> Self {
+        Self { op_id: op_id.into(), geometry, saved: None }
+    }
+}
+
+/// A drill cycle takes points only. A milling strategy takes an outline loop and optional
+/// island loops, and each loop needs at least three vertices. The check does not look at the
+/// model; a model update does that (spec 4.6).
+fn check_geometry_kind(op: &Operation, g: &Geometry) -> Result<(), String> {
+    let loop_ok = |l: &Loop| l.vertices.len() >= 3;
+    if op.strategy.id == "drill.cycle" {
+        if g.outline.is_some() || !g.islands.is_empty() {
+            return Err(format!("operation '{}': a drill cycle takes points, not loops", op.id));
+        }
+        if g.points.is_empty() {
+            return Err(format!("operation '{}': a drill cycle needs at least one point", op.id));
+        }
+        return Ok(());
+    }
+    if !g.points.is_empty() {
+        return Err(format!("operation '{}': a milling strategy takes loops, not points", op.id));
+    }
+    match &g.outline {
+        None => Err(format!("operation '{}': a milling strategy needs an outline", op.id)),
+        Some(l) if !loop_ok(l) => Err(format!("operation '{}': an outline needs at least three vertices", op.id)),
+        Some(_) if g.islands.iter().any(|i| !loop_ok(i)) => {
+            Err(format!("operation '{}': an island needs at least three vertices", op.id))
+        }
+        Some(_) => Ok(()),
+    }
+}
+
+impl Command for SetGeometry {
+    fn label(&self) -> String {
+        "Edit geometry".into()
+    }
+
+    fn apply(&mut self, doc: &mut Document) -> Result<(), String> {
+        let p = &mut doc.project;
+        let i = op_index(p, &self.op_id)?;
+        check_geometry_kind(&p.operations[i], &self.geometry)?;
+        let op = &mut p.operations[i];
+        self.saved = Some((op.geometry.clone(), op.model_check.clone()));
+        op.geometry = self.geometry.clone();
+        op.model_check = None;
+        Ok(())
+    }
+
+    fn revert(&mut self, doc: &mut Document) {
+        let p = &mut doc.project;
+        if let (Some((geometry, check)), Ok(i)) = (self.saved.clone(), op_index(p, &self.op_id)) {
+            p.operations[i].geometry = geometry;
+            p.operations[i].model_check = check;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::project::DrillPoint;
+    use serde_json::Map;
     use crate::project::{load_project, Document};
     use serde_json::json;
     use std::path::PathBuf;
@@ -654,4 +723,85 @@ mod tests {
         assert_eq!(op1.model_check.as_ref().unwrap().failed_checks.len(), 2);
     }
 
+
+    fn stored_check(d: &Document, id: &str) -> Option<ModelCheck> {
+        d.project.operations.iter().find(|o| o.id == id).unwrap().model_check.clone()
+    }
+
+    fn outline(vertices: &[[f64; 3]]) -> Geometry {
+        Geometry { outline: Some(Loop { vertices: vertices.to_vec(), extra: Map::new() }), islands: Vec::new(), points: Vec::new(), face_name: None, extra: Map::new() }
+    }
+
+    fn points(xy: &[(f64, f64)]) -> Geometry {
+        let points = xy.iter().map(|&(x, y)| DrillPoint { x, y, extra: Map::new() }).collect();
+        Geometry { outline: None, islands: Vec::new(), points, face_name: None, extra: Map::new() }
+    }
+
+    fn box_outline() -> Geometry {
+        outline(&[[-20.0, -10.0, 0.0], [20.0, -10.0, 0.0], [20.0, 10.0, 0.0], [-20.0, 10.0, 0.0]])
+    }
+
+    #[test]
+    fn set_geometry_replaces_the_points_and_clears_only_that_operations_model_check() {
+        let mut d = f1();
+        let mut st = CommandStack::new();
+        st.execute(&mut d, Box::new(ApplyModelUpdate::new(step_bytes("f4/f4-c-shifted.step")))).unwrap();
+        assert!(stored_check(&d, "OP03").is_some());
+        st.execute(&mut d, Box::new(SetGeometry::new("OP03", points(&[(-25.0, 1.0)])))).unwrap();
+        assert_eq!(d.project.operations[2].geometry.points[0].x, -25.0);
+        assert_eq!(stored_check(&d, "OP03"), None);
+        assert!(stored_check(&d, "OP04").is_some(), "other operations keep their checks");
+    }
+
+    #[test]
+    fn set_geometry_replaces_an_outline_and_undo_restores_geometry_and_check() {
+        let mut d = f1();
+        let mut st = CommandStack::new();
+        st.execute(&mut d, Box::new(ApplyModelUpdate::new(step_bytes("f4/f4-d-shallow-bottom.step")))).unwrap();
+        let before = bytes(&d);
+        st.execute(&mut d, Box::new(SetGeometry::new("OP02", box_outline()))).unwrap();
+        assert_eq!(stored_check(&d, "OP02"), None);
+        assert_eq!(st.undo_label(), Some("Edit geometry".to_string()));
+        st.undo(&mut d);
+        assert_eq!(bytes(&d), before);
+    }
+
+    #[test]
+    fn redo_gives_the_same_state_as_the_first_edit() {
+        let mut d = f1();
+        let mut st = CommandStack::new();
+        st.execute(&mut d, Box::new(SetGeometry::new("OP03", points(&[(-25.0, 1.0)])))).unwrap();
+        let after = bytes(&d);
+        st.undo(&mut d);
+        st.redo(&mut d).unwrap();
+        assert_eq!(bytes(&d), after);
+    }
+
+    #[test]
+    fn a_drill_cycle_takes_points_and_a_milling_operation_takes_loops() {
+        let mut d = f1();
+        let mut st = CommandStack::new();
+        let before = bytes(&d);
+        assert!(st.execute(&mut d, Box::new(SetGeometry::new("OP03", box_outline()))).is_err());
+        assert!(st.execute(&mut d, Box::new(SetGeometry::new("OP02", points(&[(1.0, 1.0)])))).is_err());
+        assert_eq!(bytes(&d), before);
+        assert_eq!(st.undo_label(), None);
+    }
+
+    #[test]
+    fn a_loop_needs_three_vertices_and_a_drill_needs_a_point() {
+        let mut d = f1();
+        let mut st = CommandStack::new();
+        let before = bytes(&d);
+        assert!(st.execute(&mut d, Box::new(SetGeometry::new("OP02", outline(&[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]])))).is_err());
+        assert!(st.execute(&mut d, Box::new(SetGeometry::new("OP03", points(&[])))).is_err());
+        assert_eq!(bytes(&d), before);
+    }
+
+    #[test]
+    fn a_milling_operation_needs_an_outline() {
+        let mut d = f1();
+        let mut st = CommandStack::new();
+        assert!(st.execute(&mut d, Box::new(SetGeometry::new("OP01", points(&[(1.0, 1.0)])))).is_err());
+    }
 }

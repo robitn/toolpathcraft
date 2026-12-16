@@ -84,7 +84,10 @@ fn write_to(tmp: &Path, archive: &Archive) -> Result<(), String> {
     let shown = tmp.display();
     let file = std::fs::File::create(tmp).map_err(|e| format!("{shown}: {e}"))?;
     let mut zip = zip::ZipWriter::new(file);
-    let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    // Entries carry the save time. The zip default is 1980-01-01 when the `time` feature is off.
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated)
+        .last_modified_time(zip::DateTime::default_for_write());
     let mut entries: Vec<(&str, &[u8])> = vec![(PROJECT_ENTRY, &archive.project_json), (STEP_ENTRY, &archive.step)];
     entries.extend(archive.other.iter().map(|(name, bytes)| (name.as_str(), bytes.as_slice())));
     for (name, bytes) in entries {
@@ -165,6 +168,15 @@ mod tests {
         std::fs::create_dir(temp_path(&path)).unwrap();
         assert!(write_archive(&path, &archive()).is_err());
         assert_eq!(std::fs::read(&path).unwrap(), before);
+    }
+
+    #[test]
+    fn entries_are_dated_when_saved_not_1980() {
+        let path = dir("dated").join("a.tpc");
+        write_archive(&path, &archive()).unwrap();
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+        let stamp = zip.by_index(0).unwrap().last_modified().expect("entry has a timestamp");
+        assert!(stamp.year() >= 2025, "entry dated {}", stamp.year());
     }
 
     #[test]

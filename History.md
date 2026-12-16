@@ -9,6 +9,42 @@
 
 ---
 
+## Entry 50 — 2026-12-15
+
+**Summary:** The owner settled the open items from Entry 49. The `m1b-operation-card` branch was merged into `main` (fast-forward, local only, not pushed). The zip entry timestamps were fixed (uncommitted), and two untracked files were deleted on the owner's instruction.
+
+**Work completed**
+1. **Zip timestamps.** `container.rs` entries were dated 1980-01-01 because the zip crate only uses the current time when its `time` feature is on. The `time` feature is now enabled in `tpc-core/Cargo.toml`, and each entry is written with `DateTime::default_for_write()`. A new test, `entries_are_dated_when_saved_not_1980`, checks the year. The `time` crate is MIT OR Apache-2.0, and MIT is elected. `Cargo.lock` changed as a result.
+2. **Deleted (owner-confirmed).** `tpc/testdata/Z-Axis Test.tpc` and `tpc/src/F1Check.vue` were untracked and are now removed.
+3. **Merge.** `m1b-operation-card` (`9a045a5`) was fast-forwarded into `main` (from `39e2739`). `main` is 52 commits ahead of `origin/main`. Nothing has been pushed.
+
+**Decisions (owner, this session)**
+* The cutting placeholders are confirmed: 200 m/min and 0.05 mm per tooth for a mill, 30 m/min for a drill, and Feed Z at one third of Feed XY.
+* The machine profile caps are read as caps.
+* The stock outline is left out of the viewport until S2.
+* Zip timestamps are fixed. The stray test file and `F1Check.vue` are deleted.
+* Dialog design for later: use `Scrapbook/Screenshot 2026-12-15 at 7.03.31 PM.png` as the inspiration when building dialogs (M1b steps 6 and later). It is recorded in the owner's memory, not in the spec.
+
+**Checks run**
+* `cargo test --workspace` passes. `tpc-core` has 135 tests, including the new zip test.
+* `cargo clippy --workspace --all-targets` reports zero warnings.
+* The zip change was not checked in the running app.
+
+**Commits**
+* The zip fix (`tpc/Cargo.lock`, `tpc/crates/tpc-core/Cargo.toml`, `tpc/crates/tpc-core/src/container.rs`) and this entry are committed together on `main` (local, not pushed).
+* The push to `origin/main` was NOT done. GitHub rejected it with "push declined due to email privacy restrictions". All 53 commits on `main` (52 earlier plus the zip commit) are authored with the owner's private email, and the account blocks command-line pushes that expose it. The pending push includes the M1b branch and `5736c5f` (Scrapbook untracked), which removes the three `Scrapbook/*.rs` files from the remote tip. Their content remains in the remote's older history.
+* The Entry 49 statement "Commits: None" referred to the state before the merge. The branch commit `9a045a5` is now on local `main`, not on `origin/main`.
+
+**Open items**
+* Owner: push is blocked. Either turn off "Block command line pushes that expose my email" in GitHub email settings, or approve rewriting the 53 unpushed commits to a no-reply author address (a history rewrite, not done). Then push `main`.
+* Owner: decide whether the `Scrapbook/*.rs` content in the remote's older history needs removing. Rewriting published history is a separate, destructive step and has not been done.
+* M1b step 5: the playback bar and toolpath drawing on selection and visibility. Next when the owner gives the go-ahead.
+* M1b step 6: the tool library and machine profile managers, with the material presets panel (D-62). Build the dialogs from the screenshot named above.
+* M1b step 7: undo and redo and the Update model report in the UI, and the Windows build check (OD-7).
+* Carried from Entries 48 and 49: the card gaps listed in Entry 49 (add-operation actions, tool picker, card position persistence, stored preset id, and Feed Z link). The native File and Edit menus (D-33) are not built.
+
+---
+
 ## Entry 49 — 2026-12-15
 
 **Summary:** M1b (the UI port) advanced through steps 1 to 4. The shell, viewport and browser tree were built in the earlier part of the session, and the operation card (step 4) was built and tested in the running app. The owner set the rules for the card: every field has a built-in value, speed and feed are linked, the machine profile sets some values, and material presets in the tool library override them for one operation. The spec moved to v4.36. Nothing is committed.

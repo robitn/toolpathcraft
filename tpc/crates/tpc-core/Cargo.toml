@@ -8,6 +8,6 @@ tpc-geom = { path = "../tpc-geom" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 dirs = "7"
-zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2"] }
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2", "time"] }
 # MIT OR Apache-2.0; MIT is elected (CLAUDE.md licence rules). Already in the app tree.
 sha2 = "0.11.3"

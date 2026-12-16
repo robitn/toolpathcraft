@@ -1,4 +1,4 @@
-# ToolpathCraft — Technical Specification (v4.23)
+# ToolpathCraft — Technical Specification (v4.24)
 
 > **Status:** Active. Standalone CAM application for a single user. Replaces the Fusion-based design (archived in `archive/Project Specification - Fusion Archive (v2.2).md`).
 > **Project name:** `ToolpathCraft` (alias `tpc`)
@@ -6,6 +6,9 @@
 > **Target stack:** Tauri v2 + Rust + Vue 3 (TypeScript / Pinia) + Three.js
 > **Current focus:** milling. Lathe turning is deferred (OD-10).
 > **Decisions:** Section 13. Open items are listed in Section 13.1.
+
+**Revision notes (v4.24, 2026-12-15):**
+- **Invalid state is stored in the operation (4.5, 4.6, D-54).** Section 4.6 says invalid operations "stay in the file, with the failed check named", but the 4.5 schema had no field for it. An optional `modelCheck` key on each operation now holds the failed checks. Load shows the stored state and does not re-run the checks. The key is optional, so `schemaVersion` stays 1. Owner direction, 2026-12-15, on the architect's recommendation.
 
 **Revision notes (v4.23, 2026-12-15):**
 - **Depth check reading fixed (4.6 check 4, D-53).** The v4.22 wording said `depthBottom` must be at or below the new model's bottom. That fails the baseline F4 (a): F1's `depthBottom` −4 is above the stock bottom −20. The check now reads: `depthBottom` must not be below the new model's bottom, to within 0.01 mm. Owner decision, 2026-12-15.
@@ -527,6 +530,8 @@ Rules:
 * **Migration:** the `project.tpc.json` form is retired. The S1 test fixtures are converted to the container (Section 11.1). The app does not read the old form. Assumed, not checked: the owner has no real projects in the old form. Confirm before M1 closes.
 * **`defaults`** (optional): values by strategy id. This is the project layer of the defaults in Section 4.4. Absent means no project defaults.
 * **`operations`:** list order is program order. There is no separate history or rollback marker (D-47).
+* **`modelCheck`** (optional, D-54) on an operation: set by a model update (Section 4.6) when the operation fails a check. It is an object with `valid: false` and `failedChecks`, a list of the failed check messages, for example `{ "valid": false, "failedChecks": ["outline vertex 0 is 0.011 mm from the nearest edge"] }`. Absent means the operation passed the last check, or has not been checked against the current model. The file holds failed checks only. Flags (4.6 check 4) go to the report and are not stored. Load shows the stored state and does not re-run the checks. An update sets or clears `modelCheck` on every operation in the same command. Re-picking, editing or replacing an operation's geometry clears its `modelCheck` in the same command as the edit.
+* The key is optional and unknown to older builds, which keep it on save (Section 4.4). `schemaVersion` stays 1.
 * **Unknown keys and versions:** Section 4.4.
 * The example's stock top is 10 mm, so the retract of 15 mm is at or above it (D-3).
 
@@ -546,7 +551,7 @@ The owner re-exports a part from a CAD application and imports the new STEP file
 
 **Results:**
 * **Valid:** the operation is kept. Its toolpath is regenerated from the stored values (Section 4.4).
-* **Invalid:** the operation stays in the file, with the failed check named. It produces no toolpath and no G-code. The user re-picks its geometry, or edits or deletes it.
+* **Invalid:** the operation stays in the file, with the failed check named. Its failed checks are saved in the operation as `modelCheck` (Section 4.5, D-54). It produces no toolpath and no G-code. The user re-picks its geometry, or edits or deletes it.
 * Toolpaths are not stored. They are derived from the file and regenerated after each update.
 * A check failure is not a reject on load. The container opens, and the failed operations are shown as invalid.
 
@@ -1121,6 +1126,7 @@ Every 3+1 program is dry-run on the machine (air cut, spindle off, or stock remo
 | **D-51** | Owner decision, 2026-12-14. `cadrum` 0.9.3 with its prebuilt OCCT stays as the STEP kernel (D-14). monstertruck is not adopted; its test results stay in Section 11.5. The D-44 interim exception for `cadrum` is made permanent by the owner. OD-19 is closed. No migration work is planned. |
 | **D-52** | My call, 2026-12-14; the owner may move it. The UI mockup is ported into `tpc/` in a second stage of M1 (M1b), after the engine stage (M1a) passes its gates: F1 golden, F4 and F5 fixtures, and the `tpc-core` command stack. The mockup is frozen at the gate and is a design reference; mock state is not ported; the frontend becomes a view over Tauri commands shared with the MCP server. Staging, port order, and exit are in Section 12. |
 | **D-53** | Owner decision, 2026-12-15. Two readings of Section 4.6 and 11.1 are fixed. (1) Check 4 depth: `depthBottom` (or `zBottom`) must not be below the new model's bottom, within 0.01 mm. The v4.22 wording was inverted and failed F4 (a). (2) F4 (b) moves the pocket wall 2 mm inward. An outward move passes check 2 and is recorded as a limit of the coordinate check. F4 (d) invalidates OP03 and OP04, which share depth −8; the single-operation reading is dropped (architect's call, see v4.23). |
+| **D-54** | Owner direction, 2026-12-15, on the architect's recommendation. An invalid operation is stored in the container. Its `modelCheck` key holds the failed check messages (Section 4.5). Load shows the stored state and does not re-run the checks. Flags are reported and not stored. The key is optional and `schemaVersion` stays 1. Records the failed checks so a reopened project shows them without the old model. |
 
 ---
 

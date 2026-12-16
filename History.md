@@ -9,6 +9,72 @@
 
 ---
 
+## Entry 19 — 2026-12-13
+
+**Summary:** The spec and `CLAUDE.md` were reviewed. The new Build Sources rules in `CLAUDE.md` now override earlier decisions, SolidCore is to be tested as an OCCT replacement, R arcs return as a user-selectable format, and two S1 details were settled (tool `hOffset`, G81 and G83 only). Stale spec text was fixed. The spec is v4.14. No product code was changed.
+
+**Decisions**
+* `CLAUDE.md` Build Sources rules override earlier decisions where they conflict (D-44). Conflicts are resolved with the owner one at a time.
+* SolidCore (tangency-labs) is tested as a possible OCCT replacement (OD-19). D-14 stays until the test decides. D-24 is relaxed for geometry and STEP crates only. The SolidCraft UI, theme, and look crates stay excluded (D-44).
+* Interim exception: `cadrum` and its prebuilt OCCT download stay allowed until OD-19 decides. They are removed if SolidCore passes. If it fails, the owner is asked again (D-44).
+* `arc_format` is `IJK` (default) or `R`, user-selectable (D-45, amends D-29 and D-12). Under `R`, a sweep over 180° takes a negative R, and a full circle or a 180° arc is split in two. The split rule and the 0.1° tolerance at 180° are architect's calls. The sign rule is checked only against the CNC12 manual.
+* A tool carries an optional `hOffset`, the H number for `G43`, defaulting to the tool number (D-46).
+* S1 canned cycles are G81 and G83 only. G82, G84, and G85 move to a later stage (D-46).
+* The `New Direction.md` deletion in the working tree is intended (owner confirmed).
+
+**Changed**
+* `Project Specification.md` v4.14: revision notes for v4.13 and v4.14, Sections 1.1, 4.1, 4.2, 4.3, 4.5, 6.1, 7.1, 7.2, 7.3, 8.2, 8.6.2, 11.3, 12, and 13, OD-19 added, OD-12 to OD-15 added to the answered table, D-44 to D-46 added, D-12 and D-29 amended.
+* Stale text fixed: the Post dialog rationale, `TimelineBar.vue` renamed `PlaybackBar.vue`, the Machine ribbon reference, the tool example in 4.5, F6 operation names, and the S3 exit wording. Decision rows and the v3 revision notes are back in order.
+* `CLAUDE.md`: the spec version number is dropped from the Sources of truth line. The Build Sources section was already in the working tree.
+
+**Verified**
+* Code check by grep only, not by running tests: `tpc/crates/` holds `tpc-core`, `tpc-geom`, and `tpc-post`. The code still reads `project.tpc.json`, still has `face_name`, and has no `arc_format` or `hOffset`.
+
+**Not verified**
+* The licences of `cadrum` and OCCT against the new permissive-only rule. The OCCT licence is recalled from memory, not checked.
+* The R sign rule on any controller other than the CNC12, and the H offset range of 1 to 200.
+* The SolidCore crates are not yet named or tested.
+
+**Open**
+* OD-19 test plan: name the SolidCore crates and run the checks listed in the spec.
+* OD-16, OD-10, and the G18 arc sense remain open.
+* Owner to define the TLM Speeds fields and further tabs. Architect's calls from Entry 17 are still open.
+* Section 12: M1's remaining scope needs splitting into work items.
+* Nothing is committed: `CLAUDE.md`, `History.md`, and `Project Specification.md` are modified, `New Direction.md` is deleted, and `Scrapbook/ui-mockup/` is untracked.
+
+---
+
+## Entry 18 — 2026-12-12
+
+**Summary:** A standalone, clickable Vue mockup of the v4.12 UI is built in `Scrapbook/ui-mockup/`, separate from the real `tpc/` app, so the owner can try the layout, the floating operation card, the locks, Design History and the two library managers. No spec decision changed and no product code was touched.
+
+**Decisions**
+* Mockup location is `Scrapbook/ui-mockup/` (architect's call; the owner may move it to `tpc/`). It is a separate Vite + Vue 3 + Three.js project with its own `package.json`.
+* Mockup behaviour follows the spec as written: library edits are not undoable (Entry 15); "Set as default" and "Restore factory default" act at once, with no confirmation (Section 8.4).
+
+**Changed**
+* `Scrapbook/ui-mockup/`: `package.json`, `vite.config.js`, `index.html`, `README.md`, `.gitignore`, and `src/` (App, title bar, ribbon, browser tree, viewport with View Cube, playback bar, Design History, floating operation card, Tool Library and Machine Profile managers, state, geometry, scene).
+* `tpc/src/App.vue` (the M1 F1 check harness) is not changed.
+
+**Verified**
+* `npm install` and `npm run build` pass.
+* Loaded in headless Chrome: the title bar, ribbon, browser tree, viewport, playback bar and Design History render.
+
+**Not verified**
+* The card, the two dialogs, drag-reorder, playback and the locks were not exercised in a browser. Only the first load was checked.
+
+**Mockup simplifications (not decisions)**
+* Geometry is invented (60 x 44 mm block, 52 x 36 mm outline). Toolpaths are simple patterns, not planner output.
+* View Cube orientation is approximate. Post writes nothing. Operations are not persisted; tools, profiles, defaults and UI layout use `localStorage`.
+* Stock is outline only; material removal is S2 (D-36).
+
+**Open**
+* Owner to try the mockup and mark what to change. Architect's calls from Entry 17 (View Cube position, commands enabled while the card is open, picks) are still open.
+* Owner to define the TLM Speeds fields and further tabs.
+* Not committed.
+
+---
+
 ## Entry 17 — 2026-12-12
 
 **Summary:** The operation card floats, which changes the right-docked placement in D-40. While the card is open, the viewport stays usable (orbit, pan, zoom, View Cube, and geometry picks), and the browser tree and Design History are locked. No code was changed.

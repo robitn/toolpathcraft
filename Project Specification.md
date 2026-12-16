@@ -1,4 +1,4 @@
-# ToolpathCraft — Technical Specification (v4.12)
+# ToolpathCraft — Technical Specification (v4.14)
 
 > **Status:** Active. Standalone CAM application for a single user. Replaces the Fusion-based design (archived in `archive/Project Specification - Fusion Archive (v2.2).md`).
 > **Project name:** `ToolpathCraft` (alias `tpc`)
@@ -6,6 +6,15 @@
 > **Target stack:** Tauri v2 + Rust + Vue 3 (TypeScript / Pinia) + Three.js
 > **Current focus:** milling. Lathe turning is deferred (OD-10).
 > **Decisions:** Section 13. Open items are listed in Section 13.1.
+
+**Revision notes (v4.14, owner direction 2026-12-13):**
+- **Tool `hOffset` and the S1 cycle set (D-46).** `G43` uses the tool's `hOffset`, default the tool number. S1 supports G81 and G83 only.
+- **Housekeeping.** Stale text fixed: the Post dialog rationale, `TimelineBar.vue` renamed `PlaybackBar.vue`, the Machine ribbon reference, the tool example in 4.5, F6 operation names, and the S3 exit wording. OD-12 to OD-15 are added to the answered table. Decision rows and v3 revision notes are back in order. A code check is recorded in Section 12.
+- **The R arc word is user-selectable again (D-45).** The machine profile field `arc_format` is `IJK` (default) or `R`. Under `R`, a sweep over 180° takes a negative R, and a full circle or a 180° arc is split in two. Under `IJK`, D-29 is unchanged. Amends Sections 4.2, 7.1, 7.2, 7.3, 8.6.2, and 11.3, and D-12 and D-29.
+
+**Revision notes (v4.13, owner direction 2026-12-13):**
+- **`CLAUDE.md` Build Sources rules override earlier decisions (D-44).** Where they conflict with a D-item, the rules win. Conflicts are resolved one at a time with the owner.
+- **SolidCore (tangency-labs) is to be tested as a possible OCCT replacement (D-44, OD-19).** `cadrum` and OCCT (D-14) stay in place until the test decides. This relaxes the no-SolidCraft-dependency line of D-24 for geometry and STEP crates only. The UI, theme, and look crates stay excluded. The crates to test are not yet named or checked.
 
 **Revision notes (v4.12, owner direction 2026-12-12):**
 - **The operation card floats (D-43).** It is no longer docked on the right. It can be moved anywhere over the window, and its position is saved. OK commits and closes it. Cancel discards and closes it.
@@ -26,7 +35,7 @@
 **Revision notes (v4.8, UI design, owner direction 2026-12-12):**
 - **Section 8 rewritten to the draft layout (D-40).** The layout is in `Scrapbook/ui-main-window-v1.svg`. Regions: menu bar, document tab bar with model status, ribbon, browser tree (left), viewport (centre) with the playback bar, View Cube and operation card (right), and the Design History strip (bottom).
 - The playback bar sits in the viewport column, above Design History (previously "placement set in the UI design task").
-- Post settings are a dialog opened from the Post ribbon tab, not a docked drawer, because the right edge holds the operation card.
+- Post settings are a dialog opened from the Post ribbon tab, not a docked drawer. *(v4.14: the original reason, that the right edge held the operation card, no longer applies since the card floats, D-43. A dialog is kept as the design.)*
 - Library managers open as dialogs. The title bar no longer holds App or Undo/Redo, which are in the menu bar.
 
 **Revision notes (v4.7, owner direction 2026-12-12):**
@@ -96,16 +105,16 @@
 **Revision notes (v3.3):**
 - Added Section 15, a parked tool-setup sync idea (OD-11), with a review of the three reference providers in `Scrapbook/`. Not scheduled. Nothing in S1–S4 depends on it.
 
+**Revision notes (v3.4):**
+- Rhai is the post engine for all controller flavours, from S1 (D-13). It is no longer tied to S4 or to 4th-axis work.
+- The Rust core emits neutral motion blocks. A Rhai script per flavour formats them.
+- Renamed the Centroid dialect script to `centroid.rhai` (Section 7.3).
+
 **Revision notes (v3.5, M0 results):**
 - OCCT binding chosen: `cadrum` 0.9.3, with prebuilt OCCT 8.0.2 (Section 5.1, D-14). The earlier 0.7.x / 8.0.0-beta1 note is superseded.
 - SolidCraft exports AP242, not AP214. The reader accepts it (Section 5.1).
 - Tool-change syntax is `T<number> M6`, verified against the Centroid manual. The earlier `M6 T<number>` was wrong (Section 7.1).
 - Golden F1 written by hand and checked against the manual (`tpc/testdata/f1/`). Section 11.2.
-
-**Revision notes (v3.4):**
-- Rhai is the post engine for all controller flavours, from S1 (D-13). It is no longer tied to S4 or to 4th-axis work.
-- The Rust core emits neutral motion blocks. A Rhai script per flavour formats them.
-- Renamed the Centroid dialect script to `centroid.rhai` (Section 7.3).
 
 **Revision notes (v3.6, rename):**
 - The project is renamed from CraftCAM to ToolpathCraft, alias `tpc`. The name CraftCAM was already in use.
@@ -131,17 +140,17 @@
 - Placed the items from `WishList.md` in the sections they belong to. None is scheduled. Each is marked "wish, unscheduled" and gets no stage or milestone: rest machining (Section 5.2), workholding library (Section 5.5), UI settings and menus (Section 8.5), and MCP server (Section 9.4).
 - No decisions changed.
 
+**Revision notes (v3.10, libraries and user folder):**
+- Libraries and user settings live in the OS user folder, not in the project (D-22): macOS `~/Library/Application Support/ToolpathCraft/`, Windows `%APPDATA%\ToolpathCraft\`. D-16 still holds for operations and the project file.
+- Projects keep a snapshot of each library tool and of the machine profile they use (Section 4.5). The program is generated from the snapshot.
+- "Scope" in the wishlist entries meant which content a library holds and whom it serves. It is now an open item (OD-16 and OD-17). *(v4.14: the number OD-17 now refers to the MCP server shape, Section 13.1.)*
+
+
 **Revision notes (v3.11, rapids and M6; M1 golden):**
 - Z-only rapids are one move under `per_axis` (D-23). The Centroid G0 convention is that Z moves separately: Z up first, then XY, Z down last (GandMcodes G00 and the G28 note; CNC12 mill manual 10.7.1). A move with no XY change has nothing to clear.
 - The planner no longer emits a retract move before each XY rapid. Under `per_axis` the emitter lifts. Under `linear` the planner lifts to retract first, so a diagonal G0 never runs low over the part.
 - No M9 before M6 (D-17). The planner had emitted one, and it is removed.
 - F1 golden regenerated by hand (11.2). The live golden comparison passes.
-
-**Revision notes (v3.10, libraries and user folder):**
-- Libraries and user settings live in the OS user folder, not in the project (D-22): macOS `~/Library/Application Support/ToolpathCraft/`, Windows `%APPDATA%\ToolpathCraft\`. D-16 still holds for operations and the project file.
-- Projects keep a snapshot of each library tool and of the machine profile they use (Section 4.5). The program is generated from the snapshot.
-- "Scope" in the wishlist entries meant which content a library holds and whom it serves. It is now an open item (OD-16 and OD-17).
-
 ---
 
 ## 1. Strategic Pivot & Rationale
@@ -151,7 +160,7 @@
 * **No Fusion dependency (D-11):** ToolpathCraft has no runtime, API, file-format, or post-processor dependency on Fusion.
 * **Own contracts (D-2):** tool library, project, and operation schemas are ToolpathCraft-native. No Fusion field names are used.
 * **Inputs:** geometry enters through a STEP file (AP214, AP242) from any CAD application (D-24).
-* **No CAD companion (v4.0, D-24):** ToolpathCraft has no runtime, API, or file-format dependency on any CAD application. It does not link against SolidCraft code, and it has no live link to a CAD application.
+* **No CAD companion (v4.0, D-24):** ToolpathCraft has no runtime, API, or file-format dependency on any CAD application, and no live link to one. *Amended in v4.13 (D-44): SolidCore geometry and STEP crates from tangency-labs may be linked as libraries once evaluated (OD-19). The SolidCraft UI, theme, and look crates stay excluded.*
 
 ### 1.2 Why Tauri v2 + Vue 3 + Three.js (instead of `egui` / `wgpu`)
 * **macOS GPU reliability:** SolidCraft's native UI uses `egui` + `wgpu`, which brings AppKit/Metal main-thread initialization, Retina DPI scaling, and fast-moving API changes on macOS.
@@ -167,7 +176,7 @@
 |---|---|---|
 | **S1** | 3-axis milling. Operations: contour, pocket (contour-parallel offsets), drill. Native tool library. Rhai post engine with the Centroid CNC12 dialect script (OD-2). G-code emitter with arcs. Viewport with toolpaths, shown when an operation is selected (D-36). STEP import (AP214, AP242). `.tpc` project container (D-25). Model update with invalidation (Section 4.6, D-26). Full-circle and up-to-360° arcs in one command (D-29). Tool and machine managers (D-30). Preferences, user defaults with restore (D-31). Window and dialog persistence. Menu bar (macOS system menu; Windows in-window) and ribbon shell (D-33). Undo and redo over every edit (D-35). Design History with rollback marker (D-34). | Golden test F1 passes (Section 11.2). Model-update fixtures F4 pass (Section 11.1). |
 | **S2** | Stock model (voxel heightfield, OD-4). Collision and holder checks. Cycle-time estimate. Full ingest validation. Retract and flute checks. Workholding library and manager, with the fixture-bounds check (D-30). Material-removal display in the simulation run (D-36). Adaptive and trochoidal clearing (D-20). | F1 passes. Collision fixture passes. |
-| **S3** | 3+1 milling for setups rotated about machine X. Transition retracts. A-index emission. | F2 and F3 pass unit and fixture tests. Machine dry run passes (Section 11.4). |
+| **S3** | 3+1 milling for setups rotated about machine X. Transition retracts. A-index emission. | F2 passes, and the 3+1 cases of F3 pass, as unit and fixture tests. Machine dry run passes (Section 11.4). |
 | **S4** | 4th-axis cylindrical wrapping (milling). | Per-feature fixture tests. |
 
 Lathe turning and threading are not staged. They are deferred until OD-10 is reopened.
@@ -206,7 +215,7 @@ tpc/
     │   ├── BrowserTree.vue     # Left browser tree, docked to the left window edge (Setups, Stock, Operations, Tool Library; Section 8.2)
     │   ├── OperationPanel.vue  # Floating operation card, movable; generated from strategy declarations (Sections 8.4, D-43)
     │   ├── Viewport3D.vue      # Three.js canvas: B-rep faces/edges, stock, toolpaths, View Cube
-    │   ├── TimelineBar.vue     # Bottom operation strip, playback scrubber, G-code line sync
+    │   ├── PlaybackBar.vue     # Playback and DRO bar in the viewport column: play, speed, stepping, scrubber, G-code line sync (Section 8.2)
     │   ├── DesignHistory.vue   # Design History strip along the bottom, with rollback marker (Section 8.8)
     │   ├── MenuBar.vue         # In-window menu bar on Windows only; macOS uses the system menu bar (Section 8.5)
     │   ├── Managers/           # Tool library, machine, and workholding managers (Section 8.6)
@@ -241,12 +250,12 @@ pub enum Motion {
 }
 
 pub struct CannedCycle {
-    pub kind: CycleKind,           // G81 | G82 | G83 | G84 | G85 (S1)
+    pub kind: CycleKind,           // G81 | G83 (S1). G82, G84, G85 are later (D-46)
     pub xy: [f64; 2],
     pub r_plane: f64,
     pub z_bottom: f64,
     pub peck: Option<f64>,         // G83
-    pub dwell: Option<f64>,        // G82, G84
+    pub dwell: Option<f64>,        // G82, G84 (later, D-46)
     pub retract: RetractMode,      // G98 | G99
     pub feed: f64,                 // mm/min
 }
@@ -264,8 +273,10 @@ Rules:
 * Threading (G76) and the lathe feed modes (G95/G96) are deferred with lathe (OD-10). They are not in this enum until reopened.
 
 ### 4.2 Arc rules
-* **Emitted form (D-29):** every arc is written as I/J/K from the start point. The emitter never writes R. R cannot describe a full circle on the CNC12 (mill manual 12.3, GandMcodes Method 1), and a negative R would be needed for any sweep over 180°.
-* **Sweep:** an arc may sweep up to 360° in one command. A full circle is one `Arc` point whose end equals the previous point, with `center` and `radius` set. The emitter does not split arcs. D-5 is superseded for the emitter.
+* **Emitted form (D-29, D-45):** the machine profile's `arc_format` selects the form. `IJK` is the default: every arc is written as I/J/K from the start point. `R` is user-selectable for controllers that use it (D-45).
+  * **IJK:** one command per arc, including a full circle. R cannot describe a full circle on the CNC12 (mill manual 12.3, GandMcodes Method 1), and a negative R would be needed for any sweep over 180°, which is why IJK is the default.
+  * **R (D-45):** a sweep under 180° uses a positive R. A sweep over 180° uses a negative R. A full circle, and any arc within 0.1° of 180° (where R is ill-conditioned), is split at its midpoint into two arcs before emission. The split is made by the emitter and is not seen by the offset library. The sign rule is as the CNC12 manual describes it (12.3). It is unverified for other controllers, and each dialect script must confirm it.
+* **Sweep:** an arc may sweep up to 360° in one command under IJK. A full circle is one `Arc` point whose end equals the previous point, with `center` and `radius` set. Under IJK the emitter does not split arcs. Under R it splits as above (D-5 applies again, for R only).
 * **Offset library limit (not a G-code rule):** `cavalier_contours` stores arc segments as bulges limited to 180° (Section 5.2, Section 14.4). Arcs and full circles are split before offsets are computed. The split is internal to offsetting and is not seen by the emitter.
 * Ingest checks, for the start point (previous `pos`), the end point, and the center: each is within 0.001 mm of `radius` from `center`. A full circle is the only arc whose start and end coincide. Any other arc with coincident start and end is a reject (zero sweep).
 
@@ -295,6 +306,7 @@ A project does not reference the library by path. It keeps a snapshot of each to
       "shoulderLength": 12.0,
       "overallLength": 50.0,
       "shankDiameter": 6.0,
+      "hOffset": 3,
       "holder": {
         "gaugeLength": 38.1,
         "segments": [ { "height": 17.46, "lowerDiameter": 47.0, "upperDiameter": 47.0 } ]
@@ -305,7 +317,7 @@ A project does not reference the library by path. It keeps a snapshot of each to
 ```
 
 Rules:
-* `id` is unique. `number` is the control's tool number (the T word), unique within the library, and at least 1. It is not a pocket. The pocket is controller state (D-15).
+* `id` is unique. `number` is the control's tool number (the T word), unique within the library, and at least 1. It is not a pocket. The pocket is controller state (D-15). `hOffset` (optional, integer from 1 to 200) is the H number for `G43`. It defaults to `number` and must match the H offset set in the control's Tool Library (D-46).
 * Tool types in S1: `flat_endmill`, `ball_endmill`, `drill`. Others are added with their stage.
 * Lengths are entered in mm. Inch input is converted on entry.
 
@@ -420,14 +432,16 @@ When an operation is created, or a field is reset, its value is resolved from la
   "tools": [
     {
       "id": "t-6mm-flat",
-      "number": 1,
+      "number": 3,
       "name": "6 mm flat endmill",
       "type": "flat_endmill",
       "diameter": 6.0,
       "cornerRadius": 0.0,
       "fluteLength": 18.0,
+      "shoulderLength": 12.0,
       "overallLength": 50.0,
       "shankDiameter": 6.0,
+      "hOffset": 3,
       "holder": { "gaugeLength": 38.1, "segments": [] }
     }
   ],
@@ -522,6 +536,7 @@ The owner re-exports a part from a CAD application and imports the new STEP file
 
 ### 5.1 Ingest and display [S1]
 * STEP is read through an OCCT binding. **`truck-stepio` is not used**: its docs state that STEP input is not yet available (checked 2026-12-11).
+* **Under evaluation (v4.13, D-44, OD-19):** SolidCore from tangency-labs, as a possible replacement for the OCCT binding. Until the test decides, the binding below stays.
 * Binding: `cadrum` 0.9.3 (chosen in M0, D-14). `cargo build` downloads a prebuilt OCCT 8.0.2 for the target (macOS arm64 verified; Windows and Linux listed by the crate). Pin the crate version and record the OCCT version. `opencascade-rs` was not evaluated.
 * STEP input (v4.0): the targets are AP214 and AP242, from any CAD application. The reader accepts an AP242 file exported by SolidCraft, and the M0 fixture reads with the expected volume and bounds. AP214 is not yet tested. S1 adds an AP214 fixture exported from Fusion (Section 11.1). AP203 is not a target.
 * Geometry is selected by explicit picks in the viewport: edge loops (outline and islands) and drill points, stored as coordinates (D-8, D-24). Automatic feature recognition is out of scope for S1 (OD-6). Face names from a CAD file are not used.
@@ -590,7 +605,7 @@ Not in scope for S1–S4. When lathe is reopened, its rules are specified then. 
 * An operation `strategy.id` that is unknown, or not allowed for the active stage (Section 7.2).
 * A strategy parameter that is missing (no default and no value), or has a value outside its type, range, or allowed values. This applies to user defaults and project defaults too (Section 4.4).
 * A `schemaVersion` above the version the app supports, in the project, an operation's strategy, or `userDefaults` (Section 4.4).
-* A cycle outside the supported set: G81–G85 in S1. Threading is deferred (OD-10).
+* A cycle outside the supported set: G81 and G83 in S1 (D-46). Threading is deferred (OD-10).
 * An arc whose plane is not XY, XZ, or YZ. An arc whose start, end, or center radius differs by more than 0.001 mm. A non-circle arc whose start and end coincide (Section 4.2).
 * **Retract below stock top** for any operation (D-3).
 * A pocket loop that self-intersects.
@@ -618,10 +633,10 @@ Not in scope for S1–S4. When lathe is reopened, its rules are specified then. 
   * `linear`: G0 is emitted as a single move. Use only where the controller's own G0 path is known to be safe.
   * `per_axis`: a G0 that changes XY is emitted as Z to clearance, then XY at clearance, then Z to target. A G0 with no XY change is one Z move (D-23).
   * **CNC12 (D-18):** the profile uses `per_axis`. The CNC12 G-code notes (GandMcodes, the G28 note, which refers to G0) say the control moves Z separately: Z up first, Z down last. The emitter does not rely on that order.
-* **Arcs:** G2/G3 with G17, G18, or G19 selected by plane. Return to G17 after a non-XY arc. I/J/K are relative to the start point, for every arc including full circles (D-29, Section 4.2). The R form is not emitted.
+* **Arcs:** G2/G3 with G17, G18, or G19 selected by plane. Return to G17 after a non-XY arc. With `arc_format` `IJK` (default), I/J/K are relative to the start point, for every arc including full circles (D-29, Section 4.2). With `R`, the R word is written and large arcs and full circles follow the rules in Section 4.2 (D-45).
 * **Feeds:** G94 (mm/min) in S1–S3. G93 for rotary wrapping (S4).
 * **Canned cycles:** G98 or G99 per `retract`, then the cycle word with R, Z, Q, P, and F. G80 after each cycle group.
-* **Tool change:** `T<number> M6`, then `G43 H<number>`, when `toolId` changes and before the first operation. The T word comes before M6 (Centroid manual, GandMcodes §M06; verified). M6 also moves Z home and stops the spindle and coolant (GandMcodes §M06), so the emitter re-issues the spindle and coolant words after it. No separate M9 is emitted before M6 (D-17).
+* **Tool change:** `T<number> M6`, then `G43 H<h>`, where `h` is the tool's `hOffset` (default: the tool number, D-46), when `toolId` changes and before the first operation. The T word comes before M6 (Centroid manual, GandMcodes §M06; verified). M6 also moves Z home and stops the spindle and coolant (GandMcodes §M06), so the emitter re-issues the spindle and coolant words after it. No separate M9 is emitted before M6 (D-17).
 * **Spindle and coolant:** `S` with `M3`/`M4` on tool change or RPM change. `M7`/`M8`/`M9` on coolant change.
 
 ### 7.2 Machine profile (user library, snapshotted per Section 4.5)
@@ -637,7 +652,7 @@ Not in scope for S1–S4. When lathe is reopened, its rules are specified then. 
 | `home_mm` | Machine position for the tool-change and retract moves (v4.1). Used by `G53_G0_Z0` | — |
 | `spindle_nose` | Spindle nose and gauge geometry: nose diameter, length to gauge (v4.1). Used by the S2 holder and head checks (Section 5.5) | — |
 | `retract_style` | `G53_G0_Z0` \| `clearance_plane` | `G53_G0_Z0` |
-| `arc_format` | `IJK` only. The R form is not emitted (D-29) | `IJK` |
+| `arc_format` | `IJK` \| `R`. User-selectable (D-45). Rules in Section 4.2 | `IJK` |
 | `native_units` | The control's native units, `mm` or `in` (Section 7.3) | — |
 | `a_axis.enabled` | Allows 3+1 (S3) | `false` |
 | `a_axis.sign` | `+1` or `-1`, controller A convention | — |
@@ -658,7 +673,7 @@ Not in scope for S1–S4. When lathe is reopened, its rules are specified then. 
 Checked against the local Centroid documentation in `~/Developer/CentroidDocumentation_MD` (Section 14.3).
 
 * **Planes:** G17 = XY (mill default), G18 = ZX, G19 = YZ. G18 is used only for non-XY arcs.
-* **Arcs:** G2/G3 with incremental I, J, K from the start point. The emitter never writes R. Full circles are written as one command with I/J/K (D-29, Section 4.2).
+* **Arcs:** G2/G3 with incremental I, J, K from the start point by default. Full circles are one command with I/J/K (D-29, Section 4.2). The CNC12 profile defaults to `IJK`. `R` can be selected (D-45).
 * **Absolute mode:** G90 in the header.
 * **Units:** G21 in the header. G20/G21 select how the job file is read and do not change the control's native units. The profile must record the native units.
 * **Inverse time (S4):** G93 with `F = 1.0 / block_time_min` on every simultaneous rotary block. G94 restores mm/min on 3-axis blocks.
@@ -696,7 +711,7 @@ Checked against the local Centroid documentation in `~/Developer/CentroidDocumen
 * **Playback & DRO bar (S1):** in the viewport column, above the Design History strip (Section 8.8), spanning the viewport width only. Play/pause, speed multiplier, single-block stepping, live X/Y/Z readout. An A readout appears only in 3+1 mode (S3). The layout is set in Section 8.9.
 * **Playback linkage:** each G-code line maps to a segment with a line index and operation ID. Scrubbing highlights the G-code line, and selecting a line moves the scrubber.
 * **Cycle time:** labelled "estimate." Computed by ToolpathCraft from move lengths and feeds, plus rapids at `rapid_feed`, plus tool-change time (D-10).
-* **Post settings (S1, D-40):** dialect, retract style, arc format, `g0_interpolation`, and export of the `.nc` file. They open as a dialog from the Post ribbon tab (Section 8.5), not as a docked panel, because the right edge holds the operation card.
+* **Post settings (S1, D-40):** dialect, retract style, arc format, `g0_interpolation`, and export of the `.nc` file. They open as a dialog from the Post ribbon tab (Section 8.5), not as a docked panel. Dialect, retract style, arc format (`IJK` or `R`, D-45), and `g0_interpolation` are the active machine profile's values (Section 7.2).
 
 ### 8.3 Binary streaming
 * Tessellated meshes go to Vue as Float32Array vertex and normal buffers. Toolpath vertices use the same binary response format.
@@ -756,11 +771,11 @@ Opens as a dialog (Section 8.6). Layout: a list on the left, the editor on the r
 * **Dialog:** geometry is persisted (Section 8.5).
 
 #### 8.6.2 Machine Profile Manager (S1, D-42)
-Opens as a dialog from the Machine ribbon group (Section 8.5) or the Library tab. Same look and feel as the TLM (Section 8.6.1): a list on the left, and a tabbed panel on the right. The header always shows the profile name, its id, and its dialect. The draft is `Scrapbook/ui-machine-profile-v1.svg`.
+Opens as a dialog from the Library ribbon tab (Section 8.5) or the Post settings dialog (Section 8.2). Same look and feel as the TLM (Section 8.6.1): a list on the left, and a tabbed panel on the right. The header always shows the profile name, its id, and its dialect. The draft is `Scrapbook/ui-machine-profile-v1.svg`.
 
 * **List (left):** profile name and id, sorted by name. A filter box above the list. Buttons below: New, Duplicate, Delete. Profile ids cannot leave `profiles/` (Section 11.3).
 * **Tabs (right, proposal for the owner to confirm):**
-  * **Controller:** dialect (from the installed dialect scripts; S1 is `centroid.rhai`), native units (`mm` or `in`, Section 7.3), `g0_interpolation` (`per_axis` or `linear`), retract style, and arc format (IJK only, D-29).
+  * **Controller:** dialect (from the installed dialect scripts; S1 is `centroid.rhai`), native units (`mm` or `in`, Section 7.3), `g0_interpolation` (`per_axis` or `linear`), retract style, and arc format (`IJK` default or `R`, D-45).
   * **Travel:** travel per axis (min and max), `z_max_mm`, `clearance_z`, and `home_mm`. These are the machine geometry used by the travel and transition checks.
   * **Spindle:** spindle nose geometry (`spindle_nose`) and `rapid_feed`. Nose geometry is used from S2 (Section 5.5).
   * **Rotary:** A-axis enabled, sign, travel in degrees, and `rotary_center_mm`. Greyed out in S1, used from S3.
@@ -852,15 +867,15 @@ The layout is the draft in `Scrapbook/ui-main-window-v1.svg`. Its regions, top t
 ### 11.1 Fixtures
 * **F1 — 3-axis (S1):** one contour, one pocket with an island, one drill group (G81 and G83), two tools (one tool change), single setup.
 * **F2 — 3+1 (S3):** two setups, one at A0 and one at A90, two tools across them.
+* **F3 — Rejections:** a 3D operation; an unsupported cycle; an unknown `toolId`; a duplicate tool `number`; a setup rotated about Y; an arc with mismatched radius; a zero-sweep arc (start equal to end, not a full circle); retract below stock top; `z_transition` above `z_max_mm`; a non-orthonormal WCS; a commanded angle outside travel; an unknown strategy id; an out-of-range parameter; a `schemaVersion` above the supported one.
 * **F4 — Model update (S1, v4.0):** F1's container with a changed STEP. Four cases, each checked against Section 4.6:
   * (a) the same STEP re-imported: all operations valid;
   * (b) one pocket wall moved 2 mm: that operation invalid, the others valid;
   * (c) the body moved in the model frame: all operations invalid, with the frame shift reported;
   * (d) the model made shallower below `depthBottom`: that operation invalid.
 * **F5 — AP214 (S1, v4.0):** a STEP file exported from Fusion as AP214. It reads with the expected volume and bounds, and F1's pocket loops match its edges. The fixture is the owner's Fusion export, to be added to `tpc/testdata/`. Not yet present.
-* **F6 — Design History (S1, v4.3):** F1 with a third operation added after OP02. Move the marker to OP02: OP03 and later are suspended, and the program has only OP01 and OP02. Edit OP01: OP01 and every later entry are dirty, and no entry is deleted. Undo the edit: OP01 is restored and the marker is unchanged. Post with the marker on OP02 is refused.
+* **F6 — Design History (S1, v4.3):** F1 (OP01 contour, OP02 pocket, OP03 G81 drill, OP04 G83 drill). Move the marker to OP02: OP03 and OP04 are suspended, and the program has only OP01 and OP02. Edit OP01: OP01 to OP04 are all dirty, and no entry is deleted. Undo the edit: OP01 is restored and the marker is unchanged. Post with the marker on OP02 is refused.
 * **F7 — Material-removal display (S2, D-36):** F1's sequence run. The stock volume removed after each operation matches the expected volume for that operation to the grid resolution. The stock state at the marker matches the state after the last operation up to it. Playback of one operation removes material only within its tool sweeps.
-* **F3 — Rejections:** a 3D operation; an unsupported cycle; an unknown `toolId`; a duplicate tool `number`; a setup rotated about Y; an arc with mismatched radius; a zero-sweep arc (start equal to end, not a full circle); retract below stock top; `z_transition` above `z_max_mm`; a non-orthonormal WCS; a commanded angle outside travel; an unknown strategy id; an out-of-range parameter; a `schemaVersion` above the supported one.
 
 ### 11.2 Golden test (F1)
 * **Reference:** a hand-written `.nc` for F1 at `tpc/testdata/f1/F1-golden.nc`, with the fixture definition in `F1.md`. Checked against the Centroid CNC12 mill manual. Arc radii and sweeps were checked mechanically (12 arcs, no failures).
@@ -872,7 +887,7 @@ The layout is the draft in `Scrapbook/ui-main-window-v1.svg`. Its regions, top t
 * **Allowed differences:** header and footer text; G80 placement after cycles; tool-change block placement; arc format (I/J/K versus R, if the reference uses one and the output uses the other).
 
 ### 11.3 Unit tests
-* **Arcs:** start, end, and center radius within and outside 0.001 mm; a full circle is one command with I/J/K and start equal to end; a sweep over 180° is one command with no split; a non-circle arc with start equal to end is rejected; I/J/K sign and relative conversion.
+* **Arcs:** start, end, and center radius within and outside 0.001 mm; a full circle is one command with I/J/K and start equal to end; a sweep over 180° is one command with no split; a non-circle arc with start equal to end is rejected; I/J/K sign and relative conversion. With `arc_format` `R`: a sweep under 180° gets a positive R, a sweep over 180° a negative R, and a full circle or a 180° arc is split in two (D-45).
 * **Rotary angle:** θ at 0°, 90°, −90°, and 180°, including 180° with `n_y` of ±1e-16. All must normalise to 180°. Both `a_axis.sign` values. Travel check accepts equivalent angles (θ ± 360) and rejects out-of-travel angles.
 * **WCS:** orthonormal and right-handed passes; a reflected matrix (determinant −1) is rejected.
 * **Mode detection:** top-down, rotated about X, rejected about Y.
@@ -894,7 +909,7 @@ The layout is the draft in `Scrapbook/ui-main-window-v1.svg`. Its regions, top t
 * **Container (D-25):** save then load gives the same `project.json` and STEP bytes. A failed save leaves the previous file intact. A container missing `project.json` or `model/part.step` is rejected.
 * **Model update (D-26):** each check in Section 4.6 has a pass and a fail case. The 0.01 mm tolerance is tested at 0.009 mm and 0.011 mm. A drill point is checked against a circular edge centre in X and Y only.
 * **Complete output (D-27):** every operation's G0 rapids and `T<n> M6` changes appear in the emitted program. None is removed by the post.
-* **Full circles (D-29):** a full circle emits one G2 or G3 with I/J/K and no split. A 270° arc emits one command. A non-circle arc with start equal to end is rejected.
+* **Full circles (D-29, D-45):** under `IJK`, a full circle emits one G2 or G3 with I/J/K and no split. Under `R`, it emits two arcs. A 270° arc emits one command. A non-circle arc with start equal to end is rejected.
 * **Undo and redo (D-35):** undo reverses the last command on any object, including an edit to Operation 1 made after Operation 5 was added. Undo then redo gives the same project bytes. A new command after an undo clears the redo stack. A marker move does not clear it. Undoing a model update restores the previous model.
 * **Toolpath display on selection (D-36, S1):** selecting an operation shows its toolpath. An operation after the marker shows none.
 * **Browser tree (D-37, S1):** the Sequence view matches the Design History order after an insert, delete, reorder, and marker move. Each Tool Library row opens the manager.
@@ -925,6 +940,7 @@ Every 3+1 program is dry-run on the machine (air cut, spindle off, or stock remo
 * Operation dialogs generated from parameter declarations (Section 8.4), with built-in defaults and per-operation edits. User defaults and project defaults are read and written (Section 4.4, D-19, D-31).
 * **v4.1 additions (not yet built):** the arc change (Section 4.2), the tool library manager (4.3), the machine manager (7.2), `userDefaults` set and restore (8.4), the preferences UI, window and dialog persistence, the menu bar and ribbon shell, undo and redo (8.7), the Design History (8.8), toolpath display on selection (8.2, D-36), and the left browser tree (8.2, D-37).
 * **Status (v3.10, M1 rework to 4.4):** not committed. Done: the user folder, profile and tool-library snapshots, settings and UI state (D-22). Done: strategy declarations and four-layer defaults (`strategy.rs`), load-time fill and validation, unknown keys kept at every level, the typed view the planner reads, and `new_operation`. F1 is split into one G81 and one G83 operation (OP03, OP04). No migrations exist yet: a lower `schemaVersion` is refused, not migrated. Presets are read by `load_preset` but the app does not call it yet. Not done: the operation dialog (8.4), and writing presets (S2). The golden is regenerated (11.2). The golden test passes after the two planner defects in 11.2 were fixed. Startup errors show only in the terminal, not in a dialog.
+* **Code check (v4.14, 2026-12-13, by grep, not by running tests):** `tpc/crates/` holds `tpc-core`, `tpc-geom`, and `tpc-post` only. `tpc-bridge` and `tpc-sim` do not exist yet, which matches the staging. The code still reads `project.tpc.json`, still has `face_name` (`project.rs`, `plan.rs`), and has no `arc_format` setting (D-45). The v4.2 to v4.14 UI items (Sections 8.2 to 8.9) are not built. `src/` holds only `App.vue` and the mesh and toolpath codecs.
 * Exit: F1 golden test passes (Section 11.2). F4 model-update fixtures pass (Section 11.1). F5 AP214 fixture reads (Section 11.1).
 * Windows build check at M1 exit (OD-7).
 
@@ -939,7 +955,7 @@ Every 3+1 program is dry-run on the machine (air cut, spindle off, or stock remo
 
 **M3 — Stage 3**
 * 3+1: mode detection, WCS and travel checks, transition retract, A-index emission, dry-run procedure.
-* Exit: F2 and F3 pass unit and fixture tests. F2 passes the machine dry run.
+* Exit: F2 passes, and the 3+1 cases of F3 pass, as unit and fixture tests. F2 passes the machine dry run.
 
 **M4 — Stage 4**
 * 4th-axis cylindrical wrapping (milling).
@@ -958,6 +974,7 @@ Every 3+1 program is dry-run on the machine (air cut, spindle off, or stock remo
 | **G18 arc sense** | Direction of G2/G3 in the ZX plane | Open. The Centroid manual notes that G2 in G18 runs counter-clockwise in XZ. Test before any non-XY arc is emitted (Section 14.3). |
 | **OD-16** | Workholding library scope: which fixture types it holds, and which fields it records for each | Open. To be decided at the start of S2 (Section 5.5, D-30). Location is fixed by D-22. |
 | **OD-17** | MCP server shape: separate server or part of the app, and which operations it exposes | Part of the app (D-28). The operation list is open and is decided when M1.5 starts (Section 9.4). |
+| **OD-19** | Can SolidCore (tangency-labs) replace the OCCT binding (`cadrum`)? | Open, v4.13. To be tested: STEP AP214 and AP242 read, volume and bounds on the M0 fixture, edge and circle-centre queries (Section 4.6), display meshing, macOS and Windows build. Crates to test are not yet named. Until it decides, D-14 stays. |
 | **OD-11** | Tool-setup sync with controller tool tables | Parked. Not scheduled. Evaluate after the S1 golden test. Samples in `Scrapbook/`; see Section 15. |
 
 ### 13.2 Answered (2026-12-11)
@@ -973,6 +990,10 @@ Every 3+1 program is dry-run on the machine (air cut, spindle off, or stock remo
 | **OD-3** | Live SolidCraft sync | Withdrawn in v4.0 (D-24). The STEP file is the only input. |  |
 | **OD-8** | SolidCraft repo pin | Withdrawn in v4.0 (D-24). No SolidCraft dependency. | Section 14.1. |
 | **OD-9** | Overlap with SolidCraft's planned CAM | Withdrawn in v4.0 (D-24). The overlap no longer applies to a companion design. | Section 14.2. |
+| **OD-12** | Operation and parameter model | Per-strategy declarations, generated dialogs, four-layer defaults. | D-19. Sections 4.4, 4.5, 8.4. |
+| **OD-13** | Pocketing and clearing strategies by stage | S1 contour-parallel only. Adaptive and trochoidal in S2. | D-20. |
+| **OD-14** | F1 pocket crescent loops | Kept and cut. | D-21. |
+| **OD-15** | Rapid path and M9 before M6 | `per_axis` rapids for CNC12. No M9 before M6. | D-17, D-18, D-23. |
 | **OD-18** | Stock state in the Design History traversal | Answered by the owner, 2026-12-12: material-removal display is wanted. | D-36. Stock display in S2 (Section 5.5). |
 
 ### 13.3 Decided
@@ -990,7 +1011,7 @@ Every 3+1 program is dry-run on the machine (air cut, spindle off, or stock remo
 | **D-9** | A single rotated setup enters 3+1 mode. |
 | **D-10** | Cycle time is ToolpathCraft's own estimate. The Fusion `estimatedTime` is not used. |
 | **D-11** | ToolpathCraft has no runtime, API, file-format, or post-processor dependency on Autodesk Fusion. |
-| **D-12** | The S1 dialect is Centroid CNC12. Arcs are emitted as incremental I, J, K only. |
+| **D-12** | The S1 dialect is Centroid CNC12. Arcs are emitted as incremental I, J, K by default (R is selectable, D-45). |
 | **D-13** | All controller flavours are Rhai scripts, from S1. The Rust core emits neutral motion blocks and does not format G-code. |
 | **D-14** | The OCCT binding is `cadrum` 0.9.3, with a pinned crate version and prebuilt OCCT. |
 | **D-15** | The tool number (`number`, the T word) stays on the tool. The pocket or bin is controller state and is not stored in the tool library. The S1 target is a carousel ATC, so the post emits `T<n> M6` and `G43 H<n>` with no pocket data. Random ATC (`Tnn M107` prefetch) is out of scope until decided. |
@@ -998,16 +1019,16 @@ Every 3+1 program is dry-run on the machine (air cut, spindle off, or stock remo
 | **D-17** | M6 stops the spindle and coolant (GandMcodes §M06). No separate M9 is emitted before M6. The emitter re-issues spindle and coolant after M6 (Section 7.1). Architect's decision, 2026-12-11; the owner may override. Resolves the M9 part of OD-15. |
 | **D-18** | The CNC12 profile uses `per_axis` rapids. The CNC12 G-code notes say the control moves Z separately (Z up first, Z down last). The emitter does not rely on that order, and `per_axis` keeps each rapid explicit. The F1 golden's rapid blocks change to match. Architect's decision, 2026-12-11; the owner may override. Closed 2026-12-11: the clearance hop at loop starts is kept. XY travel then runs at clearance height (25 mm, above every stock and fixture height), not at retract (5 mm, 5 mm above the stock top, which a fixture or clamp could reach). The hop does not rely on the controller's Z order. Resolves the rapid part of OD-15. |
 | **D-19** | Operation model (Sections 4.4, 4.5, 8.4): per-strategy parameter declarations, dialogs generated from them, four-layer defaults, resolved values stored per operation, unknown keys preserved. Architect's decision, 2026-12-11; the owner may override. Resolves OD-12. Ranges are initial values. |
-| **D-21** | F1 pocket crescent loops (OD-14) are kept and cut. A coverage check (stdlib script, scratch, not in the repo, 0.05 mm grid) found that the golden's loops leave 4.44 mm² of inner slivers per level. With the crescents added, the slivers are 0.00 mm². The crescents' tool envelope stays 2.4 mm inside the walls and 2.4 mm clear of the island, so the cut is legal. The narrow-loop reject (Sections 5.2, 6.1, 11.3) is removed. A centre loop is valid when it lies inside the allowed region, which the offset construction guarantees. Self-intersection stays a reject. Sharp inside corners leave a residual of about 7.7 mm² per level for the F1 pocket (grid check 8.4 mm², theory 7.73). S1 reports it as a warning (Section 6.2) and does not clear it. The golden's crescent blocks are written by hand from `F1.md`, then checked against the coverage result. Architect's decision, 2026-12-11; the owner may override. Resolves OD-14. |
-| **D-23** | Z-only G0 is one move under `per_axis`. A G0 with no XY change has nothing to clear. Convention: the Centroid G0 description and the G28 note say Z moves separately (Z up first, Z down last), and the CNC12 mill manual (10.7.1) says the cutter rises first and plunges last. Clarifies the `per_axis` rule in D-18. Owner direction, 2026-12-11 ("follow the conventions"). |
-| **D-22** | Owner direction, 2026-12-11. The tool library, machine profiles, presets (now `userDefaults`, D-31), UI settings, and (once scheduled) the workholding library live in the OS user folder, not in a project: macOS `~/Library/Application Support/ToolpathCraft/`, Windows `%APPDATA%\ToolpathCraft\`. The folder name is set explicitly, not taken from the bundle identifier. A project keeps a snapshot of each tool and of its machine profile (Section 4.5), and the program is generated from the snapshot. This supersedes D-16 for libraries only. D-16 still holds for operations and the project file. |
 | **D-20** | S1 pocketing is contour-parallel only (OD-5). Adaptive and trochoidal clearing come in S2, each with its own generator and parameter declaration. They need the S2 stock model for engagement checks. Architect's decision, 2026-12-11; the owner may override. Resolves OD-13. |
+| **D-21** | F1 pocket crescent loops (OD-14) are kept and cut. A coverage check (stdlib script, scratch, not in the repo, 0.05 mm grid) found that the golden's loops leave 4.44 mm² of inner slivers per level. With the crescents added, the slivers are 0.00 mm². The crescents' tool envelope stays 2.4 mm inside the walls and 2.4 mm clear of the island, so the cut is legal. The narrow-loop reject (Sections 5.2, 6.1, 11.3) is removed. A centre loop is valid when it lies inside the allowed region, which the offset construction guarantees. Self-intersection stays a reject. Sharp inside corners leave a residual of about 7.7 mm² per level for the F1 pocket (grid check 8.4 mm², theory 7.73). S1 reports it as a warning (Section 6.2) and does not clear it. The golden's crescent blocks are written by hand from `F1.md`, then checked against the coverage result. Architect's decision, 2026-12-11; the owner may override. Resolves OD-14. |
+| **D-22** | Owner direction, 2026-12-11. The tool library, machine profiles, presets (now `userDefaults`, D-31), UI settings, and (once scheduled) the workholding library live in the OS user folder, not in a project: macOS `~/Library/Application Support/ToolpathCraft/`, Windows `%APPDATA%\ToolpathCraft\`. The folder name is set explicitly, not taken from the bundle identifier. A project keeps a snapshot of each tool and of its machine profile (Section 4.5), and the program is generated from the snapshot. This supersedes D-16 for libraries only. D-16 still holds for operations and the project file. |
+| **D-23** | Z-only G0 is one move under `per_axis`. A G0 with no XY change has nothing to clear. Convention: the Centroid G0 description and the G28 note say Z moves separately (Z up first, Z down last), and the CNC12 mill manual (10.7.1) says the cutter rises first and plunges last. Clarifies the `per_axis` rule in D-18. Owner direction, 2026-12-11 ("follow the conventions"). |
 | **D-24** | Owner direction, 2026-12-12. ToolpathCraft is a standalone CAM application. The SolidCraft companion design is withdrawn: no bridge, no live sync, no persistent SolidCraft face names, and no SolidCraft pin. Geometry comes from a STEP file (AP214, AP242) from any CAD application. Geometry references are explicit viewport picks, stored as coordinates: outline and island vertices, and drill points. Supersedes D-8. Withdraws OD-3, OD-8, and OD-9. |
 | **D-25** | Owner direction, 2026-12-12. The project is one `.tpc` container (zip): `project.json` (Section 4.5) and `model/part.step`, an embedded copy of the imported STEP. Saves are atomic. Supersedes D-16 for the project file. The `project.tpc.json` form is retired. |
 | **D-26** | Owner direction, 2026-12-12: model update re-imports a STEP file and invalidates operations whose picks no longer match (Section 4.6). The check is a coordinate check (Option A): loop vertices on edges, drill points on circle centres, depths, and retract, all within 0.01 mm. Invalid operations stay in the file and produce no toolpath or G-code until re-picked. Chosen over feature matching and invalidate-all. |
 | **D-27** | Owner direction, 2026-12-12. The emitter writes every G0 rapid and every `T<n> M6` tool change that an operation requires. No motion or tool-change code is withheld. The rules that shape a G0 (D-18, D-23) and the retract reject (D-3) stay. |
 | **D-28** | Owner direction, 2026-12-12: an MCP connection for automating setups. The server is part of the app and local only, and is scheduled after M1 exit (M1.5, Section 12). Its operation list is open. Architect's call: placement after M1 and proposals-only setup automation (Section 9.4). The owner may override. |
-| **D-29** | Owner direction, 2026-12-12. Arcs are emitted as I/J/K only, including full circles as one command with start equal to end. The R form is not emitted: R cannot describe a full circle, and a negative R would be needed for any sweep over 180° (CNC12 mill manual 12.3; GandMcodes, Method 1). The G-code emitter does not split arcs. Supersedes D-5 for the emitter. The offset library keeps its split (Section 5.2). Checked against the local manuals. |
+| **D-29** | *Amended in v4.14 by D-45: I/J/K is the default, and R is user-selectable.* Owner direction, 2026-12-12. Arcs are emitted as I/J/K only, including full circles as one command with start equal to end. The R form is not emitted: R cannot describe a full circle, and a negative R would be needed for any sweep over 180° (CNC12 mill manual 12.3; GandMcodes, Method 1). The G-code emitter does not split arcs. Supersedes D-5 for the emitter. The offset library keeps its split (Section 5.2). Checked against the local manuals. |
 | **D-30** | Owner direction, 2026-12-12. Three library managers, each with a UI (Section 8.6) and user-folder storage: the tool library and machine profiles (S1), and the workholding library (S2). Architect's call on the stage split; the owner may override. Workholding scope stays open as OD-16. |
 | **D-31** | Owner direction, 2026-12-12. Dialog defaults are stored in `userDefaults.json` in the user folder, keyed by strategy id. They are written from the operation dialog ("Set as default") and restored to factory defaults ("Restore factory default") in S1. Replaces the `presets/` folder. Architect's call: a JSON file in the user folder rather than the macOS preferences system, so it behaves the same on Windows (D-22). |
 | **D-32** | *Superseded in v4.3 by D-34 and D-35.* Owner direction, 2026-12-12: edits are shown in a timeline along the bottom of the document window, with undo, redo, and traversal. |
@@ -1020,8 +1041,11 @@ Every 3+1 program is dry-run on the machine (air cut, spindle off, or stock remo
 | **D-39** | Owner direction, 2026-12-12. Operation dialog edits are staged and committed on OK as one Undo/Redo command. Cancel discards them. Set as default and Restore factory act at once on `userDefaults` and are not project edits. |
 | **D-40** | Owner direction, 2026-12-12 (layout from the draft mockup; owner review pending). *The operation card placement is superseded by D-43 (v4.12).* Section 8 layout: menu bar per D-33; document tab bar with model status; ribbon with per-operation tabs; browser tree left; viewport centre with playback bar; View Cube and operation card right; Design History strip bottom. Post settings open as a dialog from the Post tab. Library managers open as dialogs. Architect's calls on ribbon contents and View Cube behaviour; the owner may override. |
 | **D-41** | Owner direction, 2026-12-12 (draft; owner review pending). Tool library manager (TLM): a dialog with a list (left) and a tabbed editor (right). The header always shows the tool. Tabs: Cutter and Holder, plus Speeds (fields TBD), with further tabs TBD by the owner. Checks run on Save. Changes are not project edits and are not undoable. Architect's calls on unsaved-edit prompts and Duplicate naming; the owner may override. |
-| **D-42** | Owner direction, 2026-12-12 (draft; owner review pending). Machine Profile Manager (MPM): the TLM's look and feel. Tabs are a proposal: Controller, Travel, Spindle, Rotary, Margins, Strategies. Rotary is greyed in S1. `arc_format` is IJK only (D-29). `native_units` is added (Section 7.3). Architect's call on the tab grouping; the owner may override. |
+| **D-42** | Owner direction, 2026-12-12 (draft; owner review pending). Machine Profile Manager (MPM): the TLM's look and feel. Tabs are a proposal: Controller, Travel, Spindle, Rotary, Margins, Strategies. Rotary is greyed in S1. `arc_format` is `IJK` or `R` (D-45; was IJK only in D-29). `native_units` is added (Section 7.3). Architect's call on the tab grouping; the owner may override. |
 | **D-43** | Owner direction, 2026-12-12. The operation card floats and can be moved; its position is saved. While it is open, the viewport accepts orbit, pan, zoom, and View Cube input, and clicks pick geometry for the Geometry tab. The browser tree and the Design History strip are locked, and Undo and Redo are disabled. OK commits and closes; Cancel discards and closes. Supersedes the right-docked placement in D-40. Architect's calls on the View Cube position and the commands that stay enabled. |
+| **D-44** | Owner direction, 2026-12-13. The `CLAUDE.md` Build Sources rules (permissive licences, source-built dependencies, tangency-labs and storytold/craft-libs preferred, SolidCraft UI crates excluded) override earlier decisions where they conflict. SolidCore (tangency-labs) is tested as a possible OCCT replacement (OD-19). D-14 stays until the test decides. D-24 is relaxed for geometry and STEP crates only. **Interim exception:** `cadrum` and its prebuilt OCCT download stay allowed only until OD-19 decides. They are removed if SolidCore passes. If it fails, the owner is asked again. Remaining conflicts are resolved with the owner one at a time. |
+| **D-45** | Owner direction, 2026-12-13. The R word stays as a user-selectable arc format, because some controllers use it. The machine profile field `arc_format` is `IJK` (default) or `R`. Under `R`, a sweep over 180° uses a negative R, and a full circle or a 180° arc is split in two. Under `IJK`, D-29 is unchanged. Amends D-29 and D-12. Architect's call: the split rule for R and the 0.1° tolerance at 180°; the owner may override. The R sign rule is checked only against the CNC12 manual. |
+| **D-46** | Owner direction, 2026-12-13. (1) A tool carries an optional `hOffset`, the H number the post emits with `G43`. It defaults to the tool number. This replaces the H = T assumption, because on the CNC12 the H number is set per tool in the control's Tool Library (Section 15.3). (2) S1 supports canned cycles G81 and G83 only, as in `drill.cycle` and the F1 golden. G82, G84, and G85 move to a later stage. The F3 rejection for an unsupported cycle applies to them. The range 1 to 200 is from Section 15.3 and is unchecked against the manual here. |
 
 ---
 

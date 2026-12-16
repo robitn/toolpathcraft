@@ -9,6 +9,40 @@
 
 ---
 
+## Entry 23 — 2026-12-13
+
+**Summary:** The follow-up test plan for OD-19 is recorded, so SolidCore and truck can be compared on evidence that is independent of SolidCraft. Nothing in this plan has been run, no product code was changed, and the plan is not yet written into the spec.
+
+**Decisions**
+* Both candidates (SolidCore and truck) are tested on the same files before OD-19 is decided. D-14 (`cadrum`) stays, under the interim exception in D-44, until then.
+
+**Planned (not run)**
+* **Input files:**
+  * An AP214 part exported from Fusion. This is fixture F5, which does not exist yet (Section 11.1), so the owner must supply it.
+  * A part with through holes, blind holes, pockets, an island, and fillets, ideally from a CAD application other than SolidCraft.
+  * A file in inches, to check unit handling. Both candidates were only run on a millimetre file.
+* **Checks for each candidate, on each file:**
+  * It reads with no refusals, and the volume and bounds match the CAD application's own figures.
+  * Every face meshes. For truck this means checking each face's `Option` result from `CompressedShell::triangulation`, because a face can come back empty.
+  * Circle centres and radii can be read for every drilled hole, which is the Section 4.6 drill-point check, including full circles with one vertex.
+  * Edge and loop queries support the Section 4.6 vertex-on-edge check at the 0.01 mm tolerance.
+  * The F4 model-update cases (a to d) can be built from the file.
+* **Cost measurements not yet taken:**
+  * A debug build and an incremental build time for each candidate, since daily work uses those, not a clean release build.
+  * The size of the Cargo Git checkout for SolidCore as a Git dependency.
+  * A Windows build for each candidate (OD-7).
+* **Decision inputs after the run:** correctness on the files above, build cost, API stability, and whether a thin interface in `tpc-geom` keeps the swap cheap. If SolidCore is chosen, pin an exact commit.
+
+**Not verified**
+* Everything above is a plan. No result for an independent file, a messy part, inches, or Windows exists for either candidate.
+
+**Open**
+* Owner to supply the Fusion AP214 export and a more complex part.
+* Decide whether the plan is added to the spec (for example under OD-19 or Section 11.1).
+* The earlier entries are committed locally and not pushed. This entry is not committed. `Scrapbook/ui-mockup/` is still untracked.
+
+---
+
 ## Entry 22 — 2026-12-13
 
 **Summary:** The S3 stock gap is recorded in the spec: one top-down heightfield per setup does not carry removed material between setups with different orientations. The structure is left open as OD-20. Nothing changes in S1 or S2, and no code was changed.

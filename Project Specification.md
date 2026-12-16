@@ -1,4 +1,4 @@
-# ToolpathCraft — Technical Specification (v4.30)
+# ToolpathCraft — Technical Specification (v4.32)
 
 > **Status:** Active. Standalone CAM application for a single user. Replaces the Fusion-based design (archived in `archive/Project Specification - Fusion Archive (v2.2).md`).
 > **Project name:** `ToolpathCraft` (alias `tpc`)
@@ -6,6 +6,12 @@
 > **Target stack:** Tauri v2 + Rust + Vue 3 (TypeScript / Pinia) + Three.js
 > **Current focus:** milling. Lathe turning is deferred (OD-10).
 > **Decisions:** Section 13. Open items are listed in Section 13.1.
+
+**Revision notes (v4.32, 2026-12-15):**
+- **D-58 and D-59 confirmed by the owner (4.6).** The planner refuses the whole program while any operation is invalid, and Post re-runs the checks for every operation before planning. Both rules are decided. The v4.30 and v4.31 notes say "owner confirmation pending", which was true when they were written.
+
+**Revision notes (v4.31, 2026-12-15):**
+- **Post checks every operation first (4.6, D-59).** Post re-runs the 4.6 checks for every operation against the embedded model before the planner runs. Any stored result that is out of date is replaced in one undoable step, labelled "Check model". If any operation then fails, Post stops and lists each failed check. Load still shows the stored state and does not re-run checks. The rule is the architect's choice, owner confirmation pending.
 
 **Revision notes (v4.30, 2026-12-15):**
 - **Invalid operations are never planned, and checked edits re-check (4.5, 4.6, D-58).** The planner refuses the whole program while any operation is invalid, and names the operations. Before, it planned them, so a G-code command could emit an operation that the model had invalidated. Parameter edits and operation inserts now run the 4.6 checks, like geometry edits (D-57). The edit is kept when a check fails, and the failure is stored. The rules are the architect's choices, owner confirmation pending.
@@ -576,7 +582,7 @@ The owner re-exports a part from a CAD application and imports the new STEP file
 
 **Results:**
 * **Valid:** the operation is kept. Its toolpath is regenerated from the stored values (Section 4.4).
-* **Invalid:** the operation stays in the file, with the failed check named. Its failed checks are saved in the operation as `modelCheck` (Section 4.5, D-54). It produces no toolpath and no G-code. The planner refuses the whole program while any operation is invalid, and names the operations (D-58), so no operation is silently left out. The user re-picks its geometry, fixes its parameters, or edits or deletes it.
+* **Invalid:** the operation stays in the file, with the failed check named. Its failed checks are saved in the operation as `modelCheck` (Section 4.5, D-54). It produces no toolpath and no G-code. The planner refuses the whole program while any operation is invalid, and names the operations (D-58), so no operation is silently left out. Post re-runs the checks for every operation before the planner runs (D-59), so a stale stored result cannot let a program through. The user re-picks its geometry, fixes its parameters, or edits or deletes it.
 * Toolpaths are not stored. They are derived from the file and regenerated after each update.
 * A check failure is not a reject on load. The container opens, and the failed operations are shown as invalid.
 
@@ -1156,7 +1162,8 @@ Every 3+1 program is dry-run on the machine (air cut, spindle off, or stock remo
 | **D-55** | Owner confirmation, 2026-12-15, of the architect's choices. (1) A STEP import starts with one setup, `S1` "Top", at the identity WCS, and a stock box equal to the model's bounding box (Section 5.1). (2) Picked geometry: a drill cycle takes points, and a milling strategy takes loops of at least three vertices (Section 4.5). (3) No real projects exist in the old `project.tpc.json` form (Section 4.5). (4) F5 is the owner's Fusion export of F1, `F_testblock-AP214.step` and `F_testblock-AP242.step` (Section 11.1). |
 | **D-56** | Owner confirmation, 2026-12-15, of the architect's choices. Update model rules (Section 4.6). (1) Refused while a project that has a file has unsaved edits. (2) The report and the apply are tied by the SHA-256 of the STEP bytes. (3) Close with unsaved edits needs an explicit discard. |
 | **D-57** | Owner confirmation, 2026-12-15, of the architect's choice. A geometry edit re-runs the 4.6 checks for that operation against the embedded model and stores the result, instead of clearing `modelCheck` (Section 4.5). It replaces the clearing rule that D-54 set. |
-| **D-58** | Architect's choice, 2026-12-15, owner confirmation pending. (1) The planner refuses the program while any operation has an invalid `modelCheck` (Section 4.6). (2) Setting a parameter and inserting an operation run the 4.6 checks, as a geometry edit does (Section 4.5). |
+| **D-58** | Owner confirmation, 2026-12-15, of the architect's choices. (1) The planner refuses the program while any operation has an invalid `modelCheck` (Section 4.6). (2) Setting a parameter and inserting an operation run the 4.6 checks, as a geometry edit does (Section 4.5). |
+| **D-59** | Owner confirmation, 2026-12-15, of the architect's choice. Post re-runs the 4.6 checks for every operation against the embedded model, stores any changed results as one undoable step, and refuses with the failed checks listed before planning (Section 4.6). Load still shows the stored state. |
 
 ---
 

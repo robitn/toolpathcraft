@@ -87,15 +87,15 @@ impl<'a> Emitter<'a> {
     }
 
     fn set_pos(&mut self, pos: [f64; 3]) {
-        for k in 0..3 {
-            if !pos[k].is_nan() {
-                self.pos[k] = pos[k];
+        for (dst, &v) in self.pos.iter_mut().zip(pos.iter()) {
+            if !v.is_nan() {
+                *dst = v;
             }
         }
     }
 
     fn feed_arg(&mut self, f: f64) -> Dynamic {
-        if self.feed.map_or(true, |m| (m - f).abs() > TOL) {
+        if self.feed.is_none_or(|m| (m - f).abs() > TOL) {
             self.feed = Some(f);
             Dynamic::from(f)
         } else {
@@ -152,7 +152,7 @@ impl<'a> Emitter<'a> {
 
     fn linear(&mut self, target: [f64; 3], feed: f64) -> Result<(), String> {
         let c = self.changed(target);
-        let f_changed = self.feed.map_or(true, |m| (m - feed).abs() > TOL);
+        let f_changed = self.feed.is_none_or(|m| (m - feed).abs() > TOL);
         if c.iter().all(|v| v.is_none()) && !f_changed {
             return Ok(());
         }

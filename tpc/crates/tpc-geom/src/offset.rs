@@ -111,7 +111,7 @@ pub fn pocket_levels(
     stepover: f64,
     max_levels: usize,
 ) -> Result<Vec<Vec<Pline>>, String> {
-    if !(stepover > 0.0) {
+    if stepover.is_nan() || stepover <= 0.0 {
         return Err("stepover must be positive".into());
     }
     let mut levels: Vec<Vec<Pline>> = Vec::new();

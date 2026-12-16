@@ -281,7 +281,7 @@ pub fn check_value(d: &Decl, v: &Value) -> Result<(), String> {
             if v.is_number() { Ok(()) } else { want("a number") }
         }
         Ty::Integer => {
-            if v.as_f64().map_or(false, |f| f.fract() == 0.0) { Ok(()) } else { want("an integer") }
+            if v.as_f64().is_some_and(|f| f.fract() == 0.0) { Ok(()) } else { want("an integer") }
         }
         Ty::Enum(allowed) => match v.as_str() {
             Some(s) if allowed.contains(&s) => Ok(()),

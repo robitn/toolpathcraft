@@ -88,7 +88,7 @@ impl ToolLibrary {
             if !numbers.insert(t.number) {
                 return Err(format!("two tools share number {}", t.number));
             }
-            if !(t.diameter > 0.0) {
+            if t.diameter.is_nan() || t.diameter <= 0.0 {
                 return Err(format!("tool '{}' has a non-positive diameter", t.id));
             }
             t.diameter *= scale;

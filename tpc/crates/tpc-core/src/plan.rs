@@ -95,7 +95,7 @@ pub fn plan(project: &Project, tools: &ToolLibrary) -> Result<Vec<Event>, String
         if op_clearance < retract - TOL {
             return Err(format!("operation '{}': clearance Z is below retract Z", op.id));
         }
-        let next_same_tool = planned.get(i + 1).map_or(false, |n| n.0.tool_id == op.tool_id);
+        let next_same_tool = planned.get(i + 1).is_some_and(|n| n.0.tool_id == op.tool_id);
         let coolant_on = s.coolant == Coolant::Flood;
 
         // Tool group start: clearance, tool change, spindle, coolant on.
@@ -264,10 +264,10 @@ fn to_verts(v: &[[f64; 3]]) -> Vec<(f64, f64, f64)> {
 /// Z levels from the top down to the bottom, each at most `stepdown` apart.
 /// The bottom level is always included.
 pub fn depth_levels(top: f64, bottom: f64, stepdown: f64) -> Result<Vec<f64>, String> {
-    if !(stepdown > 0.0) {
+    if stepdown.is_nan() || stepdown <= 0.0 {
         return Err("stepdown must be positive".into());
     }
-    if !(bottom < top) {
+    if bottom.is_nan() || top.is_nan() || bottom >= top {
         return Err("depthBottom must be below depthTop".into());
     }
     let mut out = Vec::new();
@@ -369,9 +369,9 @@ impl Planner {
                 self.pos[1] = c.xy[1];
             }
             _ => {
-                for k in 0..3 {
-                    if !pos[k].is_nan() {
-                        self.pos[k] = pos[k];
+                for (dst, &v) in self.pos.iter_mut().zip(pos.iter()) {
+                    if !v.is_nan() {
+                        *dst = v;
                     }
                 }
             }
@@ -531,5 +531,14 @@ mod tests {
                 prev = Some(pt);
             }
         }
+    }
+
+    #[test]
+    fn depth_levels_refuses_nan_and_non_increasing_depths() {
+        assert!(depth_levels(0.0, -4.0, f64::NAN).is_err(), "NaN stepdown");
+        assert!(depth_levels(f64::NAN, -4.0, 2.0).is_err(), "NaN top");
+        assert!(depth_levels(0.0, f64::NAN, 2.0).is_err(), "NaN bottom");
+        assert!(depth_levels(0.0, -4.0, 0.0).is_err(), "zero stepdown");
+        assert!(depth_levels(-4.0, 0.0, 2.0).is_err(), "bottom not below top");
     }
 }

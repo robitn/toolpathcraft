@@ -138,6 +138,7 @@ fn main() {
             project_commands::redo,
             project_commands::preview_update,
             project_commands::update_model,
+            project_commands::close_project,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ToolpathCraft");

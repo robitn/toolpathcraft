@@ -9,6 +9,7 @@ use serde_json::Value;
 use std::path::Path;
 use std::sync::Mutex;
 use tauri::State;
+use tpc_core::container::sha256_hex;
 use tpc_core::command::{SetGeometry, SetParameter};
 use tpc_core::import::new_project_from_step;
 use tpc_core::profile::MachineProfile;
@@ -44,6 +45,8 @@ pub struct OperationCheck {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdatePreview {
+    /// SHA-256 of the STEP bytes that were checked. `update_model` must be given the same value.
+    pub sha256: String,
     pub frame_shift: f64,
     pub operations: Vec<OperationCheck>,
 }
@@ -93,6 +96,16 @@ fn refuse_if_unsaved(slot: &Option<Session>) -> Result<(), String> {
         Some(s) if s.is_dirty() => Err("the open project has unsaved edits: save it first".to_string()),
         _ => Ok(()),
     }
+}
+
+/// Closes the open project. Unsaved edits are refused unless `discard` is true. Closing with
+/// nothing open is not an error.
+pub fn close_in(slot: &mut Option<Session>, discard: bool) -> Result<(), String> {
+    if !discard {
+        refuse_if_unsaved(slot)?;
+    }
+    *slot = None;
+    Ok(())
 }
 
 pub fn state_in(slot: &Option<Session>) -> Option<SessionSummary> {
@@ -165,8 +178,11 @@ pub fn redo_in(slot: &mut Option<Session>) -> Result<SessionSummary, String> {
 }
 
 /// Update model (spec 4.6). Applies the checked STEP and saves the file when there is one.
-pub fn update_model_in(slot: &mut Option<Session>, step: &[u8]) -> Result<SessionSummary, String> {
+pub fn update_model_in(slot: &mut Option<Session>, step: &[u8], expected_sha256: &str) -> Result<SessionSummary, String> {
     let s = open_session_mut(slot)?;
+    if sha256_hex(step) != expected_sha256 {
+        return Err("the STEP file changed since the preview: preview it again".to_string());
+    }
     s.apply_model_update(step.to_vec())?;
     Ok(summarize(s))
 }
@@ -176,6 +192,7 @@ pub fn preview_update_in(slot: &Option<Session>, step: &[u8]) -> Result<UpdatePr
     let s = slot.as_ref().ok_or_else(|| "no project is open".to_string())?;
     let report = s.preview_model_update(step)?;
     Ok(UpdatePreview {
+        sha256: sha256_hex(step),
         frame_shift: report.frame_shift,
         operations: report
             .ops
@@ -266,11 +283,20 @@ pub fn preview_update(path: String, state: State<SessionState>) -> Result<Update
 }
 
 /// Update model from a STEP file path (spec 4.6). Applies the update, after the preview.
+/// `expected_sha256` is the `sha256` the preview returned. A file that changed since then is
+/// refused, so the user only applies what they previewed.
 #[tauri::command]
-pub fn update_model(path: String, state: State<SessionState>) -> Result<SessionSummary, String> {
+pub fn update_model(path: String, expected_sha256: String, state: State<SessionState>) -> Result<SessionSummary, String> {
     let step = std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
     let mut guard = lock(&state)?;
-    update_model_in(&mut guard, &step)
+    update_model_in(&mut guard, &step, &expected_sha256)
+}
+
+/// Closes the open project. With unsaved edits it is refused unless `discard` is true.
+#[tauri::command]
+pub fn close_project(discard: bool, state: State<SessionState>) -> Result<(), String> {
+    let mut guard = lock(&state)?;
+    close_in(&mut guard, discard)
 }
 
 #[cfg(test)]
@@ -371,7 +397,9 @@ mod tests {
         let path = scratch_copy("update-saves");
         let mut slot = None;
         open_in(&mut slot, &path).unwrap();
-        let s = update_model_in(&mut slot, &step("f4/f4-c-shifted.step")).unwrap();
+        let bytes = step("f4/f4-c-shifted.step");
+        let sha = preview_update_in(&slot, &bytes).unwrap().sha256;
+        let s = update_model_in(&mut slot, &bytes, &sha).unwrap();
         assert!(!s.dirty);
         assert_eq!(s.operations.len(), 4);
         assert!(s.operations.iter().all(|o| !o.valid && !o.failed_checks.is_empty()));
@@ -393,6 +421,64 @@ mod tests {
         let s = state_in(&slot).unwrap();
         assert!(!s.dirty);
         assert_eq!(s.undo_label, None);
+    }
+
+    #[test]
+    fn preview_reports_the_sha256_of_the_file_it_read() {
+        let path = scratch_copy("preview-sha");
+        let mut slot = None;
+        open_in(&mut slot, &path).unwrap();
+        let bytes = step("f4/f4-c-shifted.step");
+        let p = preview_update_in(&slot, &bytes).unwrap();
+        std::fs::remove_file(&path).ok();
+        assert_eq!(p.sha256, tpc_core::container::sha256_hex(&bytes));
+    }
+
+    #[test]
+    fn update_model_refuses_a_file_that_is_not_the_one_previewed_and_changes_nothing() {
+        let path = scratch_copy("update-sha-mismatch");
+        let before = std::fs::read(&path).unwrap();
+        let mut slot = None;
+        open_in(&mut slot, &path).unwrap();
+        let previewed = preview_update_in(&slot, &step("f4/f4-d-shallow-bottom.step")).unwrap();
+        let err = update_model_in(&mut slot, &step("f4/f4-c-shifted.step"), &previewed.sha256).unwrap_err();
+        assert!(err.contains("changed since the preview"), "{err}");
+        let s = state_in(&slot).unwrap();
+        assert!(!s.dirty);
+        assert_eq!(s.undo_label, None);
+        assert!(s.operations.iter().all(|o| o.valid));
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn close_is_refused_with_unsaved_edits_unless_discarding() {
+        let path = scratch_copy("close-dirty");
+        let mut slot = None;
+        open_in(&mut slot, &path).unwrap();
+        set_parameter_in(&mut slot, "OP01", "stepover", json!(2.0)).unwrap();
+        let err = close_in(&mut slot, false).unwrap_err();
+        assert!(err.contains("unsaved"), "{err}");
+        assert!(state_in(&slot).unwrap().dirty, "the session is kept");
+        close_in(&mut slot, true).unwrap();
+        assert_eq!(state_in(&slot), None);
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn close_of_a_clean_project_needs_no_discard_and_a_fresh_import_can_be_discarded() {
+        let path = scratch_copy("close-clean");
+        let mut slot = None;
+        open_in(&mut slot, &path).unwrap();
+        close_in(&mut slot, false).unwrap();
+        assert_eq!(state_in(&slot), None);
+        std::fs::remove_file(&path).ok();
+
+        import_in(&mut slot, &step("f1-fusion.step"), "f1-fusion.step", "centroid-cnc12", &profile()).unwrap();
+        assert!(close_in(&mut slot, false).is_err());
+        close_in(&mut slot, true).unwrap();
+        assert_eq!(state_in(&slot), None);
+        assert_eq!(close_in(&mut slot, false), Ok(()), "closing with nothing open is not an error");
     }
 
     #[test]

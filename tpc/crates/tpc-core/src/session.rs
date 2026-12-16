@@ -99,6 +99,11 @@ impl Session {
     /// when the project has a file. If the save fails, the update stays applied and the
     /// project stays dirty.
     pub fn apply_model_update(&mut self, new_step: Vec<u8>) -> Result<(), String> {
+        // The update saves the container, which would also write the user's other unsaved edits.
+        // A project with no file yet is not saved here, so it is not refused.
+        if self.path.is_some() && self.dirty {
+            return Err("the project has unsaved edits: save them before updating the model".to_string());
+        }
         self.execute(Box::new(ApplyModelUpdate::new(new_step)))?;
         if let Some(path) = self.path.clone() {
             self.write(&path).map_err(|e| format!("update applied but not saved: {e}"))?;
@@ -275,6 +280,21 @@ mod tests {
         assert!(!s.is_dirty());
         let reopened = Session::open(&path).unwrap();
         assert!(reopened.document().project.operations.iter().all(|o| o.model_check.is_some()));
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn apply_model_update_is_refused_while_edits_are_unsaved_and_changes_nothing() {
+        let path = scratch_copy("apply-dirty");
+        let before = std::fs::read(&path).unwrap();
+        let mut s = Session::open(&path).unwrap();
+        s.execute(Box::new(SetParameter::new("OP01", "stepover", json!(2.0)))).unwrap();
+        let err = s.apply_model_update(step_bytes("f4/f4-c-shifted.step")).unwrap_err();
+        assert!(err.contains("unsaved"), "{err}");
+        assert!(s.is_dirty());
+        assert_eq!(s.undo_label().as_deref(), Some("Set stepover"));
+        assert!(s.document().project.operations.iter().all(|o| o.model_check.is_none()));
+        assert_eq!(std::fs::read(&path).unwrap(), before, "the file was not written");
         std::fs::remove_file(&path).ok();
     }
 

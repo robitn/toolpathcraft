@@ -394,7 +394,7 @@ mod tests {
 
     fn f1() -> (Project, ToolLibrary) {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/f1");
-        let lp = crate::project::load_project(&dir.join("project.tpc.json")).unwrap();
+        let lp = crate::project::load_project(&dir.join("f1.tpc")).unwrap();
         (lp.project, lp.tools)
     }
 

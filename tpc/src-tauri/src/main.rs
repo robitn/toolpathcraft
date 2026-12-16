@@ -19,7 +19,7 @@ use tpc_geom::{m0_test_part, pack_mesh_for_ipc, tessellate_display};
 use tpc_post::{emit, Dialect};
 
 fn f1_project_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../testdata/f1/project.tpc.json")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../testdata/f1/f1.tpc")
 }
 
 /// Plan the F1 project. Returns events and the profile used to emit them.

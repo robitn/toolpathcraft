@@ -1,9 +1,11 @@
-//! Project file (spec 4.4, 4.5, D-16, D-19, D-22): `project.tpc.json`, schemaVersion 1.
+//! Project (spec 4.4, 4.5, D-19, D-22, D-25): the `project.json` inside a `.tpc` container,
+//! schemaVersion 1. The container holds the STEP copy too (see `container`).
 //!
 //! Every struct keeps the keys it does not know (`extra`) and writes them back on save
 //! (spec 4.4). The tools and the machine profile are copies taken from the user folder
-//! (D-22), so loading a project reads only the project file.
+//! (D-22), so loading a project reads only the container.
 
+use crate::container::{read_archive, write_archive, Archive};
 use crate::profile::MachineProfile;
 use crate::strategy::{self, Ctx, OpSettings, Params, Strategy, SCHEMA_VERSION};
 use crate::tool::{Tool, ToolLibrary};
@@ -39,8 +41,14 @@ pub struct Project {
 #[serde(rename_all = "camelCase")]
 pub struct Source {
     pub kind: String,
+    /// The embedded STEP entry, `model/part.step` (spec 4.5).
     #[serde(default)]
-    pub path: Option<String>,
+    pub entry: Option<String>,
+    #[serde(default)]
+    pub original_name: Option<String>,
+    /// SHA-256 of the STEP file last imported. Set by the import, which is not built yet.
+    #[serde(default)]
+    pub sha256: Option<String>,
     #[serde(flatten)]
     pub extra: Extra,
 }
@@ -149,6 +157,8 @@ pub struct Operation {
 pub struct LoadedProject {
     pub dir: PathBuf,
     pub project: Project,
+    /// The embedded STEP bytes, `model/part.step`.
+    pub step: Vec<u8>,
     pub tools: ToolLibrary,
     pub profile: MachineProfile,
     /// Warnings: filled defaults and keys the strategy does not declare (spec 6.2).
@@ -280,19 +290,19 @@ impl Project {
     }
 }
 
-fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
-}
-
-/// Read a project file. The tools and machine profile come from the file's own copies (D-22),
-/// so the project needs nothing outside its folder and the user folder is not read here.
+/// Open a `.tpc` container. Its `project.json` must parse, and its `model/part.step` must read as
+/// at least one solid (spec 6.1). The tools and machine profile come from the project's own copies
+/// (D-22), so nothing outside the container is read.
 ///
 /// Missing parameters that have a built-in or project default are filled (and reported as
 /// warnings). Every declared value is then validated. Unknown keys are kept.
 pub fn load_project(path: &Path) -> Result<LoadedProject, String> {
     let dir = path.parent().unwrap_or(Path::new(".")).to_path_buf();
-    let mut project: Project = read_json(path)?;
+    let archive = read_archive(path)?;
+    let mut project: Project = serde_json::from_slice(&archive.project_json)
+        .map_err(|e| format!("{}: {PROJECT_JSON}: {e}", path.display()))?;
+    tpc_geom::read_step_bytes(&archive.step)
+        .map_err(|e| format!("{}: {STEP_PATH}: {e}", path.display()))?;
     if project.schema_version > SCHEMA_VERSION {
         return Err(format!("project schemaVersion {} is newer than this build", project.schema_version));
     }
@@ -338,8 +348,20 @@ pub fn load_project(path: &Path) -> Result<LoadedProject, String> {
     }
     project.operations = ops;
 
-    Ok(LoadedProject { dir, project, tools, profile, warnings })
+    Ok(LoadedProject { dir, project, step: archive.step, tools, profile, warnings })
 }
+
+/// Save a project and its STEP bytes to a `.tpc` container (spec 4.5, D-25). The save is atomic.
+/// Entries of an existing container that this build does not write are kept. A file that exists
+/// but cannot be read as a container is not overwritten.
+pub fn save_project(path: &Path, project: &Project, step: &[u8]) -> Result<(), String> {
+    let other = if path.exists() { read_archive(path)?.other } else { Default::default() };
+    let project_json = serde_json::to_vec_pretty(project).map_err(|e| format!("{}: {e}", path.display()))?;
+    write_archive(path, &Archive { project_json, step: step.to_vec(), other })
+}
+
+const PROJECT_JSON: &str = crate::container::PROJECT_ENTRY;
+const STEP_PATH: &str = crate::container::STEP_ENTRY;
 
 #[cfg(test)]
 mod tests {
@@ -354,8 +376,34 @@ mod tests {
         serde_json::from_str::<ToolLibrary>(&text).unwrap().validated_mm().unwrap()
     }
 
+    fn f1_path() -> PathBuf {
+        f1_dir().join("f1.tpc")
+    }
+
     fn f1() -> LoadedProject {
-        load_project(&f1_dir().join("project.tpc.json")).unwrap()
+        load_project(&f1_path()).unwrap()
+    }
+
+    /// The F1 project.json as a JSON value, to edit in a test.
+    fn f1_json() -> Value {
+        serde_json::from_slice(&read_archive(&f1_path()).unwrap().project_json).unwrap()
+    }
+
+    /// A fresh, empty folder under the system temp directory, named for the test.
+    fn fresh_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("tpc-project-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// A container with the F1 STEP and `project` as its project.json.
+    fn write_variant(name: &str, project: &Value) -> PathBuf {
+        let path = fresh_dir(name).join("variant.tpc");
+        let mut archive = read_archive(&f1_path()).unwrap();
+        archive.project_json = serde_json::to_vec(project).unwrap();
+        write_archive(&path, &archive).unwrap();
+        path
     }
 
     #[test]
@@ -394,8 +442,7 @@ mod tests {
 
     #[test]
     fn unknown_keys_survive_a_round_trip_at_every_level() {
-        let text = std::fs::read_to_string(f1_dir().join("project.tpc.json")).unwrap();
-        let mut v: Value = serde_json::from_str(&text).unwrap();
+        let mut v = f1_json();
         v["futureProjectKey"] = Value::from(1);
         v["operations"][0]["futureOpKey"] = Value::from("x");
         v["operations"][0]["strategy"]["futureStrategyKey"] = Value::from(true);
@@ -414,35 +461,74 @@ mod tests {
 
     #[test]
     fn unknown_parameter_is_kept_and_warned() {
-        let text = std::fs::read_to_string(f1_dir().join("project.tpc.json")).unwrap();
-        let mut v: Value = serde_json::from_str(&text).unwrap();
-        let dir = std::env::temp_dir().join(format!("tpc-unknown-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let mut v = f1_json();
         v["operations"][0]["strategy"]["parameters"]["futureParam"] = Value::from(1);
-        let path = dir.join("project.tpc.json");
-        std::fs::write(&path, serde_json::to_string(&v).unwrap()).unwrap();
-        let lp = load_project(&path).unwrap();
+        let lp = load_project(&write_variant("unknown-param", &v)).unwrap();
         assert!(lp.warnings.iter().any(|w| w.contains("futureParam")), "{:?}", lp.warnings);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn newer_schema_versions_are_refused() {
-        let text = std::fs::read_to_string(f1_dir().join("project.tpc.json")).unwrap();
-        let dir = std::env::temp_dir().join(format!("tpc-schema-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("project.tpc.json");
-
-        let mut v: Value = serde_json::from_str(&text).unwrap();
+        let mut v = f1_json();
         v["operations"][0]["strategy"]["schemaVersion"] = Value::from(2);
-        std::fs::write(&path, serde_json::to_string(&v).unwrap()).unwrap();
-        assert!(load_project(&path).unwrap_err().contains("newer than this build"));
+        let err = load_project(&write_variant("newer-strategy", &v)).unwrap_err();
+        assert!(err.contains("newer than this build"), "{err}");
 
-        let mut v: Value = serde_json::from_str(&text).unwrap();
+        let mut v = f1_json();
         v["schemaVersion"] = Value::from(2);
-        std::fs::write(&path, serde_json::to_string(&v).unwrap()).unwrap();
-        assert!(load_project(&path).unwrap_err().contains("newer than this build"));
-        let _ = std::fs::remove_dir_all(&dir);
+        let err = load_project(&write_variant("newer-project", &v)).unwrap_err();
+        assert!(err.contains("newer than this build"), "{err}");
+    }
+
+    #[test]
+    fn save_then_load_gives_the_same_project_and_step_bytes() {
+        let lp = f1();
+        let path = fresh_dir("save-roundtrip").join("saved.tpc");
+        save_project(&path, &lp.project, &lp.step).unwrap();
+        let again = load_project(&path).unwrap();
+        assert_eq!(again.project, lp.project);
+        assert_eq!(again.step, lp.step);
+    }
+
+    #[test]
+    fn save_keeps_entries_in_the_container_that_it_does_not_write() {
+        let path = fresh_dir("keep-entries").join("saved.tpc");
+        let mut a = read_archive(&f1_path()).unwrap();
+        a.other.insert("notes/readme.txt".into(), b"written by a later build".to_vec());
+        write_archive(&path, &a).unwrap();
+        let lp = load_project(&path).unwrap();
+        save_project(&path, &lp.project, &lp.step).unwrap();
+        let kept = read_archive(&path).unwrap();
+        assert_eq!(kept.other["notes/readme.txt"], b"written by a later build");
+    }
+
+    #[test]
+    fn save_refuses_to_overwrite_a_file_it_cannot_read() {
+        let path = fresh_dir("refuse-overwrite").join("saved.tpc");
+        std::fs::write(&path, b"not a container").unwrap();
+        let lp = f1();
+        assert!(save_project(&path, &lp.project, &lp.step).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"not a container");
+    }
+
+    #[test]
+    fn load_rejects_a_step_entry_that_is_not_a_solid() {
+        let path = fresh_dir("bad-step").join("bad.tpc");
+        let mut a = read_archive(&f1_path()).unwrap();
+        a.step = b"not a STEP file".to_vec();
+        write_archive(&path, &a).unwrap();
+        let err = load_project(&path).unwrap_err();
+        assert!(err.contains("model/part.step"), "{err}");
+    }
+
+    #[test]
+    fn load_rejects_a_project_json_that_is_not_json() {
+        let path = fresh_dir("bad-json").join("bad.tpc");
+        let mut a = read_archive(&f1_path()).unwrap();
+        a.project_json = b"{ not json".to_vec();
+        write_archive(&path, &a).unwrap();
+        let err = load_project(&path).unwrap_err();
+        assert!(err.contains("project.json"), "{err}");
     }
 
     #[test]

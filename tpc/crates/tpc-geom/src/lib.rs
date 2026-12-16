@@ -34,14 +34,23 @@ pub struct StepFile {
     pub declared_unit: Option<DeclaredUnit>,
 }
 
-/// Read every solid from a STEP file, in mm. OCCT converts the file's length unit to mm on
-/// read. The declared unit is reported alongside (spec 5.1, 11.1 I3).
-pub fn read_step_file(path: &Path) -> GeomResult<StepFile> {
-    let text = std::fs::read_to_string(path)?;
-    let declared_unit = declared_unit_from_text(&text)?;
-    let mut reader = BufReader::new(File::open(path)?);
+/// Read every solid from STEP bytes, in mm. OCCT converts the file's length unit to mm on
+/// read. The declared unit is reported alongside (spec 5.1, 11.1 I3). Data with no solid is an
+/// error (spec 6.1).
+pub fn read_step_bytes(bytes: &[u8]) -> GeomResult<StepFile> {
+    let declared_unit = declared_unit_from_text(&String::from_utf8_lossy(bytes))?;
+    let mut reader = BufReader::new(bytes);
     let step = Step { unit: cadrum::Unit::Millimeter, ..Default::default() };
-    Ok(StepFile { solids: Solid::read_step(&mut reader, step)?, declared_unit })
+    let solids = Solid::read_step(&mut reader, step)?;
+    if solids.is_empty() {
+        return Err("the STEP data contains no solid".into());
+    }
+    Ok(StepFile { solids, declared_unit })
+}
+
+/// Read every solid from a STEP file. See [`read_step_bytes`].
+pub fn read_step_file(path: &Path) -> GeomResult<StepFile> {
+    read_step_bytes(&std::fs::read(path)?)
 }
 
 /// Split STEP DATA text into entity statements, at each `;` outside a quoted string.
@@ -209,6 +218,74 @@ pub fn m0_expected_volume() -> f64 {
     block - hole + boss
 }
 
+/// Stand-in F1 part, in mm, built from F1.md. It is not the owner's F1 model (spec 11.1 F5 is
+/// still to come). WCS origin at the top-face centre, Z up: stock from (−30, −20, −20) to
+/// (30, 20, 0).
+/// * Outside the R5 40 × 30 boss, the stock is cut down to Z −4 (the OP02 contour).
+/// * Pocket 30 × 20 from Z 0 to −4, with a Ø6 island standing to Z 0 (OP01).
+/// * Two Ø3.3 holes, 4 mm deep, in the flange at Z −4, at x = ±26 (OP03, OP04).
+pub fn f1_standin_part() -> GeomResult<Vec<Solid>> {
+    let z_floor = -4.0;
+    let stock = Solid::cube(DVec3::new(-30.0, -20.0, -20.0), DVec3::new(30.0, 20.0, 0.0));
+
+    // The R5 boss: two boxes and four corner cylinders, from the floor to above the top.
+    let mut boss = (&Solid::cube(DVec3::new(-20.0, -10.0, z_floor), DVec3::new(20.0, 10.0, 1.0))
+        + &Solid::cube(DVec3::new(-15.0, -15.0, z_floor), DVec3::new(15.0, 15.0, 1.0)))
+        .build()?;
+    for (x, y) in [(15.0, 10.0), (-15.0, 10.0), (15.0, -10.0), (-15.0, -10.0)] {
+        let corner = Solid::cylinder(5.0, DVec3::Z * 5.0).translate(DVec3::new(x, y, z_floor));
+        boss = (&boss + &corner).build()?;
+    }
+    let frame = Solid::cube(DVec3::new(-31.0, -21.0, z_floor), DVec3::new(31.0, 21.0, 1.0));
+    let outside = (&frame - &boss).build()?;
+    let flange = (&stock - &outside).build()?;
+
+    let pocket = Solid::cube(DVec3::new(-15.0, -10.0, z_floor), DVec3::new(15.0, 10.0, 1.0));
+    let cut = (&flange - &pocket).build()?;
+    let island = Solid::cylinder(3.0, DVec3::Z * 4.0).translate(DVec3::new(0.0, 0.0, z_floor));
+    let mut part = (&cut + &island).build()?;
+
+    for x in [26.0, -26.0] {
+        let hole = Solid::cylinder(1.65, DVec3::Z * 5.0).translate(DVec3::new(x, 0.0, -8.0));
+        part = (&part - &hole).build()?;
+    }
+    Ok(vec![part])
+}
+
+/// Expected volume of [`f1_standin_part`] in mm³, from closed-form formulas. The R5 corners
+/// remove (4 − π) × 5² from the 40 × 30 area of the boss.
+pub fn f1_standin_expected_volume() -> f64 {
+    let pi = std::f64::consts::PI;
+    let boss_area = 40.0 * 30.0 - (4.0 - pi) * 5.0 * 5.0;
+    let outside = (60.0 * 40.0 - boss_area) * 4.0;
+    let pocket = (30.0 * 20.0 - pi * 3.0 * 3.0) * 4.0;
+    let holes = 2.0 * pi * 1.65 * 1.65 * 4.0;
+    60.0 * 40.0 * 20.0 - outside - pocket - holes
+}
+
+#[cfg(test)]
+mod f1_standin_tests {
+    use super::*;
+
+    #[test]
+    fn f1_standin_matches_the_closed_form_volume() {
+        let part = f1_standin_part().expect("build F1 stand-in");
+        let volume: f64 = part.iter().map(|s| s.volume()).sum();
+        let expected = f1_standin_expected_volume();
+        let rel = (volume - expected).abs() / expected;
+        assert!(rel < 1e-6, "volume {volume:.4} mm3, expected {expected:.4} mm3");
+    }
+
+    #[test]
+    fn f1_standin_fills_the_setup_stock() {
+        // The F1 setup stockBox (project.json): min (-30, -20, -20), max (30, 20, 0).
+        let part = f1_standin_part().expect("build F1 stand-in");
+        let [min, max] = bounds(&part);
+        assert!((min - DVec3::new(-30.0, -20.0, -20.0)).abs().max_element() < 1e-6, "min {min:?}");
+        assert!((max - DVec3::new(30.0, 20.0, 0.0)).abs().max_element() < 1e-6, "max {max:?}");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -265,6 +342,21 @@ mod tests {
         let step = Step { unit, ..Default::default() };
         Solid::write_step(std::slice::from_ref(&cube), &mut file, step).expect("write STEP");
         path
+    }
+
+    #[test]
+    fn read_step_bytes_rejects_bytes_that_are_not_a_step_file() {
+        assert!(read_step_bytes(b"this is not a STEP file").is_err());
+    }
+
+    #[test]
+    fn read_step_bytes_gives_the_same_result_as_the_file_reader() {
+        let path = write_cube_in(cadrum::Unit::Millimeter, 50.0, "bytes.step");
+        let bytes = std::fs::read(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        let file = read_step_bytes(&bytes).expect("read STEP bytes");
+        assert_eq!(file.declared_unit, Some(DeclaredUnit::Millimetre));
+        assert_eq!(file.solids.len(), 1);
     }
 
     #[test]

@@ -9,6 +9,35 @@
 
 ---
 
+## Entry 36 — 2026-12-15
+
+**Summary:** Built the `.tpc` project container (D-25) in `tpc-core`, with `project.json` and `model/part.step` in a zip, atomic saves, and a STEP check on load. Replaced the old `project.tpc.json` form in the repo with `f1.tpc`, which embeds a stand-in F1 part built from F1.md. Nothing else in the STEP import or the F4 fixtures is built yet.
+
+**Work completed**
+* `tpc-core/src/container.rs` (new): `read_archive` and `write_archive`. Both `project.json` and `model/part.step` are required. A save writes `<name>.tpc.tmp` beside the target and renames it over the target, so a failed save leaves the previous file intact. Entries the app does not write are kept on save. Six tests.
+* `tpc-core/src/project.rs`: `load_project` reads the container, parses `project.json`, and checks that the STEP reads as at least one solid. New `save_project`. `LoadedProject` carries the STEP bytes. `Source` now has the spec's fields (`kind`, `entry`, `originalName`, `sha256`), and the old `path` field is gone. Five new tests.
+* `tpc-geom`: new `read_step_bytes`, which returns an error for data with no solid. `read_step_file` calls it. New `f1_standin_part()` and `f1_standin_expected_volume()`, built from F1.md (see Decisions). Two tests. New example `examples/write_f1_standin.rs` regenerates the STEP.
+* `testdata/f1/f1.tpc` (new): the F1 project with the stand-in STEP. `testdata/f1/f1-standin.step` (new) is the STEP. `testdata/f1/project.tpc.json` is deleted (owner confirmed). Callers in `tpc-core`, `tpc-post` and `src-tauri` now open `f1.tpc`.
+* `tpc-core/Cargo.toml`: `zip` 9.9.0 with `default-features = false` and `features = ["deflate-flate2"]`. The `deflate` feature pulls in `zopfli`, which is Apache-2.0 only, so it is not used.
+
+**Decisions**
+* The F1 model is a stand-in, not the owner's part. Spec 11.1 F5 still names the owner's Fusion AP214 export as the F1 model. The stand-in is built from F1.md, which is internally consistent once read: the contour at ±23 × ±18 with R8 is the tool path around a 40 × 30 R5 boss, the flange drops to Z −4 with the pocket floor, so the drills at x = ±26 start at Z −4, and the stock is 60 × 40 × 20 from Z −20 to 0. Features: R5 boss, pocket 30 × 20 with a Ø6 island, two Ø3.3 holes 4 mm deep.
+* `save_project` refuses to overwrite an existing file it cannot read as a container.
+* `MPL-2.0` is added to the allowed licences in `CLAUDE.md` (owner decision). This is not in the commit; see Open items.
+
+**Checks**
+* `cargo test --workspace`: tpc-core 65, tpc-geom 23, tpc-post 2, F1 golden 2. All pass.
+* Clippy: the warnings in tpc-core (`plan.rs`, `strategy.rs`, `tool.rs`) and in `tpc-geom/src/offset.rs:114` predate this work. Not touched.
+* `option-ext` 0.2.0 (MPL-2.0, reached through `dirs`) predates this work. It is now on the allowed list.
+* The two Scrapbook STEP files (`Z-Axis Motor_AP242.step`, `Z-Axis Stepper_AP214.step`) both read: one solid each, in mm, with a display mesh. The Stepper file is identical to `testdata/z_axis_stepper_mount_ap214.step`. Neither is F1: the Motor Mount is 92 × 24 × 92 mm and the Stepper Mount is 200 × 12 × 120 mm, and neither has the F1 features. Both headers say Autodesk Translation Framework (Fusion's exporter). The spec labels the Motor Mount a SolidCraft export, which the header does not support.
+
+**Open items**
+* The real F1 model: the owner's Fusion AP214 export (F5). Replace `model/part.step` in `f1.tpc` when it arrives, then check its bounds against the F1 stock.
+* The spec's labels for the Scrapbook files: Section 11.1 and Section 5.1 refer to the old names, and the Motor Mount is labelled a SolidCraft export.
+* `CLAUDE.md`: the MPL-2.0 edit sits inside an uncommitted rewrite of the licensing section that predates this work, and the "Build Sources" section is gone from the working tree. Not committed. Owner to decide.
+* Not built: the STEP import that creates a container and sets `sha256`, the Tauri save and open commands, and the F4 fixtures.
+* Assumed, not checked: the owner has no real projects in the old form. Spec 4.5 asks for confirmation before M1 closes.
+
 ## Entry 35 — 2026-12-15
 
 **Summary:** Started M1a with the undo/redo command stack in `tpc-core` (D-35). `tpc-geom` now reports the length unit a STEP file declares, so the UI can show it, while the solids stay in mm. Nothing is committed yet.

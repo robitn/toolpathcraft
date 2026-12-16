@@ -334,7 +334,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn f1() -> Project {
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/f1/project.tpc.json");
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/f1/f1.tpc");
         load_project(&path).unwrap().project
     }
 

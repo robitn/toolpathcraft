@@ -13,7 +13,7 @@ fn f1_dir() -> PathBuf {
 }
 
 fn f1_output() -> Vec<String> {
-    let lp = load_project(&f1_dir().join("project.tpc.json")).expect("F1 project loads");
+    let lp = load_project(&f1_dir().join("f1.tpc")).expect("F1 project loads");
     let tools = lp.tools.clone();
     let events = plan(&lp.project, &tools).expect("F1 plans");
     emit(&events, &lp.profile, &Dialect::centroid_cnc12()).expect("F1 emits")

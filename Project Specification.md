@@ -1,4 +1,4 @@
-# ToolpathCraft — Technical Specification (v4.15)
+# ToolpathCraft — Technical Specification (v4.16)
 
 > **Status:** Active. Standalone CAM application for a single user. Replaces the Fusion-based design (archived in `archive/Project Specification - Fusion Archive (v2.2).md`).
 > **Project name:** `ToolpathCraft` (alias `tpc`)
@@ -6,6 +6,9 @@
 > **Target stack:** Tauri v2 + Rust + Vue 3 (TypeScript / Pinia) + Three.js
 > **Current focus:** milling. Lathe turning is deferred (OD-10).
 > **Decisions:** Section 13. Open items are listed in Section 13.1.
+
+**Revision notes (v4.16, 2026-12-13):**
+- **OD-19 kernel evaluation plan added (Section 11.5).** It lists the input files, the checks, and the cost measurements for SolidCore and truck. No decision changes. D-14 stays until the plan is run.
 
 **Revision notes (v4.15, 2026-12-13):**
 - **S3 stock gap recorded (Section 5.5, OD-20).** One top-down heightfield per setup does not carry removed material from one setup into the next. The structure for S3 is open. Nothing changes in S1 or S2.
@@ -927,6 +930,38 @@ The layout is the draft in `Scrapbook/ui-main-window-v1.svg`. Its regions, top t
 ### 11.4 Machine dry run (S3)
 Every 3+1 program is dry-run on the machine (air cut, spindle off, or stock removed) before any cutting. The dry run verifies retract heights, A-index direction, and clearance of the spindle head, table, and chuck. The last of these is not covered by the stock-based transition rule (Section 5.3).
 
+### 11.5 OD-19 kernel evaluation plan (SolidCore and truck)
+Purpose: decide whether SolidCore (tangency-labs) or truck can replace the OCCT binding (OD-19, D-44). The first runs (Section 13.1) used one file exported by SolidCraft, so they are not independent. This plan is not yet run. Each candidate runs the same checks on the same files, in a scratch folder outside the repo.
+
+**Input files**
+* **I1 — AP214 from Fusion:** fixture F5 (Section 11.1). The owner supplies it.
+* **I2 — a feature part:** through holes, blind holes, a pocket with an island, and fillets, ideally exported from a CAD application other than SolidCraft. The owner supplies it, or it is built in a CAD application and exported.
+* **I3 — an inch file:** a small part modelled in inches, to check unit handling. Both candidates have only read a millimetre file.
+* **M0 fixture:** kept as the control, with its known exact volume (Section 12, M0).
+
+**Checks, per candidate and per file**
+1. **Read:** the file reads with no refusal, and the body count and closed-solid flag are as expected.
+2. **Volume and bounds:** they match the CAD application's own figures. The tolerance is stated before the run: 0.01% for an exact volume, and the mesh tolerance for a mesh volume.
+3. **Every face meshes.** For truck, the per-face `Option` result of `CompressedShell::triangulation` is checked, because a face can come back empty. A mesh volume is checked against the exact one.
+4. **Circles:** centre and radius can be read for every drilled hole and boss, including full circles with a single vertex. Radii are within 0.001 mm and centres within 0.01 mm (Section 4.6 check 3).
+5. **Edges and loops:** the vertex-on-edge test of Section 4.6 check 2 can be built from the candidate's edge queries, and gives the right answer at 0.009 mm and 0.011 mm (Section 11.3).
+6. **Model update:** F4 cases (a) to (d) (Section 11.1) can be built from the file.
+7. **Units:** the inch file reads as the correct size in mm.
+
+**Cost measurements, per candidate**
+* Clean release build time and `target` size (first runs: SolidCore about 12 min and 753 MB, truck 39 s and 332 MB, one machine).
+* Debug build time, and the time to rebuild after a one-line change in `tpc-geom`. Daily work uses these.
+* SolidCore: the size of the Cargo Git checkout as a Git dependency, and how many of its crates a trimmed feature set avoids.
+* A Windows build (OD-7), for both.
+* The crate and licence audit of the full tree against the Build Sources rules in `CLAUDE.md`.
+
+**Decision inputs after the run**
+* Correctness on I1, I2, and I3, then build cost, API stability, and maintenance risk (truck's last release is September 2024; SolidCore is 0.0.x and changes daily).
+* Whether a thin interface in `tpc-geom` (STEP in, edge and circle queries, bounds, mesh) keeps the swap cheap. It is recommended whichever candidate is chosen.
+* If SolidCore is chosen, the commit is pinned. If neither passes, the owner is asked again about the `cadrum` exception (D-44).
+
+**Exit:** both candidates have a result for every check on every file, and OD-19 is answered in Section 13.2 with a D-entry.
+
 ---
 
 ## 12. Implementation Milestones
@@ -978,7 +1013,7 @@ Every 3+1 program is dry-run on the machine (air cut, spindle off, or stock remo
 | **G18 arc sense** | Direction of G2/G3 in the ZX plane | Open. The Centroid manual notes that G2 in G18 runs counter-clockwise in XZ. Test before any non-XY arc is emitted (Section 14.3). |
 | **OD-16** | Workholding library scope: which fixture types it holds, and which fields it records for each | Open. To be decided at the start of S2 (Section 5.5, D-30). Location is fixed by D-22. |
 | **OD-17** | MCP server shape: separate server or part of the app, and which operations it exposes | Part of the app (D-28). The operation list is open and is decided when M1.5 starts (Section 9.4). |
-| **OD-19** | Can SolidCore (tangency-labs) replace the OCCT binding (`cadrum`)? | Open. First test run 2026-12-13 (SolidCraft commit `9798044`, crate `solidcraft-kernel-solidcore`, built outside the repo and since deleted). **Passed on `m0_block_v1.step`:** read in 23 ms as one closed body with no refusals. Volume 48101.1593 mm³ matched the closed-form 48101.16. Bounds were correct. All 18 edges were queryable as exact lines or circles, with correct circle centres and radii (the Section 4.6 drill-point check). A display mesh was produced in 2.5 ms. **Cost:** a clean build took about 12 minutes and a 753 MB `target` folder. The tree is 118 crates, all permissive, with no UI crates and no copyleft. One is `Unicode-3.0`, now allowed in `CLAUDE.md`. `solidcore-step` has `publish = false`, so the dependency would be a Git dependency. The API is the SolidCraft application kernel adapter, and the project calls it experimental (0.0.x). **Not tested:** the fixture was exported by SolidCraft, so the read is not independent. A Fusion AP214 file (F5, not yet present), a larger or messier part, the display mesh contents against viewport needs, the Section 4.6 model-update checks, and a Windows build. **truck (second candidate, 2026-12-13):** `truck-stepio` 0.3.0, `truck-meshalgo` 0.4.0, `truck-modeling` 0.6.0, all Apache-2.0 from crates.io (test crate built outside the repo and since deleted). **Passed on the same fixture:** parsed in 4 ms to 1 shell, 9 faces, 18 edges, 12 vertices (same topology as SolidCore). Lines exact. Circles come as a transformed unit circle, and the four centres and radii decode correctly. Mesh of 380 triangles in 1.3 ms at tolerance 0.01. Bounds correct. Mesh volume 48101.77 mm³ against 48101.16 exact, about 0.001% high from chord error. **Cost:** a clean release build took 39 s, with a 332 MB `target` folder and 109 crates, all permissive. **Problems:** `Shell::extract` fails with `SameVertex` on closed circular edges, because `truck-topology` forbids an edge whose start and end vertex are the same (`Edge::try_new`). The compressed-shell path, `CompressedShell::triangulation`, works and is a designed route in `truck-meshalgo`, but its per-face result is an `Option`, so a face can fail to mesh and the test did not check that every face on harder parts meshes. The last release is September 2024 and the docs still say STEP input is not finished. Not tested: the same items as SolidCore (independent AP214 file, larger part, units other than mm, Windows), plus part holes and fillets. **Next:** run the untested checks on both candidates with an independent AP214 part and a part with holes and fillets, then decide. Until then D-14 stays. |
+| **OD-19** | Can SolidCore (tangency-labs) replace the OCCT binding (`cadrum`)? | Open. First test run 2026-12-13 (SolidCraft commit `9798044`, crate `solidcraft-kernel-solidcore`, built outside the repo and since deleted). **Passed on `m0_block_v1.step`:** read in 23 ms as one closed body with no refusals. Volume 48101.1593 mm³ matched the closed-form 48101.16. Bounds were correct. All 18 edges were queryable as exact lines or circles, with correct circle centres and radii (the Section 4.6 drill-point check). A display mesh was produced in 2.5 ms. **Cost:** a clean build took about 12 minutes and a 753 MB `target` folder. The tree is 118 crates, all permissive, with no UI crates and no copyleft. One is `Unicode-3.0`, now allowed in `CLAUDE.md`. `solidcore-step` has `publish = false`, so the dependency would be a Git dependency. The API is the SolidCraft application kernel adapter, and the project calls it experimental (0.0.x). **Not tested:** the fixture was exported by SolidCraft, so the read is not independent. A Fusion AP214 file (F5, not yet present), a larger or messier part, the display mesh contents against viewport needs, the Section 4.6 model-update checks, and a Windows build. **truck (second candidate, 2026-12-13):** `truck-stepio` 0.3.0, `truck-meshalgo` 0.4.0, `truck-modeling` 0.6.0, all Apache-2.0 from crates.io (test crate built outside the repo and since deleted). **Passed on the same fixture:** parsed in 4 ms to 1 shell, 9 faces, 18 edges, 12 vertices (same topology as SolidCore). Lines exact. Circles come as a transformed unit circle, and the four centres and radii decode correctly. Mesh of 380 triangles in 1.3 ms at tolerance 0.01. Bounds correct. Mesh volume 48101.77 mm³ against 48101.16 exact, about 0.001% high from chord error. **Cost:** a clean release build took 39 s, with a 332 MB `target` folder and 109 crates, all permissive. **Problems:** `Shell::extract` fails with `SameVertex` on closed circular edges, because `truck-topology` forbids an edge whose start and end vertex are the same (`Edge::try_new`). The compressed-shell path, `CompressedShell::triangulation`, works and is a designed route in `truck-meshalgo`, but its per-face result is an `Option`, so a face can fail to mesh and the test did not check that every face on harder parts meshes. The last release is September 2024 and the docs still say STEP input is not finished. Not tested: the same items as SolidCore (independent AP214 file, larger part, units other than mm, Windows), plus part holes and fillets. **Next:** run the plan in Section 11.5 on both candidates, then decide. Until then D-14 stays. |
 | **OD-20** | Stock structure for S3: how removed material carries between setups with different orientations | Open. To be decided at the start of S3 (Section 5.5). S1 and S2 use one top-down heightfield per setup. |
 | **OD-11** | Tool-setup sync with controller tool tables | Parked. Not scheduled. Evaluate after the S1 golden test. Samples in `Scrapbook/`; see Section 15. |
 

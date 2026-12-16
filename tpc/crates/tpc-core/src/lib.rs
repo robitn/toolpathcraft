@@ -2,6 +2,7 @@
 //! native tool library, the machine profile, the project file, and the planner
 //! that turns a project into a program event stream. Units are mm.
 
+pub mod command;
 pub mod ir;
 pub mod plan;
 pub mod preview;

@@ -9,6 +9,36 @@
 
 ---
 
+## Entry 35 — 2026-12-15
+
+**Summary:** Started M1a with the undo/redo command stack in `tpc-core` (D-35). `tpc-geom` now reports the length unit a STEP file declares, so the UI can show it, while the solids stay in mm. Nothing is committed yet.
+
+**Work completed**
+* `tpc-core/src/command.rs` (new): a `Command` trait and a session-only `CommandStack` with undo, redo, and undo and redo labels. Six commands so far: SetParameter, ChangeTool, RenameOperation, InsertOperation, DeleteOperation, MoveOperation. Each records the state it replaces. A failed command is not recorded and leaves the project unchanged. A new command clears redo. I wrote the 12 tests first and saw them fail (the types did not exist), then implemented.
+* `tpc-geom`: `read_step_file` now returns `StepFile { solids, declared_unit }`. `DeclaredUnit` is Millimetre, Centimetre, Metre, Inch, or Other(name). The unit is the one that `GLOBAL_UNIT_ASSIGNED_CONTEXT` refers to. Other `LENGTH_UNIT` entities in the file are ignored: the Fusion AP214 fixture has an unused metre unit beside its millimetre one. Two different units in the context are refused. A file with no unit in its context reports `None`.
+* The unit is read by parsing the STEP text, since cadrum has no declared-unit API. Conversion to mm is still done by OCCT (`Step { unit: Millimeter }`).
+* Two parser bugs surfaced by a cadrum-written file and were fixed: a space before `(` in `GLOBAL_UNIT_ASSIGNED_CONTEXT`, and a `#1` inside a string being read as a reference.
+
+**Tests**
+* `inch_file_reads_as_mm` passed on its first run, because OCCT already converted. To check that it can fail, I read the file with the wrong unit and it failed, then I restored the reader.
+* A table test covers mm, cm, m and inch files written by cadrum: each reports its declared unit and reads back at the right size in mm. The cadrum-written files are not independent of OCCT, the same caveat as I2.
+* Text-level tests cover no context, an unused unit, a named conversion unit, conflicting units, and a `;` inside a string. The bundled fixtures declare mm.
+
+**Checks**
+* `cargo test --workspace`: tpc-core 54, tpc-geom 19, tpc-post 2, F1 golden 2. All pass.
+* Clippy reports one warning, in `tpc-geom/src/offset.rs:114`. This session did not touch that file.
+* `xxhash-rust` is not in the dependency tree (`cargo tree` finds no package), so the BSL-1.0 question is moot.
+
+**Decisions**
+* Solids stay in mm, and the declared unit is reported alongside them, not used to rescale. Conflicting units are refused.
+
+**Open items**
+* The UI does not use `declared_unit` yet. The display unit, and whether to store the declared unit in the project file (`Source`), are not decided.
+* Spec 5.1 is not updated for the reader. Section 11.5 check 7 still says "not yet built", which referred to monstertruck.
+* The M1a gate still needs F4 (model-update fixtures). That needs the `.tpc` container (D-25) first.
+* The command stack covers six commands. Setup, geometry, and model-update commands, and the Tauri and Edit-menu wiring, are not built.
+* Not committed. The commit waits for the owner's go-ahead.
+
 ## Entry 34 — 2026-12-14
 
 **Summary:** Rebuilt the mockup's View Cube as a chamfered 3D navigation widget with an arrow ring, taking the FreeCAD navigation cube as inspiration only (the design and code are my own).

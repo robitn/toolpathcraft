@@ -7,16 +7,160 @@
 pub mod offset;
 
 use cadrum::{DVec3, Mesh, Solid, Step, Tessellation};
+use std::collections::{BTreeSet, HashMap};
 use std::fs::File;
 use std::io::BufReader;
 use std::path::Path;
 
 pub type GeomResult<T> = Result<T, Box<dyn std::error::Error>>;
 
-/// Read every solid from a STEP file. Values are converted to mm on read.
-pub fn read_step_file(path: &Path) -> GeomResult<Vec<Solid>> {
+/// A length unit named in a STEP file's geometry context (spec 5.1). The solids are always
+/// returned in mm. This says what the file declared, so the UI can show it in that unit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeclaredUnit {
+    Millimetre,
+    Centimetre,
+    Metre,
+    Inch,
+    /// Any other named unit, as the file spells it (for example `FOOT`).
+    Other(String),
+}
+
+/// A STEP file as read: the solids in mm, and the length unit the file declares.
+#[derive(Debug)]
+pub struct StepFile {
+    pub solids: Vec<Solid>,
+    /// `None` when the geometry context declares no length unit.
+    pub declared_unit: Option<DeclaredUnit>,
+}
+
+/// Read every solid from a STEP file, in mm. OCCT converts the file's length unit to mm on
+/// read. The declared unit is reported alongside (spec 5.1, 11.1 I3).
+pub fn read_step_file(path: &Path) -> GeomResult<StepFile> {
+    let text = std::fs::read_to_string(path)?;
+    let declared_unit = declared_unit_from_text(&text)?;
     let mut reader = BufReader::new(File::open(path)?);
-    Ok(Solid::read_step(&mut reader, Step::default())?)
+    let step = Step { unit: cadrum::Unit::Millimeter, ..Default::default() };
+    Ok(StepFile { solids: Solid::read_step(&mut reader, step)?, declared_unit })
+}
+
+/// Split STEP DATA text into entity statements, at each `;` outside a quoted string.
+fn step_statements(text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    let mut in_string = false;
+    for (i, c) in text.char_indices() {
+        match c {
+            // A doubled quote inside a string toggles twice, so the state stays right.
+            '\'' => in_string = !in_string,
+            ';' if !in_string => {
+                out.push(&text[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The entity body without whitespace and without string literals. Keywords and `#n`
+/// references are then found whatever the layout, and a `#` inside a string is not a reference.
+fn code_of(body: &str) -> String {
+    let mut out = String::with_capacity(body.len());
+    let mut in_string = false;
+    for c in body.chars() {
+        match c {
+            '\'' => in_string = !in_string,
+            c if in_string || c.is_whitespace() => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// The `#n` references in entity code (see [`code_of`]).
+fn refs_in(code: &str) -> Vec<u32> {
+    code.split('#')
+        .skip(1)
+        .filter_map(|s| {
+            let digits: String = s.chars().take_while(|c| c.is_ascii_digit()).collect();
+            digits.parse().ok()
+        })
+        .collect()
+}
+
+/// The first quoted string in `s`.
+fn quoted(s: &str) -> Option<&str> {
+    let start = s.find('\'')? + 1;
+    let len = s[start..].find('\'')?;
+    Some(&s[start..start + len])
+}
+
+/// The length unit of one `LENGTH_UNIT()` entity body.
+fn length_unit(body: &str) -> Result<DeclaredUnit, String> {
+    let code = code_of(body);
+    let name = if code.contains("CONVERSION_BASED_UNIT(") {
+        let i = body.find("CONVERSION_BASED_UNIT").ok_or("CONVERSION_BASED_UNIT not found")?;
+        quoted(&body[i..]).ok_or("CONVERSION_BASED_UNIT without a name")?.to_ascii_uppercase()
+    } else if let Some(i) = code.find("SI_UNIT(") {
+        let args = &code[i + "SI_UNIT(".len()..];
+        let args = &args[..args.find(')').ok_or("SI_UNIT without a closing parenthesis")?];
+        let mut parts = args.split(',');
+        let prefix = parts.next().unwrap_or("");
+        let name = parts.next().ok_or("SI_UNIT without a name")?;
+        let prefix = if prefix == "$" { "" } else { prefix.trim_matches('.') };
+        format!("{prefix}{}", name.trim_matches('.'))
+    } else {
+        return Err("LENGTH_UNIT without a named or SI unit".into());
+    };
+    Ok(match name.as_str() {
+        "INCH" => DeclaredUnit::Inch,
+        "MILLIMETRE" => DeclaredUnit::Millimetre,
+        "CENTIMETRE" => DeclaredUnit::Centimetre,
+        "METRE" => DeclaredUnit::Metre,
+        _ => DeclaredUnit::Other(name),
+    })
+}
+
+/// The length unit the STEP text declares. It is the `LENGTH_UNIT` that the
+/// `GLOBAL_UNIT_ASSIGNED_CONTEXT` refers to. Other length units in the file are not used.
+/// Two different units in that context are refused.
+fn declared_unit_from_text(text: &str) -> Result<Option<DeclaredUnit>, String> {
+    let mut entities: HashMap<u32, String> = HashMap::new();
+    let mut global_refs: BTreeSet<u32> = BTreeSet::new();
+    for stmt in step_statements(text) {
+        let Some((id, body)) = stmt.trim().strip_prefix('#').and_then(|r| r.split_once('=')) else {
+            continue;
+        };
+        let Ok(id) = id.trim().parse::<u32>() else {
+            continue;
+        };
+        let body = body.to_string();
+        let code = code_of(&body);
+        if code.contains("GLOBAL_UNIT_ASSIGNED_CONTEXT(") {
+            global_refs.extend(refs_in(&code));
+        }
+        entities.insert(id, body);
+    }
+
+    let mut found: Vec<DeclaredUnit> = Vec::new();
+    for id in global_refs {
+        let body = entities
+            .get(&id)
+            .ok_or_else(|| format!("the unit context refers to #{id}, which is not in the file"))?;
+        if !code_of(body).contains("LENGTH_UNIT()") {
+            continue;
+        }
+        let unit = length_unit(body)?;
+        if !found.contains(&unit) {
+            found.push(unit);
+        }
+    }
+    match found.len() {
+        0 => Ok(None),
+        1 => Ok(found.pop()),
+        _ => Err(format!("the file declares more than one length unit: {found:?}")),
+    }
 }
 
 /// Write solids to a STEP file in mm.
@@ -82,12 +226,111 @@ mod tests {
         assert!(rel < 1e-6, "volume {volume:.4} mm3, expected {expected:.4} mm3, rel err {rel:e}");
     }
 
+    /// Spec 11.1 I3: a 2 × 1 × 0.5 in block with a 0.25 in through hole, declared in inches.
+    /// The file is written in inches (the writer attaches the unit and converts no value), so
+    /// the values in the file are inches. The reader must return mm.
+    #[test]
+    fn inch_file_reads_as_mm() {
+        const IN: f64 = 25.4;
+        let block = Solid::cube(DVec3::ZERO, DVec3::new(2.0, 1.0, 0.5));
+        let hole = Solid::cylinder(0.125, DVec3::Z * 2.0).translate(DVec3::new(1.0, 0.5, -0.5));
+        let part = (&block - &hole).build().expect("build inch block");
+        let path = temp_path("inch.step");
+        let mut file = File::create(&path).expect("create file");
+        let step = Step { unit: cadrum::Unit::Inch, ..Default::default() };
+        Solid::write_step(std::slice::from_ref(&part), &mut file, step).expect("write inch STEP");
+        drop(file);
+
+        let file = read_step_file(&path).expect("read inch STEP");
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(file.declared_unit, Some(DeclaredUnit::Inch));
+        let read = file.solids;
+
+        let [min, max] = bounds(&read);
+        let expect_size = DVec3::new(2.0 * IN, 1.0 * IN, 0.5 * IN);
+        assert!(((max - min) - expect_size).abs().max_element() < 1e-6, "size {:?} mm, expected {expect_size:?}", max - min);
+
+        let volume: f64 = read.iter().map(|s| s.volume()).sum();
+        let hole_mm3 = std::f64::consts::PI * (0.125 * IN).powi(2) * 0.5 * IN;
+        let expected = 2.0 * IN * 1.0 * IN * 0.5 * IN - hole_mm3;
+        let rel = (volume - expected).abs() / expected;
+        assert!(rel < 1e-6, "volume {volume:.4} mm3, expected {expected:.4} mm3");
+    }
+
+    /// Write a cube of `side` in `unit` (the writer attaches the unit and converts no value).
+    fn write_cube_in(unit: cadrum::Unit, side: f64, name: &str) -> std::path::PathBuf {
+        let cube = Solid::cube(DVec3::ZERO, DVec3::splat(side));
+        let path = temp_path(name);
+        let mut file = File::create(&path).expect("create file");
+        let step = Step { unit, ..Default::default() };
+        Solid::write_step(std::slice::from_ref(&cube), &mut file, step).expect("write STEP");
+        path
+    }
+
+    #[test]
+    fn each_declared_unit_is_reported_and_solids_come_back_in_mm() {
+        // (unit written, side in that unit, unit expected from the file, side in mm)
+        let cases = [
+            (cadrum::Unit::Millimeter, 50.0, DeclaredUnit::Millimetre, 50.0),
+            (cadrum::Unit::Centimeter, 5.0, DeclaredUnit::Centimetre, 50.0),
+            (cadrum::Unit::Meter, 0.05, DeclaredUnit::Metre, 50.0),
+            (cadrum::Unit::Inch, 2.0, DeclaredUnit::Inch, 50.8),
+        ];
+        for (i, (unit, side, declared, mm)) in cases.into_iter().enumerate() {
+            let path = write_cube_in(unit, side, &format!("unit-{i}.step"));
+            let file = read_step_file(&path).expect("read STEP");
+            let _ = std::fs::remove_file(&path);
+            assert_eq!(file.declared_unit, Some(declared), "case {i}");
+            let [min, max] = bounds(&file.solids);
+            let size = (max - min).max_element();
+            assert!((size - mm).abs() < 1e-6, "case {i}: side {size} mm, expected {mm} mm");
+        }
+    }
+
+    #[test]
+    fn no_global_unit_context_declares_no_unit() {
+        let text = "#10=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.));\n#11=(GEOMETRIC_REPRESENTATION_CONTEXT(3));";
+        assert_eq!(declared_unit_from_text(text), Ok(None));
+    }
+
+    #[test]
+    fn a_length_unit_outside_the_global_context_is_ignored() {
+        // As in the Fusion AP214 fixture: an unused metre unit sits beside the millimetre one.
+        let text = "#12=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT($,.METRE.));\n\
+                    #10=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.));\n\
+                    #11=(GLOBAL_UNIT_ASSIGNED_CONTEXT((#10))REPRESENTATION_CONTEXT('','3D'));";
+        assert_eq!(declared_unit_from_text(text), Ok(Some(DeclaredUnit::Millimetre)));
+    }
+
+    #[test]
+    fn a_named_conversion_unit_is_reported_by_its_name() {
+        let text = "#10=(CONVERSION_BASED_UNIT('FOOT',#20)LENGTH_UNIT()NAMED_UNIT(#21));\n\
+                    #22=(NAMED_UNIT(*)SOLID_ANGLE_UNIT());\n\
+                    #11=(GLOBAL_UNIT_ASSIGNED_CONTEXT((#10,#22))REPRESENTATION_CONTEXT('','3D'));";
+        assert_eq!(declared_unit_from_text(text), Ok(Some(DeclaredUnit::Other("FOOT".into()))));
+    }
+
+    #[test]
+    fn two_different_length_units_in_the_global_context_are_refused() {
+        let text = "#10=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.));\n\
+                    #12=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT($,.METRE.));\n\
+                    #11=(GLOBAL_UNIT_ASSIGNED_CONTEXT((#10,#12))REPRESENTATION_CONTEXT('','3D'));";
+        assert!(declared_unit_from_text(text).unwrap_err().contains("more than one length unit"));
+    }
+
+    #[test]
+    fn a_semicolon_inside_a_string_does_not_end_an_entity() {
+        let text = "#10=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.));\n\
+                    #11=(GLOBAL_UNIT_ASSIGNED_CONTEXT((#10))REPRESENTATION_CONTEXT('a;b','3D'));";
+        assert_eq!(declared_unit_from_text(text), Ok(Some(DeclaredUnit::Millimetre)));
+    }
+
     #[test]
     fn step_round_trip_preserves_volume() {
         let part = m0_test_part().expect("build test part");
         let path = temp_path("roundtrip.step");
         write_step_file(&part, &path).expect("write STEP");
-        let read = read_step_file(&path).expect("read STEP");
+        let read = read_step_file(&path).expect("read STEP").solids;
         let _ = std::fs::remove_file(&path);
 
         assert_eq!(read.len(), part.len(), "solid count changed on round trip");
@@ -102,7 +345,7 @@ mod tests {
         let part = m0_test_part().expect("build test part");
         let path = temp_path("bounds.step");
         write_step_file(&part, &path).expect("write STEP");
-        let read = read_step_file(&path).expect("read STEP");
+        let read = read_step_file(&path).expect("read STEP").solids;
         let _ = std::fs::remove_file(&path);
 
         let [min, max] = bounds(&read);
@@ -139,7 +382,7 @@ mod fixture_tests {
 
     #[test]
     fn independent_fusion_ap214_export_reads_and_tessellates() {
-        let solids = read_step_file(&ap214_fixture_path()).expect("read Z-Axis Stepper Mount AP214 export");
+        let solids = read_step_file(&ap214_fixture_path()).expect("read Z-Axis Stepper Mount AP214 export").solids;
         assert_eq!(solids.len(), 1, "expected one body");
 
         let [min, max] = bounds(&solids);
@@ -173,7 +416,7 @@ mod fixture_tests {
 
     #[test]
     fn solidcraft_ap242_export_reads_with_expected_volume_and_bounds() {
-        let solids = read_step_file(&fixture_path()).expect("read SolidCraft export");
+        let solids = read_step_file(&fixture_path()).expect("read SolidCraft export").solids;
         assert_eq!(solids.len(), 1, "expected one body");
         let volume: f64 = solids.iter().map(|s| s.volume()).sum();
         let expected = m0_expected_volume();
@@ -183,6 +426,14 @@ mod fixture_tests {
         let [min, max] = bounds(&solids);
         assert!((min - DVec3::new(-30.0, -20.0, 0.0)).abs().max_element() < 1e-6, "min {min:?}");
         assert!((max - DVec3::new(30.0, 20.0, 30.0)).abs().max_element() < 1e-6, "max {max:?}");
+    }
+
+    #[test]
+    fn bundled_fixtures_declare_millimetres() {
+        for path in [fixture_path(), ap214_fixture_path()] {
+            let file = read_step_file(&path).expect("read fixture");
+            assert_eq!(file.declared_unit, Some(DeclaredUnit::Millimetre), "{}", path.display());
+        }
     }
 
     #[test]

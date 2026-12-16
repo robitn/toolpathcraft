@@ -9,6 +9,28 @@
 
 ---
 
+## Entry 46 — 2026-12-15
+
+**Summary:** The owner confirmed D-56 (the Update model rules) and D-57 (a geometry edit re-runs the 4.6 checks). The spec is v4.29. No code changed. M1b has not started.
+
+**Decisions**
+* D-56 confirmed: Update model is refused while a project with a file has unsaved edits, the apply is tied to the previewed file by SHA-256, and closing with unsaved edits needs an explicit discard.
+* D-57 confirmed: a geometry edit re-runs the 4.6 checks for that operation against the embedded model and stores the result. It replaces the clearing rule that D-54 set.
+
+**Work completed**
+* `Project Specification.md` v4.29: the D-56 and D-57 rows now record the owner's confirmation, and a revision note says so. The v4.27 and v4.28 notes keep their "pending" wording, which was true when written.
+* Entry 45 lists D-56 and D-57 as open. This entry closes them. Entry 45 was not edited.
+
+**Commits**
+* `6d97009`: spec v4.29.
+
+**Open items**
+* Owner: the mockup backup, and whether to rewrite history.
+* M1b (the UI port) has not started. It needs your go-ahead.
+* Carried from Entry 42: no frontend calls to the Tauri commands, no viewport re-picking, no native file dialogs, no undo entry for Save As, and the import's user-folder profile lookup is not tested.
+
+---
+
 ## Entry 45 — 2026-12-15
 
 **Summary:** Fixed the four review findings left open in Entry 44. A geometry edit is now checked against the embedded model, an operation whose stored check says invalid is shown invalid, NaN distances are rejected explicitly, and the NaN guards in `tool.rs` and `offset.rs` have tests. Spec v4.28 records the geometry-edit rule as D-57, which changes the clearing rule D-54 set. The owner has not yet confirmed D-57. M1b has not started.

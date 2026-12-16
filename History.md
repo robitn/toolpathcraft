@@ -9,6 +9,44 @@
 
 ---
 
+## Entry 39 — 2026-12-15
+
+**Summary:** Wired the project session into the Tauri app, so the frontend can open, edit, save, undo and update a project through commands. Started a project from a STEP file, and made the import's profile come from the user folder. No frontend calls the commands yet, and the Update model preview is not built.
+
+**Work completed**
+* `tpc-app/src/project_commands.rs` (new): the open session sits in Tauri's managed state. Commands: `session_state`, `open_project`, `import_step`, `save_project`, `save_project_as`, `set_parameter`, `undo`, `redo`, `update_model`. Each returns a summary with the path, the dirty flag, the undo and redo labels, warnings, and each operation's validity and failed checks. The logic is in plain functions over `Option<Session>`, so seven tests run without a window.
+* `tpc-app/src/main.rs`: registers the state and the commands. `tpc-app/Cargo.toml`: `serde` and `serde_json` (both MIT OR Apache-2.0, MIT elected, already in the tree).
+* `tpc-core/src/import.rs` (new, earlier in this session): `new_project_from_step` makes an unsaved project with one setup, `S1` "Top", at the identity WCS, and the stock box equal to the model's bounding box. `stock_from_bounds` refuses a model with no extent on any axis. Six tests.
+* `tpc-core/src/command.rs`: `Command` now requires `Send`, because the session is shared across threads.
+* The unsaved-edits refusal for open and import is in `project_commands.rs` (see Decisions).
+
+**Decisions**
+* Opening or importing a project is refused while the current one has unsaved edits. The spec does not say this. I chose it so that the user's work is not dropped silently. The frontend can add a discard option later.
+* `import_step` reads the default machine profile from the user folder (`centroid-cnc12`). The spec does not say where the import takes its profile. The user folder is the only source of profiles in D-22.
+* The commands take file paths from the frontend. Native file dialogs are the frontend's job.
+* The import's setup, stock box and WCS are my defaults, as recorded in Entry 38. The spec does not define them.
+
+**Checks**
+* `cargo test --workspace`: tpc-core 100 unit and 5 F4 integration, tpc-app 7, tpc-geom 30, tpc-post 2, F1 golden 2. All pass.
+* Clippy: no warnings in the changed files.
+* Process: the Tauri tests were written first and failed to compile before the implementation. The first build then failed on three kinds of error in the wiring: a missing `Send` bound on `Command`, a lifetime on the lock helper, and type inference on the lock guard. All three were fixed. None was in the tested logic.
+
+**Commits**
+* `ccfc9fc`: the Tauri commands over the project session.
+* `cfcde42`: the STEP import (earlier in this session).
+
+**Open items**
+* Not built: a frontend that calls the commands.
+* Not built: native file dialogs.
+* Not built: the Update model preview, which spec 4.6 says is shown before Apply. The commands apply the update directly.
+* Not built: clearing `modelCheck` when an operation's geometry is re-picked. No geometry-edit command exists yet.
+* Not built: an undo entry for Save As, which is not a command.
+* Not tested: the import's user-folder profile lookup. It runs only inside the app.
+* Not decided: the import's setup, stock and WCS defaults. The spec is silent. Owner to confirm, and the spec may need a rule.
+* F5, the owner's own F1 export, is still needed for the M1a gate (spec 11.1).
+* Uncommitted and not this work: the deletions of `Scrapbook/*.svg` and `*.svg.png`, and the untracked Scrapbook dialog notes and STEP files.
+* Assumed, not checked: the owner has no real projects in the old `project.tpc.json` form (spec 4.5).
+
 ## Entry 38 — 2026-12-15
 
 **Summary:** Built the M1a engine pieces after the model update checks: the Update model apply as one undo step, a project session with Open, Save and Save As, and starting a project from a STEP file. Added the Fusion AP242 Motor Mount fixture, and recorded the invalid-operation state in the spec (v4.24, D-54). Nothing in the Tauri app is wired to these yet.

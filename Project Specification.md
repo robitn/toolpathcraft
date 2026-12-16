@@ -1,11 +1,52 @@
-# ToolpathCraft — Technical Specification (v3.11)
+# ToolpathCraft — Technical Specification (v4.6)
 
-> **Status:** Active, pre-implementation. Replaces the Fusion-based design (archived in `archive/Project Specification - Fusion Archive (v2.2).md`).
+> **Status:** Active. Standalone CAM application for a single user. Replaces the Fusion-based design (archived in `archive/Project Specification - Fusion Archive (v2.2).md`).
 > **Project name:** `ToolpathCraft` (alias `tpc`)
-> **Companion CAD:** SolidCraft (upstream `tangency-labs/solidcraft`, pinned per Section 14.1)
+> **Geometry input:** STEP files from any CAD application (AP214, AP242). No CAD companion or live link.
 > **Target stack:** Tauri v2 + Rust + Vue 3 (TypeScript / Pinia) + Three.js
 > **Current focus:** milling. Lathe turning is deferred (OD-10).
 > **Decisions:** Section 13. Open items are listed in Section 13.1.
+
+**Revision notes (v4.6, owner direction 2026-12-12):**
+- **Two Operations views (D-38):** the browser tree's Operations branch has two views, Sequence (the default, program order) and By tool (grouped under each tool). A small toggle in the branch header switches between them. Sequence is the program order. By tool is display only. It never changes the program or the Design History (Section 8.2).
+
+**Revision notes (v4.5, owner direction 2026-12-12):**
+- **Browser tree (D-37):** the operation tree is a browser panel docked to the left window edge (`BrowserTree.vue`). Its Operations branch lists operations in Design History order, so the tree and the Design History strip agree (Section 8.2). The earlier grouping by tool is dropped (architect's call).
+
+**Revision notes (v4.4, owner direction 2026-12-12):**
+- **Material-removal display is wanted (D-36).** A simulation run shows the stock being cut. This supersedes D-6, which limited the stock model to collision checks. The display is built on the S2 stock model (Section 5.5), so it lands in S2. It is not in S1.
+- **Toolpaths on selection (D-36, S1):** selecting an operation shows its toolpath in the viewport (Section 8.2).
+- OD-18 is closed by the owner's answer (Section 13.2).
+
+**Revision notes (v4.3, owner direction 2026-12-12):**
+- Undo/Redo and Design History are separate (D-35 and D-34). They replace the v4.2 wording of D-32.
+- **Undo/Redo (D-35):** a session-only command stack over every edit to the project (for example SetStepover, ChangeTool, DeleteOperation, ReorderOperation). Undo reverses the most recent command, whatever object it touched. It is not saved in the file (Section 8.7).
+- **Design History (D-34):** the persisted, ordered list of operations in `project.json`, with a rollback marker. It is a record of the features added to the document. Moving the marker suspends later operations without deleting them. Edits mark only the affected operation and those after it as dirty (Section 8.8).
+- Design History is a linear sequence, not a graph. Each operation depends on the one before it.
+- Posting requires the marker on the last operation (Section 8.8). This is an architect's call.
+- OD-18 is opened. A stock view for each marker position conflicts with D-6 and needs a decision.
+
+**Revision notes (v4.2, owner direction 2026-12-12):**
+- The edit-history timeline is named **Design History** (D-32). It runs along the bottom of the document window and is traversable: click an entry to move to that state, and undo and redo move along it. Section 8.7 replaces the v4.1 wording.
+- macOS uses a minimal system menu bar: App, File, Edit, Window, Help (D-33). The other commands (View, Tools) are on the ribbon. Windows uses an in-window menu bar with the same five menus (Section 8.5).
+
+**Revision notes (v4.1, owner direction 2026-12-12):**
+- Arcs (D-29): the G-code emitter writes every arc as I/J/K, including full circles (one G2/G3 with the end point equal to the start point). It does not split arcs for the G-code emitter. The R form is not used: a negative R selects the larger arc, but R cannot describe a full circle (CNC12 mill manual 12.3). D-5 is superseded for the emitter. Splitting is still needed inside the offset library (Section 5.2).
+- Library managers (D-30): tool library, machine profile, and workholding library each have a manager UI and user-folder storage (Sections 4.3, 7.2, 8.6, 5.5).
+- Dialog defaults (D-31): the user-preset layer is renamed `userDefaults`. It is written from the operation dialog and reset to factory defaults in S1, not S2.
+- Window and dialog geometry persist, and general preferences have a UI (Section 8.5). Both move from wish to S1.
+- Main window (D-33): a menu bar and a ribbon. Revised in v4.2 for macOS (system menu bar) and Windows (in-window menu bar).
+- Design History (D-32): edits are shown in a timeline with undo and redo (Section 8.7). Named in v4.2.
+
+**Revision notes (v4.0, standalone direction; owner direction 2026-12-12):**
+- ToolpathCraft is a standalone CAM application. The SolidCraft companion plan is withdrawn: no SolidCraft bridge, no live sync, no persistent SolidCraft face names, and no SolidCraft pin (D-24, OD-3, OD-8, OD-9 withdrawn).
+- Geometry comes from STEP files opened from any CAD application. Geometry references are explicit picks in the viewport (D-8 superseded by D-24).
+- The project is a single `.tpc` container file: the STEP model, the operations, and tool snapshots (D-25). It replaces `project.tpc.json` beside the part (D-16 superseded).
+- A model-update command re-imports a changed STEP and invalidates the operations whose picks no longer match (Section 4.6, D-26).
+- Output is complete: G0 rapids and M6 tool changes are emitted in full, and no motion or tool-change code is withheld (D-27).
+- An MCP server is part of the app, local, for automating setups (Section 9.4, D-28).
+- Scope: milling only, for the owner's CNC mill. Lathe, router, and plasma are not in this version. Lathe stays deferred (OD-10).
+- The UI layout (Section 8) is to be revised in the UI design task. Section 8 is unchanged in this revision.
 
 **Revision notes (v3):**
 - Split the Fusion-era content into an archive. This file now describes only ToolpathCraft.
@@ -84,9 +125,8 @@
 * **Architecture:** The Fusion design was a push pipeline: a Fusion add-in exported geometry and posted operations, and Fusion performed toolpath generation and verification. ToolpathCraft is a standalone application that generates, verifies, and posts its own toolpaths.
 * **No Fusion dependency (D-11):** ToolpathCraft has no runtime, API, file-format, or post-processor dependency on Fusion.
 * **Own contracts (D-2):** tool library, project, and operation schemas are ToolpathCraft-native. No Fusion field names are used.
-* **Inputs:** geometry enters through STEP (AP203/AP214) or SolidCraft's MCP/JSON interface.
-* **Companion, not dependency:** SolidCraft is a companion application. ToolpathCraft does not link against SolidCraft code.
-* **Overlap with SolidCraft:** SolidCraft's roadmap lists a Manufacturing / CAM milestone, with "Send to Slicer" and a first toolpath slice in review (issues #1153 and #1621). ToolpathCraft is a separate app (OD-9).
+* **Inputs:** geometry enters through a STEP file (AP214, AP242) from any CAD application (D-24).
+* **No CAD companion (v4.0, D-24):** ToolpathCraft has no runtime, API, or file-format dependency on any CAD application. It does not link against SolidCraft code, and it has no live link to a CAD application.
 
 ### 1.2 Why Tauri v2 + Vue 3 + Three.js (instead of `egui` / `wgpu`)
 * **macOS GPU reliability:** SolidCraft's native UI uses `egui` + `wgpu`, which brings AppKit/Metal main-thread initialization, Retina DPI scaling, and fast-moving API changes on macOS.
@@ -100,8 +140,8 @@
 
 | Stage | Scope | Exit gate |
 |---|---|---|
-| **S1** | 3-axis milling. Operations: contour, pocket (contour-parallel offsets), drill. Native tool library. Rhai post engine with the Centroid CNC12 dialect script (OD-2). G-code emitter with arcs. Viewport with toolpaths. STEP file import. | Golden test F1 passes (Section 11.2). |
-| **S2** | Stock model (voxel heightfield, OD-4). Collision and holder checks. Cycle-time estimate. Full ingest validation. Retract and flute checks. SolidCraft live sync (OD-3). Adaptive and trochoidal clearing (D-20). | F1 passes. Collision fixture passes. |
+| **S1** | 3-axis milling. Operations: contour, pocket (contour-parallel offsets), drill. Native tool library. Rhai post engine with the Centroid CNC12 dialect script (OD-2). G-code emitter with arcs. Viewport with toolpaths, shown when an operation is selected (D-36). STEP import (AP214, AP242). `.tpc` project container (D-25). Model update with invalidation (Section 4.6, D-26). Full-circle and up-to-360° arcs in one command (D-29). Tool and machine managers (D-30). Preferences, user defaults with restore (D-31). Window and dialog persistence. Menu bar (macOS system menu; Windows in-window) and ribbon shell (D-33). Undo and redo over every edit (D-35). Design History with rollback marker (D-34). | Golden test F1 passes (Section 11.2). Model-update fixtures F4 pass (Section 11.1). |
+| **S2** | Stock model (voxel heightfield, OD-4). Collision and holder checks. Cycle-time estimate. Full ingest validation. Retract and flute checks. Workholding library and manager, with the fixture-bounds check (D-30). Material-removal display in the simulation run (D-36). Adaptive and trochoidal clearing (D-20). | F1 passes. Collision fixture passes. |
 | **S3** | 3+1 milling for setups rotated about machine X. Transition retracts. A-index emission. | F2 and F3 pass unit and fixture tests. Machine dry run passes (Section 11.4). |
 | **S4** | 4th-axis cylindrical wrapping (milling). | Per-feature fixture tests. |
 
@@ -112,9 +152,9 @@ Lathe turning and threading are not staged. They are deferred until OD-10 is reo
 * Multi-axis motion beyond 3+1. Rotation about any axis other than machine X.
 * Lathe turning and threading (OD-10).
 * Automatic feature recognition in S1 (OD-6).
-* Material-removal simulation for display. The stock model exists only for collision checks (D-6).
 * Probing and direct controller communication.
 * Importing other CAM tool libraries.
+* Any live connection to a CAD application or its API (D-24). The STEP file is the only geometry input.
 
 ---
 
@@ -124,23 +164,28 @@ Lathe turning and threading are not staged. They are deferred until OD-10 is reo
 tpc/
 ├── Cargo.toml                  # Virtual Rust workspace root
 ├── crates/
-│   ├── tpc-core/          # ClPoint IR, Setups, native tool library, operation and project schemas, WCS
-│   ├── tpc-geom/          # OCCT STEP ingest and display meshing, persistent face selection,
+│   ├── tpc-core/          # ClPoint IR, Setups, native tool library, operation and project schemas, WCS,
+│   │                           #   `.tpc` container read and write (D-25), command stack for Undo/Redo (D-35)
+│   ├── tpc-geom/          # OCCT STEP ingest and display meshing, picked-geometry checks (Section 4.6),
 │   │                           #   2D offsets (cavalier_contours), pocket generation
-│   ├── tpc-bridge/        # PartSource trait: STEP file import (S1), SolidCraft client (S2, OD-3)
+│   ├── tpc-bridge/        # PartSource trait: STEP file source (S1)
 │   ├── tpc-sim/           # Stock heightfield, collision and holder checks (S2, parry3d)
 │   └── tpc-post/          # Neutral motion-block emitter (Rust), Rhai post engine, dialect scripts (S1)
 ├── src-tauri/                  # Tauri v2 host, file dialogs, binary IPC mesh/toolpath streaming
 └── src/                        # Vue 3 + TypeScript + Pinia + Three.js frontend
     ├── styles/
-    │   └── solidcraft-dark.css # #2e3440 / #242933 tokens and 1px hairline borders
+    │   └── theme-dark.css      # Dark theme tokens (#2e3440 / #242933, 1px hairline borders). Palette to be revisited in the UI design task
     ├── components/
-    │   ├── TitleBar.vue        # App menu, Undo/Redo, document tabs, sync status badge (S2+)
+    │   ├── TitleBar.vue        # App menu, Undo/Redo, document tabs, model-update status
     │   ├── RibbonBar.vue       # Operation tabs (labelled/compact); Milling mode only (Turning deferred, OD-10)
-    │   ├── BrowserTree.vue     # Left docked tree (Setups, Stock, Operations, Tool Library)
+    │   ├── BrowserTree.vue     # Left browser tree, docked to the left window edge (Setups, Stock, Operations, Tool Library; Section 8.2)
     │   ├── OperationPanel.vue  # Right docked card below View Cube; generated from strategy declarations (Section 8.4)
     │   ├── Viewport3D.vue      # Three.js canvas: B-rep faces/edges, stock, toolpaths, View Cube
-    │   └── TimelineBar.vue     # Bottom operation strip, playback scrubber, G-code line sync
+    │   ├── TimelineBar.vue     # Bottom operation strip, playback scrubber, G-code line sync
+    │   ├── DesignHistory.vue   # Design History strip along the bottom, with rollback marker (Section 8.8)
+    │   ├── MenuBar.vue         # In-window menu bar on Windows only; macOS uses the system menu bar (Section 8.5)
+    │   ├── Managers/           # Tool library, machine, and workholding managers (Section 8.6)
+    │   └── PreferencesDialog.vue  # General preferences (Section 8.5)
     └── stores/
         └── camStore.ts         # Pinia state synchronized via Rust IPC
 ```
@@ -194,8 +239,10 @@ Rules:
 * Threading (G76) and the lathe feed modes (G95/G96) are deferred with lathe (OD-10). They are not in this enum until reopened.
 
 ### 4.2 Arc rules
-* An arc sweeps at most 180°. Full circles and larger arcs are split at generation time (D-5).
-* Ingest checks, for the start point (previous `pos`), the end point, and the center: each is within 0.001 mm of `radius` from `center`. Start and end must differ.
+* **Emitted form (D-29):** every arc is written as I/J/K from the start point. The emitter never writes R. R cannot describe a full circle on the CNC12 (mill manual 12.3, GandMcodes Method 1), and a negative R would be needed for any sweep over 180°.
+* **Sweep:** an arc may sweep up to 360° in one command. A full circle is one `Arc` point whose end equals the previous point, with `center` and `radius` set. The emitter does not split arcs. D-5 is superseded for the emitter.
+* **Offset library limit (not a G-code rule):** `cavalier_contours` stores arc segments as bulges limited to 180° (Section 5.2, Section 14.4). Arcs and full circles are split before offsets are computed. The split is internal to offsetting and is not seen by the emitter.
+* Ingest checks, for the start point (previous `pos`), the end point, and the center: each is within 0.001 mm of `radius` from `center`. A full circle is the only arc whose start and end coincide. Any other arc with coincident start and end is a reject (zero sweep).
 
 ### 4.3 Native tool library (`tool-library.json`, schemaVersion 1)
 Owned by ToolpathCraft. No Fusion field names (D-2).
@@ -237,6 +284,11 @@ Rules:
 * Tool types in S1: `flat_endmill`, `ball_endmill`, `drill`. Others are added with their stage.
 * Lengths are entered in mm. Inch input is converted on entry.
 
+**Tool library manager (S1, D-30).** A UI in the main window (Section 8.6) lists, adds, edits, duplicates, and deletes tools.
+* Changes are written to `tool-library.json` in the user folder on save, using the atomic write in Section 9.1.
+* A save that leaves two tools with one `number` is refused, and the manager names both tools.
+* Deleting a library tool does not change any project. Each project keeps its own snapshot (Section 4.5).
+
 ### 4.4 Operations and strategy parameters
 Each operation has identity fields and one `strategy` block. The strategy block holds a resolved value for every parameter the operation uses (D-19). The example is pocket-specific; the other strategies follow the same shape.
 
@@ -246,7 +298,7 @@ Each operation has identity fields and one `strategy` block. The strategy block 
   "name": "Pocket 1",
   "setupId": "S1",
   "toolId": "t-6mm-flat",
-  "geometry": { "faceName": "Pocket floor" },
+  "geometry": { "outline": { "vertices": [[-20, -10, 10], [20, -10, 10], [20, 10, 10], [-20, 10, 10]] }, "islands": [] },
   "strategy": {
     "id": "pocket.contour_parallel",
     "schemaVersion": 1,
@@ -266,6 +318,8 @@ Each operation has identity fields and one `strategy` block. The strategy block 
 }
 ```
 
+The `geometry` block stores the picked points as coordinates in the model frame (Section 4.6). The example is abbreviated.
+
 **Identity fields**
 
 | Field | Rule |
@@ -273,7 +327,7 @@ Each operation has identity fields and one `strategy` block. The strategy block 
 | `id`, `name` | `id` is unique in the project. `name` is free text. |
 | `setupId` | Required. Must match a setup. |
 | `toolId` | Required. Must match a tool in the library. |
-| `geometry` | Required: a persistent SolidCraft face name, or an explicit edge loop picked in the viewport (D-8). |
+| `geometry` | Required: the loops (`outline`, `islands`) or drill points (`points`) picked in the viewport (D-8, D-24). Stored as model-frame coordinates. |
 | `strategy.id` | Required. Must be a strategy allowed for the active stage (Section 7.2). |
 | `strategy.schemaVersion` | Required. The version of that strategy's declaration. |
 | `strategy.parameters` | Every parameter the strategy declares, with a resolved value. |
@@ -310,7 +364,7 @@ Each strategy and common group declares its parameters in `tpc-core`. A declarat
 }
 ```
 
-* **Types:** `length` (mm), `feed` (mm/min), `speed` (rpm), `integer`, `number`, `enum` (allowed values listed), `boolean`, `text`, `geometry` (face name or loop reference).
+* **Types:** `length` (mm), `feed` (mm/min), `speed` (rpm), `integer`, `number`, `enum` (allowed values listed), `boolean`, `text`, `geometry` (picked loops or points, Section 4.6).
 * **Named rules (S1):** `stockTop`, `toolDiameter`, `stockTop + 5`, and `0.4 * toolDiameter` (default `stepover`).
 * **Visibility:** `visibleWhen` hides a field when its condition is false (for example, `peck` only when `cycle` is `G83`). Hidden fields keep their values.
 * **Ranges** are initial values for review (for example, `stepover` above 0 and at most the tool diameter). They are initial values (D-19), open to revision on review.
@@ -319,25 +373,25 @@ Each strategy and common group declares its parameters in `tpc-core`. A declarat
 A value resolves from four layers, lowest first:
 
 1. **Built-in:** the declarations in `tpc-core`.
-2. **User preset:** `presets/<strategy-id>.json` in the user folder (D-22). Values only. Not part of any project. Read in S1. Writing presets from the dialog is S2.
-3. **Project defaults:** the optional `defaults` block in `project.tpc.json` (Section 4.5). Values only.
+2. **User defaults:** the `userDefaults` store in the user folder (`userDefaults.json`, D-22, D-31), keyed by strategy id. Values only. Not part of any project. Written from the operation dialog and restored to factory defaults in S1.
+3. **Project defaults:** the optional `defaults` block in the container's `project.json` (Section 4.5). Values only.
 4. **Operation:** `strategy.parameters`. This is the value the program uses.
 
 When an operation is created, or a field is reset, its value is resolved from layers 1 to 3 at that moment and written to layer 4. The file therefore holds every value the program uses, and the program can be regenerated from the file alone. Changing a preset or the project defaults later does not change existing operations. The dialog marks each field as "default" (equal to the value resolved from layers 1 to 3 now) or "edited".
 
 #### Unknown keys, versions and validation
-* **Unknown keys** are kept in place and written back unchanged on save. This applies to the project, setups, operations, the strategy block, parameters, tool library entries, and presets. The app never drops a key on save.
+* **Unknown keys** are kept in place and written back unchanged on save. This applies to the project, setups, operations, the strategy block, parameters, tool library entries, and the `userDefaults` store. The app never drops a key on save.
 * **A declared key with a bad value** (wrong type, outside range, or not an allowed value) is a reject on load (Section 6.1). The dialog refuses the edit and shows the allowed range.
 * **A key the strategy does not declare** is preserved, ignored by the generator, and listed as a warning (Section 6.2).
 * **Versions:** a lower `schemaVersion` is migrated on load and written only when the user saves. A higher one is a reject: the file is not loaded or saved.
 
-### 4.5 Project file (`project.tpc.json`, schemaVersion 1)
+### 4.5 Project file (`project.json` inside `<name>.tpc`, schemaVersion 1)
 
 ```json
 {
   "schemaVersion": 1,
   "units": "mm",
-  "source": { "kind": "step", "path": "part.step" },
+  "source": { "kind": "step", "entry": "model/part.step", "originalName": "bracket.step", "sha256": "9f2c…" },
   "tools": [
     {
       "id": "t-6mm-flat",
@@ -374,7 +428,7 @@ When an operation is created, or a field is reset, its value is resolved from la
       "name": "Pocket 1",
       "setupId": "S1",
       "toolId": "t-6mm-flat",
-      "geometry": { "faceName": "Pocket floor" },
+      "geometry": { "outline": { "vertices": [[-20, -10, 10], [20, -10, 10], [20, 10, 10], [-20, 10, 10]] }, "islands": [] },
       "strategy": {
         "id": "pocket.contour_parallel",
         "schemaVersion": 1,
@@ -397,15 +451,45 @@ When an operation is created, or a field is reset, its value is resolved from la
 ```
 
 Rules:
-* **Location (D-16):** `project.tpc.json` sits beside the part file. It is the only store for CAM data. Paths inside it are relative to the project folder. It is not stored in SolidCraft's `.sc` container.
+* **Container (D-25):** the project is one file, `<name>.tpc`. It is a zip archive with these entries:
+  * `project.json`: this schema.
+  * `model/part.step`: the imported STEP file, embedded as a copy. It is the geometry source of truth for the project. `source.sha256` is the hash of the STEP file last imported.
+  * Any other entries are written by the app only if a later revision adds them. Unknown entries are kept on save.
+* **Save:** the container is written to a temporary file beside the target and then renamed over it. A failed save leaves the previous file intact.
+* **Location and paths:** the container is the only store for CAM data. It has no paths outside itself. The STEP model is inside the container. `load_project` reads only the container.
+* **Opening a STEP (S1):** opening a `.step` file creates an unsaved project. The first save writes `<name>.tpc` beside the STEP file, by default. `.tpc` files open directly.
 * **Snapshots (D-22):** `tools` holds a copy of each library tool the operations use, as the full library entry (Section 4.3), in first-use order. `machine` holds the profile id and a copy of the machine profile. The example abbreviates the holder and the profile. The program is generated from these copies alone. Changing the library or the user folder does not change an existing project. Refreshing a copy is an explicit user action (`Project::snapshot_tools`, `Project::snapshot_machine`).
-* Each tool's `id` is the `toolId` that operations use. `load_project` reads no file outside the project folder.
+* Each tool's `id` is the `toolId` that operations use.
+* **Migration:** the `project.tpc.json` form is retired. The S1 test fixtures are converted to the container (Section 11.1). The app does not read the old form. Assumed, not checked: the owner has no real projects in the old form. Confirm before M1 closes.
 * **`defaults`** (optional): values by strategy id. This is the project layer of the defaults in Section 4.4. Absent means no project defaults.
-* **`operations`:** list order is program order.
+* **`operations`:** list order is program order. The list is the Design History (Section 8.8, D-34).
+* **`designHistory`** (optional): `{ "marker": "<operation id>" }` sets the rollback marker. Absent or `null` means the marker is on the last operation. An id that matches no operation is a reject (Section 6.1).
 * **Unknown keys and versions:** Section 4.4.
 * The example's stock top is 10 mm, so the retract of 15 mm is at or above it (D-3).
 
-When `source.kind` is `solidcraft`, the file also stores the SolidCraft commit, export path, and design hash (Section 9.2).
+---
+
+### 4.6 Model update and invalidation (S1, D-26)
+The owner re-exports a part from a CAD application and imports the new STEP file into the open project.
+
+**Command:** `Update model…` takes a STEP file and runs the checks below. It shows a report first. Nothing changes until the user applies it. On apply, the new STEP replaces `model/part.step`, and the container is saved (Section 4.5). Applying a model update is one Undo/Redo command (Section 8.7). It is not a Design History entry (Section 8.8).
+
+**Checks, per operation:**
+1. **Frame.** The report names any change in the bounding-box position larger than 0.01 mm. The loop and point checks use the stored coordinates unchanged, so a moved frame normally fails them.
+2. **Loops.** Each vertex of `outline` and each `islands` loop must lie within 0.01 mm of an edge of the new model. A vertex that lies on no edge fails.
+3. **Drill points.** Each `points` entry must lie within 0.01 mm, in X and Y, of the centre of a circular edge of the new model.
+4. **Depths.** `depthBottom` must be at or below the new model's bottom. If the new model's top is below `depthTop`, the report flags the change, and the operation is not invalidated. Its `depthTop` stays as stored (the S1 defaults rule in Section 4.4 applies to new operations only).
+5. **Retract (D-3).** `heights.retract` must still be at or above the new stock top. If not, the operation fails.
+
+**Results:**
+* **Valid:** the operation is kept. Its toolpath is regenerated from the stored values (Section 4.4).
+* **Invalid:** the operation stays in the file, with the failed check named. It produces no toolpath and no G-code. The user re-picks its geometry, or edits or deletes it.
+* Toolpaths are not stored. They are derived from the file and regenerated after each update.
+* A check failure is not a reject on load. The container opens, and the failed operations are shown as invalid.
+
+**Tolerance:** 0.01 mm, fixed for S1. A setting comes later only if a real model needs one.
+
+**Not checked:** whether a passing operation still describes the intended feature. A loop can pass by landing on a different edge that happens to be in the same place. The report lists each valid and invalid operation so the user can review them.
 
 ---
 
@@ -414,13 +498,13 @@ When `source.kind` is `solidcraft`, the file also stores the SolidCraft commit, 
 ### 5.1 Ingest and display [S1]
 * STEP is read through an OCCT binding. **`truck-stepio` is not used**: its docs state that STEP input is not yet available (checked 2026-12-11).
 * Binding: `cadrum` 0.9.3 (chosen in M0, D-14). `cargo build` downloads a prebuilt OCCT 8.0.2 for the target (macOS arm64 verified; Windows and Linux listed by the crate). Pin the crate version and record the OCCT version. `opencascade-rs` was not evaluated.
-* STEP input: SolidCraft exports AP242 with face names and a design-hash stamp. The reader accepts it, and the M0 fixture reads with the expected volume and bounds. AP203 and AP214 files are not yet tested.
-* Geometry is selected by persistent SolidCraft face name when the source is SolidCraft, or by an explicit edge loop picked in the viewport. Automatic feature recognition is out of scope for S1 (OD-6).
+* STEP input (v4.0): the targets are AP214 and AP242, from any CAD application. The reader accepts an AP242 file exported by SolidCraft, and the M0 fixture reads with the expected volume and bounds. AP214 is not yet tested. S1 adds an AP214 fixture exported from Fusion (Section 11.1). AP203 is not a target.
+* Geometry is selected by explicit picks in the viewport: edge loops (outline and islands) and drill points, stored as coordinates (D-8, D-24). Automatic feature recognition is out of scope for S1 (OD-6). Face names from a CAD file are not used.
 * Display meshes come from OCCT `BRepMesh_IncrementalMesh`. Display only; not used for collision.
 
 ### 5.2 2D offsets and pocketing [S1]
 * `cavalier_contours` provides offsets of closed polylines with arc segments. It does not provide pocketing strategies.
-* Pinned to **0.7.0** (docs checked). Arc segments are stored as bulge `tan(θ/4)`, which the library limits to [−1, 1], i.e. at most 180° per segment (Section 14.4). Split longer arcs and full circles before calling `parallel_offset()` (D-5). A positive offset distance moves a counter-clockwise polyline inward.
+* Pinned to **0.7.0** (docs checked). Arc segments are stored as bulge `tan(θ/4)`, which the library limits to [−1, 1], i.e. at most 180° per segment (Section 14.4). Split longer arcs and full circles before calling `parallel_offset()`. This split is internal to offsetting (D-29, Section 4.2). A positive offset distance moves a counter-clockwise polyline inward.
 * **Contour:** one offset loop at tool radius + `stockToLeave`, on the side set by the operation and the profile.
 * **Pocket (contour-parallel):** repeated inward offsets by `stepover` until the offset set is empty. Islands are treated as holes in the offset set.
 * Pocket validity: no self-intersecting loop (a reject, Section 6.1). A loop narrower than the tool diameter is valid. Its centre path lies inside the allowed region by construction (D-21).
@@ -459,13 +543,16 @@ Not in scope for S1–S4. When lathe is reopened, its rules are specified then. 
 
 ### 5.5 Stock model and collision [S2]
 * **Stock model:** a top-down voxel heightfield per setup, updated after each operation (OD-4). Grid resolution is a profile setting, default 0.1 mm.
+* **Material-removal display (S2, D-36):** a simulation run cuts the stock as the playback advances. The removal follows the same tool sweeps as the collision check, and the display and the check read the same heightfield. Playback from the start of the sequence to the marker shows the stock state at the marker (Section 8.8).
+* **Accuracy:** exact for the S1 tool types (flat, ball, drill) cutting from the top, to the grid resolution. A tool that undercuts (T-slot, dovetail) is outside S1 and would need a different model.
+* **Performance:** frame-rate and update-cost targets are not yet measured. They are set at S2 exit.
 * **Tool and holder sweeps:** the tool and holder are swept along each linear segment. Each sweep is a convex hull of the tool at its two ends. Arcs are sampled at a chord tolerance from the profile. Sweeps are built in ToolpathCraft; `parry3d` supplies the distance and intersection queries.
 * **Checks:**
   * Tool and holder sweep against the stock heightfield, reporting the operation and segment.
   * Holder against the final part tessellation.
   * Rapid-plane clearance against the stock top and the fixture bounds.
 * These checks verify ToolpathCraft's own output.
-* **Workholding and fixturing library (wish, unscheduled):** named fixture definitions. The fixture-bounds check above and setup planning would use them. The file format would follow Section 4.3 (schemaVersion, unknown keys preserved). Location: the user folder (D-22). Projects would snapshot the fixtures they use, as they do tools (Section 4.5). **Scope:** which fixture types the library holds (vises, clamp kits, plates, parallels), and which fields it records for each (bounds, height, clamp zones). Open as OD-16.
+* **Workholding library and manager (S2, v4.0, D-30):** named fixture definitions for frequently used jigs. The fixture-bounds check above and setup planning use them. The file `workholding-library.json` follows Section 4.3 (schemaVersion, unknown keys preserved). Location: the user folder (D-22). Projects snapshot the fixtures they use, as they do tools (Section 4.5). The manager UI (Section 8.6) lists, adds, edits, duplicates, and deletes fixtures. **Scope:** which fixture types the library holds (vises, clamp kits, plates, parallels), and which fields it records for each (bounds, height, clamp zones). Open as OD-16, to be decided at the start of S2.
 
 ---
 
@@ -476,19 +563,21 @@ Not in scope for S1–S4. When lathe is reopened, its rules are specified then. 
 * An operation references an unknown `setupId` or `toolId`.
 * Two tools in the library share a `number`.
 * An operation `strategy.id` that is unknown, or not allowed for the active stage (Section 7.2).
-* A strategy parameter that is missing (no default and no value), or has a value outside its type, range, or allowed values. This applies to presets and project defaults too (Section 4.4).
-* A `schemaVersion` above the version the app supports, in the project, an operation's strategy, or a preset (Section 4.4).
+* A strategy parameter that is missing (no default and no value), or has a value outside its type, range, or allowed values. This applies to user defaults and project defaults too (Section 4.4).
+* A `schemaVersion` above the version the app supports, in the project, an operation's strategy, or `userDefaults` (Section 4.4).
 * A cycle outside the supported set: G81–G85 in S1. Threading is deferred (OD-10).
-* An arc whose plane is not XY, XZ, or YZ. An arc whose start, end, or center radius differs by more than 0.001 mm. An arc sweeping more than 180° (the generator should have split it).
+* An arc whose plane is not XY, XZ, or YZ. An arc whose start, end, or center radius differs by more than 0.001 mm. A non-circle arc whose start and end coincide (Section 4.2).
 * **Retract below stock top** for any operation (D-3).
 * A pocket loop that self-intersects.
 * Rotation about an axis other than machine X. A commanded angle outside travel. `z_transition` above `z_max_mm`.
 * A stock box with zero or negative extent.
 * A rotated setup in a project with `a_axis.enabled = false`.
+* A `.tpc` container without a readable `project.json` or `model/part.step`, or whose STEP entry does not read as a solid (D-25).
+* A `designHistory.marker` that names no operation in the list (Section 4.5).
 
 ### 6.2 Warnings (the project loads and emits)
 * Engaged length (`stockTop − min cut Z`) exceeds `flute_length − flute_margin_mm`. Default margin 1.0 mm.
-* The SolidCraft source file has changed since its export (`file.verify_export` returns `changed`, S2+). The user is warned, not blocked, so editing can continue.
+* An operation marked invalid by a model update (Section 4.6) is listed when the project loads. The user is warned, not blocked, so editing can continue.
 * A key the operation's strategy does not declare. It is kept and ignored by the generator (Section 4.4).
 * **Pocket corner residual:** sharp inside corners of a pocket outline leave material that the tool radius cannot reach. The warning gives the residual area per level (F1: about 7.7 mm² per level). S1 does not clear it. Clearing it is a later rest-machining strategy (D-21).
 
@@ -498,12 +587,13 @@ Not in scope for S1–S4. When lathe is reopened, its rules are specified then. 
 
 ### 7.1 Emitter [S1]
 * The Rhai script for the active dialect (OD-2) provides the header, footer, and modal reset blocks. The Rust emitter core produces neutral motion blocks, and the script formats them as G-code (D-13). Other flavours, for example LinuxCNC and Mach4, are added as further scripts when they are scoped.
+* **Complete output (v4.0, D-27):** the emitter writes every G0 rapid and every `T<n> M6` tool change that an operation requires. It does not drop, substitute, or suppress a motion or tool-change code. The only changes to a motion are the ones this section defines (`per_axis` splitting, the clearance hop, D-18 and D-23).
 * **Rapids:** ToolpathCraft emits G0 for its own rapid motions. The Fusion-era "rapid restoration" rule is removed (D-1).
 * **Rapid path geometry:** depends on the controller. The machine profile declares `g0_interpolation`:
   * `linear`: G0 is emitted as a single move. Use only where the controller's own G0 path is known to be safe.
   * `per_axis`: a G0 that changes XY is emitted as Z to clearance, then XY at clearance, then Z to target. A G0 with no XY change is one Z move (D-23).
   * **CNC12 (D-18):** the profile uses `per_axis`. The CNC12 G-code notes (GandMcodes, the G28 note, which refers to G0) say the control moves Z separately: Z up first, Z down last. The emitter does not rely on that order.
-* **Arcs:** G2/G3 with G17, G18, or G19 selected by plane. Return to G17 after a non-XY arc. I/J/K are relative to the start point. R format cannot express sweeps over 180°, so such arcs are split (Section 4.2).
+* **Arcs:** G2/G3 with G17, G18, or G19 selected by plane. Return to G17 after a non-XY arc. I/J/K are relative to the start point, for every arc including full circles (D-29, Section 4.2). The R form is not emitted.
 * **Feeds:** G94 (mm/min) in S1–S3. G93 for rotary wrapping (S4).
 * **Canned cycles:** G98 or G99 per `retract`, then the cycle word with R, Z, Q, P, and F. G80 after each cycle group.
 * **Tool change:** `T<number> M6`, then `G43 H<number>`, when `toolId` changes and before the first operation. The T word comes before M6 (Centroid manual, GandMcodes §M06; verified). M6 also moves Z home and stops the spindle and coolant (GandMcodes §M06), so the emitter re-issues the spindle and coolant words after it. No separate M9 is emitted before M6 (D-17).
@@ -518,6 +608,9 @@ Not in scope for S1–S4. When lathe is reopened, its rules are specified then. 
 | `g0_interpolation` | `linear` \| `per_axis` (Section 7.1) | `per_axis` (conservative) |
 | `clearance_z` | Z used for `per_axis` rapids and rapid-plane checks | — |
 | `z_max_mm` | Machine Z travel top, for transition checks | — |
+| `travel_mm` | Linear travel per axis, `{x, y, z}: [min, max]` in machine coordinates (v4.1). Used for travel checks | — |
+| `home_mm` | Machine position for the tool-change and retract moves (v4.1). Used by `G53_G0_Z0` | — |
+| `spindle_nose` | Spindle nose and gauge geometry: nose diameter, length to gauge (v4.1). Used by the S2 holder and head checks (Section 5.5) | — |
 | `retract_style` | `G53_G0_Z0` \| `clearance_plane` | `G53_G0_Z0` |
 | `arc_format` | `IJK` \| `R` | `IJK` |
 | `a_axis.enabled` | Allows 3+1 (S3) | `false` |
@@ -530,11 +623,16 @@ Not in scope for S1–S4. When lathe is reopened, its rules are specified then. 
 | `grid_mm` | Stock heightfield resolution (S2) | `0.1` |
 | `allowed_strategies` | Strategy ids accepted, per stage | S1: `contour`, `pocket.contour_parallel`, `drill.cycle` |
 
+**Machine manager (S1, D-30).** A UI in the main window (Section 8.6) lists, adds, edits, duplicates, and deletes machine profiles. Each profile is one file, `profiles/<id>.json`, in the user folder (Section 9.1). It holds the controller dialect, the geometry and kinematics fields above, and the rotary axis fields (S3).
+* Profile ids cannot leave `profiles/` (Section 11.3).
+* A project keeps a copy of the profile it uses (Section 4.5). Changing a profile does not change an existing project.
+* The fields `travel_mm`, `home_mm`, and `spindle_nose` are v4.1 entries for the owner's machine. Their values are not yet measured or checked against the machine.
+
 ### 7.3 Centroid CNC12 dialect (`centroid.rhai`, S1)
 Checked against the local Centroid documentation in `~/Developer/CentroidDocumentation_MD` (Section 14.3).
 
 * **Planes:** G17 = XY (mill default), G18 = ZX, G19 = YZ. G18 is used only for non-XY arcs.
-* **Arcs:** G2/G3 with incremental I, J, K from the start point. The emitter never writes R (D-5, Section 4.2).
+* **Arcs:** G2/G3 with incremental I, J, K from the start point. The emitter never writes R. Full circles are written as one command with I/J/K (D-29, Section 4.2).
 * **Absolute mode:** G90 in the header.
 * **Units:** G21 in the header. G20/G21 select how the job file is read and do not change the control's native units. The profile must record the native units.
 * **Inverse time (S4):** G93 with `F = 1.0 / block_time_min` on every simultaneous rotary block. G94 restores mm/min on 3-axis blocks.
@@ -547,8 +645,9 @@ Checked against the local Centroid documentation in `~/Developer/CentroidDocumen
 ### 8.1 Pipeline
 
 ```
-[SolidCraft] ──export_step (face_names, stamp)──► part.step          (S1: file; S2: live, OD-3)
-[ToolpathCraft UI] ──► project.tpc.json (with tool and machine snapshots) + operations   [libraries: user folder, D-22]
+[Any CAD application] ──export STEP (AP214 / AP242)──► part.step     (file import, S1)
+[ToolpathCraft UI] ──► <name>.tpc: project.json (tool and machine snapshots, operations) + model/part.step   [libraries: user folder, D-22]
+[Update model…] ──► new STEP ──► checks (Section 4.6) ──► valid operations kept, invalid ones marked
       │
       ▼
 [Rust: validate (§6)] ──► toolpaths (ClPoint stream) ──► stock + collision (S2)
@@ -561,8 +660,14 @@ Checked against the local Centroid documentation in `~/Developer/CentroidDocumen
 ```
 
 ### 8.2 Frontend panels
-* **Operation & tool tree (left):** operations grouped by `toolId`, labelled with tool number and name. Estimated cycle time. Visibility toggles. A-angle badges appear only in 3+1 mode (S3).
-* **Timeline & DRO bar (bottom):** play/pause, speed multiplier, single-block stepping, live X/Y/Z readout. An A readout appears only in 3+1 mode.
+* **Browser tree (left, D-37; `BrowserTree.vue`):** a tree docked to the left window edge with four branches: Setups, Stock, Operations, and Tool Library. The Operations branch lists operations in Design History order (Section 8.8). Each row shows its number, name, tool number, and estimated cycle time, and has a visibility toggle. The Tool Library branch opens the tool library manager (Section 8.6).
+  * **Docking (S1, v4.5):** the panel docks to the left edge. Its width is set by dragging and saved in `ui-state.json` (Section 8.5). The other docked panels are the operation dialog on the right (`OperationPanel.vue`) and the Design History strip at the bottom. Floating or undocking panels is not in S1.
+  * **Two views (D-38, S1):** a small toggle in the Operations branch header switches between two views.
+    * **Sequence (default):** the Design History order (program order). Drag-to-reorder is available here, and each reorder is an undoable command (Section 8.7).
+    * **By tool:** operations grouped under each tool (tool number and name as the group heading). Display only: the program order and the Design History do not change. Reordering is disabled here, and the branch header shows "View only". Each group lists its operations in Design History order.
+    * The view choice is saved in `ui-state.json` (Section 8.5), not in the project. Selection (D-36), the marker, and the Design History strip work the same in both views.
+  * **Selection (S1, D-36):** selecting an operation in the tree or on the Design History strip shows its toolpath in the viewport. The visibility toggles add other toolpaths. Selecting an operation does not move the marker. An operation after the marker shows no toolpath, and its entry says why. A-angle badges appear only in 3+1 mode (S3).
+* **Playback & DRO bar (above Design History, Section 8.8):** play/pause, speed multiplier, single-block stepping, live X/Y/Z readout. An A readout appears only in 3+1 mode. Its exact placement is set in the UI design task.
 * **Playback linkage:** each G-code line maps to a segment with a line index and operation ID. Scrubbing highlights the G-code line, and selecting a line moves the scrubber.
 * **Cycle time:** labelled "estimate." Computed by ToolpathCraft from move lengths and feeds, plus rapids at `rapid_feed`, plus tool-change time (D-10).
 * **Post-processor drawer (right):** dialect, retract style, arc format, `g0_interpolation`, and export of the `.nc` file.
@@ -576,48 +681,79 @@ Checked against the local Centroid documentation in `~/Developer/CentroidDocumen
 ### 8.4 Operation dialog [S1; D-19]
 * Generated from the strategy's parameter declarations (Section 4.4). No form is written by hand for each strategy.
 * One tab per parameter group (Tool & Speeds, Geometry, Heights, Passes, Linking, Cycle).
-* Each field shows its value and whether it is "default" or "edited". A reset action resolves that field again from the built-in, preset, and project layers.
+* Each field shows its value and whether it is "default" or "edited". A reset action resolves that field again from the built-in, user defaults, and project layers.
 * An edit is checked against type, range, and allowed values before it is accepted.
-* S1 reads presets and project defaults. Writing presets from the dialog is S2.
+* **Set as default (S1, D-31):** the dialog can write the current value of a field, or of a whole strategy, to `userDefaults`. A confirmation names the strategy and the fields that change.
+* **Restore factory default (S1, D-31):** resets a field, or a whole strategy, to the built-in value by removing it from `userDefaults`. The operation itself is not changed.
+* The dialog reads project defaults as well (Section 4.4).
 
-### 8.5 UI settings and menus (wish, unscheduled)
-* **Window and dialog position** persist between sessions. They are stored in a settings file in the user folder (D-22), not in the project. The four-layer defaults (Section 4.4) do not apply to UI state.
-* **Minimal OS menus:** the app window carries the tool ribbon and menus (TitleBar and RibbonBar, Section 3). The OS menu bar keeps only what the platform requires.
+### 8.5 UI settings, preferences, and menus [S1, v4.1]
+* **Main window shell (D-33):**
+  * **macOS:** the system menu bar carries App, File, Edit, Window, and Help only. The App menu holds About, Preferences, and Quit. Every other command (View, Tools, and so on) is on the tool ribbon (Section 3).
+  * **Windows:** an in-window menu bar carries the same five menus, with Preferences and Exit under File. The ribbon is the same as on macOS. Mapping the App menu to Windows is an architect's call; the owner may override.
+  * The tool ribbon is the same on both platforms (Section 3).
+* **Preferences (S1):** general preferences are edited in one dialog. Stored in `settings.json` in the user folder (D-22). The list of preferences is set in the UI design task.
+* **Window and dialog geometry (S1):** the main window, each dialog, and each docked panel persist their size and position between sessions, and the browser tree's view choice (D-38) persists, in `ui-state.json` in the user folder (D-22). They are not in the project. The four-layer defaults (Section 4.4) do not apply to UI state. A window position is restored only when its top-left corner is on a connected monitor (Section 9.1).
+
+### 8.6 Library managers [S1; workholding S2] (D-30)
+* The tool library (Section 4.3), machine profiles (Section 7.2), and the workholding library (Section 5.5, S2) each have a manager. All three share one layout: a list on the left, an editor on the right, and Save, Duplicate, and Delete actions.
+* A save is atomic (Section 9.1). A failed check names the field and the allowed range.
+* Managers edit user-folder data only. A project is unaffected until its snapshot is refreshed (Section 4.5).
+
+### 8.7 Undo and Redo [S1; D-35]
+* **Scope:** every edit to the project is a command. Commands include setting a parameter (for example, stepover), changing a tool, adding, deleting, reordering, or inserting an operation, editing an operation's geometry, renaming, changing a setup, and applying a model update (Section 4.6). Undo reverses the most recent command, whichever object it touched. Undoing an edit to Operation 1 that was made after Operation 5 was added works the same way.
+* **Reversal:** each command stores what it needs to reverse itself. The stack lives in `tpc-core` (Command pattern). Undo then redo gives the same project bytes.
+* **Redo:** a new command after an undo clears the redo stack.
+* **Not commands:** moving the Design History marker (Section 8.8), selecting, scrolling, and changing preferences or user defaults. They are not undoable and do not clear the redo stack.
+* **Session only:** the stack is held in memory and is not written to `.tpc`. It survives a save. It is cleared when the project is closed.
+* **Access:** Edit menu items Undo and Redo, with the platform shortcuts (Section 8.5). There is no timeline strip for it.
+
+### 8.8 Design History [S1; D-34]
+* **What it is:** the ordered list of operations in `project.json` (Section 4.5), saved with the project. It is a record of the features added to the document. It is not the undo stack (Section 8.7). Each entry shows its number, name, and tool.
+* **Linear, not a graph:** each operation depends on the stock state the previous one leaves. That state is in S2. The sequence is therefore a chain, not a DAG. A graph would be needed only if an operation could depend on a non-adjacent one, which is not in scope.
+* **Placement:** a strip along the bottom of the document window. The playback bar sits above it (Section 8.2).
+* **Rollback marker:** the marker sits on an entry. Operations after it are suspended. They stay in the list, are drawn greyed, and are neither regenerated nor emitted. The default is the last entry. Moving the marker is navigation, not an edit, and it is not an undo command. The marker is saved as `designHistory.marker` (Section 4.5).
+* **Simulate to an operation (S1 toolpaths, S2 stock):** with the marker on an operation, the viewport shows the toolpaths and the program up to and including it. From S2, the stock display (Section 5.5) also shows the material removed up to the marker. Playback runs from the start of the sequence to the marker, and selecting an operation moves the playback position to its start (architect's call; the owner may override).
+* **Insert and edit an earlier entry:** an operation can be inserted before or after any entry, or an entry's parameters, tool, or geometry can be edited. The change marks that entry and every later entry as dirty. Dirty entries are regenerated. No later entry is deleted, moved, or changed. The marker does not move on an edit.
+* **Dirty rule (S1):** the first affected entry and every entry after it are dirty. In S2, the stock state can narrow this to the entries whose input changed. That is a refinement of the same rule.
+* **Dirty is runtime only.** Toolpaths are derived, so no dirty flag is stored (Section 4.6).
+* **Posting:** a program is posted only when the marker is on the last entry and no entry is invalid (Section 4.6). Otherwise the post is refused and the message names the reason. Architect's call; the owner may override.
+* **Deleting an entry** is an undoable command (Section 8.7). If the marker is on the deleted entry, it moves to the entry before it.
+* Applying a model update is not a Design History entry. Invalid operations (Section 4.6) stay in the list.
 
 ---
 
-## 9. Platform & SolidCraft Bridge
+## 9. Platform & Input
 
 ### 9.1 Platform
 * **Targets:** macOS and Windows. The order is set by OD-7.
-* **Staging:** project files and imported STEP files are referenced relative to the project folder.
-* **User data (D-22):** the tool library, machine profiles, presets, and UI settings (and the workholding library, once scheduled) live in the OS user folder named in Section 4.3. A project folder holds only project data.
-* **User folder layout** (`tpc-core::userdir`): `tool-library.json`, `profiles/<id>.json`, `settings.json`, `ui-state.json`, and `presets/` (not yet read or written). `TPC_USER_DIR` overrides the folder. Missing defaults are seeded (the CNC12 profile and an empty library). Existing files are never overwritten. Writes go to a temp file and are then renamed.
+* **Project files:** a project is one `.tpc` container with the STEP model inside (Section 4.5, D-25). Nothing is referenced by path from inside it.
+* **User data (D-22):** the tool library, machine profiles, `userDefaults`, UI settings, and the workholding library live in the OS user folder named in Section 4.3. A `.tpc` container holds only project data.
+* **User folder layout** (`tpc-core::userdir`): `tool-library.json`, `profiles/<id>.json`, `settings.json`, `ui-state.json`, `userDefaults.json` (D-31), and `workholding-library.json` (S2, D-30). The `presets/` folder of v3.10 is replaced by `userDefaults.json`. `TPC_USER_DIR` overrides the folder. Missing defaults are seeded (the CNC12 profile and an empty library). Existing files are never overwritten. Writes go to a temp file and are then renamed.
 * **Startup:** a bad settings file, profile, or tool library stops the app with a message. A bad UI state file is logged and ignored. A window position is restored only when its top-left corner is on a connected monitor.
 * **Build:** the chosen OCCT binding must build on both targets before M1 closes.
 
 ### 9.2 `PartSource` trait (`tpc-bridge`)
-1. **`StepFile` (S1, baseline).** Re-imports on file change. Associates operations with faces by persistent face name when the STEP file carries one. Falls back to topological matching (face normal, area, centroid).
-2. **`SolidCraftLive` (S2+, transport per OD-3).**
-   * Export through SolidCraft's `file.export_step` with `face_names` for persistent face names and `stamp: true` for the design hash.
-   * Staleness check through `file.verify_export`, which returns `match`, `changed`, or `not_stamped`.
-   * The pinned upstream commit is recorded in `bridge-version.toml` (OD-8, Section 14.1). The project file records the commit used for each export and its design hash.
+* **`StepFile` (S1, the only source).** Reads a STEP file on import and on model update (Section 4.6). The STEP file is copied into the container, so the project does not depend on the original file's location after import.
+* There is no CAD-application bridge, live sync, or staleness check (D-24). The SolidCraft bridge, its `bridge-version.toml`, and the SolidCraft pin (OD-8) are withdrawn.
 
 ### 9.3 Launch
 * The Fusion push handoff (`--import`, single-instance forwarding, `push.complete`) is removed.
-* S1 opens files through the file dialog or drag-and-drop. `tauri-plugin-single-instance` is not required for the MVP.
+* S1 opens `.step` and `.tpc` files through the file dialog, drag-and-drop, or the OS file association. `tauri-plugin-single-instance` is not required for the MVP.
 
-### 9.4 MCP server (wish, unscheduled)
-* An MCP server would let an AI assistant drive ToolpathCraft, in the same way SolidCraft exposes its own MCP tools. Its shape, and whether it is a separate server or part of the app, are not designed.
-* **Auto setup of operations:** propose operations (strategy, tool, depths, feeds) from the geometry, using the defaults layers in Section 4.4. Proposals only. The user accepts them into the project file.
+### 9.4 MCP server (v4.0, D-28: part of the app, scheduled after M1)
+* **Scope (v4.0):** the owner wants an MCP connection for automating setups. The MCP server runs inside the app, local only, and is scheduled after M1 exits (Section 12). Its operations are listed when it is scheduled (OD-17 decided as in-app; the operation list is still open).
+* **Setup automation:** an AI assistant can open a `.step` file, create setups and operations, and run the model-update checks (Section 4.6). It can generate and post a program.
+* **Auto setup of operations:** propose operations (strategy, tool, depths, feeds) from the geometry, using the defaults layers in Section 4.4. Proposals only. The user accepts them into the project. Architect's decision, 2026-12-12; the owner may override.
 * **Optimise operations:** adjust parameters within their declared ranges (Section 4.4) toward a stated goal, such as cycle time or tool load. Changes are shown as edits and are not applied silently. Cycle-time goals need the cycle-time estimate, which is in M2 (Section 12).
+* **Posting from MCP:** a post from the MCP server writes the same `.nc` or `.gcode` file as the UI, with the same rules (Section 7).
 
 ---
 
 ## 10. Out of Scope
 
 * Automatic feature recognition (S1). Explicit geometry selection is used instead (OD-6).
-* Material-removal simulation for display or cycle verification. The stock model is used only for collision checks (D-6).
+* Undercutting tools and their material removal (T-slot and dovetail cutters, Section 5.5). Cycle verification beyond the S2 stock display.
 * Multi-axis beyond 3+1. Rotation about any axis other than machine X.
 * Lathe turning and threading (OD-10).
 * 3D toolpath strategies beyond those listed in Section 2.
@@ -632,7 +768,15 @@ Checked against the local Centroid documentation in `~/Developer/CentroidDocumen
 ### 11.1 Fixtures
 * **F1 — 3-axis (S1):** one contour, one pocket with an island, one drill group (G81 and G83), two tools (one tool change), single setup.
 * **F2 — 3+1 (S3):** two setups, one at A0 and one at A90, two tools across them.
-* **F3 — Rejections:** a 3D operation; an unsupported cycle; an unknown `toolId`; a duplicate tool `number`; a setup rotated about Y; an arc with mismatched radius; retract below stock top; `z_transition` above `z_max_mm`; a non-orthonormal WCS; a commanded angle outside travel; an unknown strategy id; an out-of-range parameter; a `schemaVersion` above the supported one.
+* **F4 — Model update (S1, v4.0):** F1's container with a changed STEP. Four cases, each checked against Section 4.6:
+  * (a) the same STEP re-imported: all operations valid;
+  * (b) one pocket wall moved 2 mm: that operation invalid, the others valid;
+  * (c) the body moved in the model frame: all operations invalid, with the frame shift reported;
+  * (d) the model made shallower below `depthBottom`: that operation invalid.
+* **F5 — AP214 (S1, v4.0):** a STEP file exported from Fusion as AP214. It reads with the expected volume and bounds, and F1's pocket loops match its edges. The fixture is the owner's Fusion export, to be added to `tpc/testdata/`. Not yet present.
+* **F6 — Design History (S1, v4.3):** F1 with a third operation added after OP02. Move the marker to OP02: OP03 and later are suspended, and the program has only OP01 and OP02. Edit OP01: OP01 and every later entry are dirty, and no entry is deleted. Undo the edit: OP01 is restored and the marker is unchanged. Post with the marker on OP02 is refused.
+* **F7 — Material-removal display (S2, D-36):** F1's sequence run. The stock volume removed after each operation matches the expected volume for that operation to the grid resolution. The stock state at the marker matches the state after the last operation up to it. Playback of one operation removes material only within its tool sweeps.
+* **F3 — Rejections:** a 3D operation; an unsupported cycle; an unknown `toolId`; a duplicate tool `number`; a setup rotated about Y; an arc with mismatched radius; a zero-sweep arc (start equal to end, not a full circle); retract below stock top; `z_transition` above `z_max_mm`; a non-orthonormal WCS; a commanded angle outside travel; an unknown strategy id; an out-of-range parameter; a `schemaVersion` above the supported one.
 
 ### 11.2 Golden test (F1)
 * **Reference:** a hand-written `.nc` for F1 at `tpc/testdata/f1/F1-golden.nc`, with the fixture definition in `F1.md`. Checked against the Centroid CNC12 mill manual. Arc radii and sweeps were checked mechanically (12 arcs, no failures).
@@ -644,7 +788,7 @@ Checked against the local Centroid documentation in `~/Developer/CentroidDocumen
 * **Allowed differences:** header and footer text; G80 placement after cycles; tool-change block placement; arc format (I/J/K versus R, if the reference uses one and the output uses the other).
 
 ### 11.3 Unit tests
-* **Arcs:** start, end, and center radius within and outside 0.001 mm; full circle is split; sweep over 180° is split; I/J/K sign and relative conversion.
+* **Arcs:** start, end, and center radius within and outside 0.001 mm; a full circle is one command with I/J/K and start equal to end; a sweep over 180° is one command with no split; a non-circle arc with start equal to end is rejected; I/J/K sign and relative conversion.
 * **Rotary angle:** θ at 0°, 90°, −90°, and 180°, including 180° with `n_y` of ±1e-16. All must normalise to 180°. Both `a_axis.sign` values. Travel check accepts equivalent angles (θ ± 360) and rejects out-of-travel angles.
 * **WCS:** orthonormal and right-handed passes; a reflected matrix (determinant −1) is rejected.
 * **Mode detection:** top-down, rotated about X, rejected about Y.
@@ -658,10 +802,24 @@ Checked against the local Centroid documentation in `~/Developer/CentroidDocumen
 * **User folder:** seeding creates defaults and does not overwrite a user's edits. Profile ids cannot leave `profiles/`. Unknown keys in settings and UI state survive a save. A newer `schemaVersion` is refused.
 * **Snapshots:** a project loads from its own copies alone. Refresh copies only the tools the operations use, in first-use order. A missing library tool is an error.
 * **Parameters:** type, range, and allowed-value checks. A missing parameter with no default is rejected.
-* **Defaults layers:** built-in, then preset, then project, then operation. Reset re-resolves a field. A later change to a preset does not alter a saved operation.
-* **Round trip:** unknown keys at project, setup, operation, strategy, parameter, tool, and preset level survive load and save unchanged.
+* **Defaults layers:** built-in, then user defaults, then project, then operation. Reset re-resolves a field. A later change to user defaults does not alter a saved operation.
+* **User defaults (D-31):** set a field, set a strategy, restore a field, restore a strategy. Restore removes the user value and the built-in value is used again. A saved operation is unchanged by any of these.
+* **Round trip:** unknown keys at project, setup, operation, strategy, parameter, tool, and `userDefaults` level survive load and save unchanged.
 * **Versions:** a higher `schemaVersion` is rejected. A lower one is migrated on load.
 * **Visibility:** `peck` is hidden for `G81` and is not validated for it.
+* **Container (D-25):** save then load gives the same `project.json` and STEP bytes. A failed save leaves the previous file intact. A container missing `project.json` or `model/part.step` is rejected.
+* **Model update (D-26):** each check in Section 4.6 has a pass and a fail case. The 0.01 mm tolerance is tested at 0.009 mm and 0.011 mm. A drill point is checked against a circular edge centre in X and Y only.
+* **Complete output (D-27):** every operation's G0 rapids and `T<n> M6` changes appear in the emitted program. None is removed by the post.
+* **Full circles (D-29):** a full circle emits one G2 or G3 with I/J/K and no split. A 270° arc emits one command. A non-circle arc with start equal to end is rejected.
+* **Undo and redo (D-35):** undo reverses the last command on any object, including an edit to Operation 1 made after Operation 5 was added. Undo then redo gives the same project bytes. A new command after an undo clears the redo stack. A marker move does not clear it. Undoing a model update restores the previous model.
+* **Toolpath display on selection (D-36, S1):** selecting an operation shows its toolpath. An operation after the marker shows none.
+* **Browser tree (D-37, S1):** the Sequence view matches the Design History order after an insert, delete, reorder, and marker move. Each Tool Library row opens the manager.
+* **Two views (D-38, S1):** the By tool view groups every operation under its tool, and each group keeps Design History order. Reordering in By tool is refused. Switching views does not change the program, the marker, or the Design History. The view choice survives a restart.
+* **Material-removal display (D-36, S2):** the display and the collision check read the same heightfield. The removed volume per operation matches F7.
+* **Design History (D-34):** a marker suspends later entries, which stay in the list. An edit at entry N marks N and every later entry dirty, and changes no earlier entry. Inserting keeps the later entries. A post with the marker before the last entry is refused. The list and the marker round-trip through `project.json`.
+* **Managers (D-30):** a tool with a duplicate `number` is refused on save. A profile id cannot leave `profiles/`. A workholding entry with a zero extent is rejected (S2).
+* **User defaults (D-31):** set and restore apply to one field and to a whole strategy. A saved operation keeps its values after either.
+* **Window and dialog persistence:** a saved size and position is restored. A position off every connected monitor is not restored.
 
 ### 11.4 Machine dry run (S3)
 Every 3+1 program is dry-run on the machine (air cut, spindle off, or stock removed) before any cutting. The dry run verifies retract heights, A-index direction, and clearance of the spindle head, table, and chuck. The last of these is not covered by the stock-based transition rule (Section 5.3).
@@ -679,13 +837,20 @@ Every 3+1 program is dry-run on the machine (air cut, spindle off, or stock remo
 
 **M1 — Stage 1**
 * Tool library, project file, contour, pocket (offsets), drill, G-code emitter with the Rhai post engine and the Centroid dialect script, viewport with toolpaths.
-* Operation dialogs generated from parameter declarations (Section 8.4), with built-in defaults and per-operation edits. Presets and project defaults are read (Section 4.4, D-19).
+* **v4.0 additions:** the `.tpc` container (Section 4.5, D-25), STEP import of AP214 and AP242 (Section 5.1), and `Update model…` with invalidation (Section 4.6, D-26). They are part of M1, not a new milestone. They are not yet built: the code still reads `project.tpc.json` (`tpc-core/src/project.rs`), keeps the reserved `face_name` field that v4.0 removes, and has no model-update command.
+* Operation dialogs generated from parameter declarations (Section 8.4), with built-in defaults and per-operation edits. User defaults and project defaults are read and written (Section 4.4, D-19, D-31).
+* **v4.1 additions (not yet built):** the arc change (Section 4.2), the tool library manager (4.3), the machine manager (7.2), `userDefaults` set and restore (8.4), the preferences UI, window and dialog persistence, the menu bar and ribbon shell, undo and redo (8.7), the Design History (8.8), toolpath display on selection (8.2, D-36), and the left browser tree (8.2, D-37).
 * **Status (v3.10, M1 rework to 4.4):** not committed. Done: the user folder, profile and tool-library snapshots, settings and UI state (D-22). Done: strategy declarations and four-layer defaults (`strategy.rs`), load-time fill and validation, unknown keys kept at every level, the typed view the planner reads, and `new_operation`. F1 is split into one G81 and one G83 operation (OP03, OP04). No migrations exist yet: a lower `schemaVersion` is refused, not migrated. Presets are read by `load_preset` but the app does not call it yet. Not done: the operation dialog (8.4), and writing presets (S2). The golden is regenerated (11.2). The golden test passes after the two planner defects in 11.2 were fixed. Startup errors show only in the terminal, not in a dialog.
-* Exit: F1 golden test passes (Section 11.2).
+* Exit: F1 golden test passes (Section 11.2). F4 model-update fixtures pass (Section 11.1). F5 AP214 fixture reads (Section 11.1).
 * Windows build check at M1 exit (OD-7).
 
+**M1.5 — MCP server (v4.0, Section 9.4)**
+* Local MCP server in the app: open a STEP, create setups and operations, run model-update checks, generate and post a program.
+* Scheduled after M1 exit and before M2. This ordering is my call (D-28). The owner may move it.
+* Exit: an MCP client opens a STEP, adds a pocket, posts a program, and the output matches the same project opened in the UI.
+
 **M2 — Stage 2**
-* Stock heightfield, collision and holder checks, cycle-time estimate, full ingest validation, live SolidCraft sync (OD-3).
+* Stock heightfield, collision and holder checks, cycle-time estimate, full ingest validation, material-removal display in the simulation run (D-36).
 * Exit: F1 passes. Collision fixture passes.
 
 **M3 — Stage 3**
@@ -705,11 +870,10 @@ Every 3+1 program is dry-run on the machine (air cut, spindle off, or stock remo
 
 | ID | Question | Status and default |
 |---|---|---|
-| **OD-3** | Live SolidCraft sync on macOS | Owner answer: STEP file only for now. Live sync is deferred until its transport is chosen. The `SolidCraftLive` implementation is blocked on this. |
 | **OD-10** | Lathe turning and threading scope | Open. Default: deferred. Milling is the current focus. Lathe rules, Centroid lathe codes (G95/G96/G97), and G76 are unverified against lathe documentation. |
 | **G18 arc sense** | Direction of G2/G3 in the ZX plane | Open. The Centroid manual notes that G2 in G18 runs counter-clockwise in XZ. Test before any non-XY arc is emitted (Section 14.3). |
-| **OD-16** | Workholding library scope: which fixture types it holds, and which fields it records for each | Open. Decided when the item is scheduled (Section 5.5). Location is fixed by D-22. |
-| **OD-17** | MCP server shape: separate server or part of the app, and which operations it exposes | Open. Decided when the item is scheduled (Section 9.4). |
+| **OD-16** | Workholding library scope: which fixture types it holds, and which fields it records for each | Open. To be decided at the start of S2 (Section 5.5, D-30). Location is fixed by D-22. |
+| **OD-17** | MCP server shape: separate server or part of the app, and which operations it exposes | Part of the app (D-28). The operation list is open and is decided when M1.5 starts (Section 9.4). |
 | **OD-11** | Tool-setup sync with controller tool tables | Parked. Not scheduled. Evaluate after the S1 golden test. Samples in `Scrapbook/`; see Section 15. |
 
 ### 13.2 Answered (2026-12-11)
@@ -722,8 +886,10 @@ Every 3+1 program is dry-run on the machine (air cut, spindle off, or stock remo
 | **OD-5** | Pocketing strategies in S1 | Contour-parallel only. | Section 5.2. Zig-zag and adaptive are deferred. |
 | **OD-6** | Geometry input in S1 | Explicit selection. | D-8. No feature recognition in S1. |
 | **OD-7** | Platform order | macOS first. | Windows build check at M1 exit. |
-| **OD-8** | SolidCraft repo pin | Pin `tangency-labs/solidcraft` to the M0 baseline SHA (or latest tag at M0 freeze). | Section 14.1. |
-| **OD-9** | Overlap with SolidCraft's planned CAM | Separate app. | Section 14.2. |
+| **OD-3** | Live SolidCraft sync | Withdrawn in v4.0 (D-24). The STEP file is the only input. |  |
+| **OD-8** | SolidCraft repo pin | Withdrawn in v4.0 (D-24). No SolidCraft dependency. | Section 14.1. |
+| **OD-9** | Overlap with SolidCraft's planned CAM | Withdrawn in v4.0 (D-24). The overlap no longer applies to a companion design. | Section 14.2. |
+| **OD-18** | Stock state in the Design History traversal | Answered by the owner, 2026-12-12: material-removal display is wanted. | D-36. Stock display in S2 (Section 5.5). |
 
 ### 13.3 Decided
 
@@ -733,10 +899,10 @@ Every 3+1 program is dry-run on the machine (air cut, spindle off, or stock remo
 | **D-2** | The tool library is ToolpathCraft-native. No Fusion field names in any contract. |
 | **D-3** | Retract below stock top is a reject for every operation. |
 | **D-4** | Nose-radius compensation, when lathe is scoped, is applied by pre-offsetting paths. G41/G42 are not emitted. |
-| **D-5** | Arcs sweeping more than 180°, and full circles, are split into pieces of at most 180° before emission. |
-| **D-6** | The stock model is used only for collision checks. It is not a material-removal display. |
+| **D-5** | *Superseded for the G-code emitter by D-29 in v4.1. Still applies inside the offset library (Section 5.2).* Arcs sweeping more than 180°, and full circles, are split into pieces of at most 180° before emission. |
+| **D-6** | *Superseded in v4.4 by D-36.* The stock model is used only for collision checks. It is not a material-removal display. |
 | **D-7** | `tool_axis` is fixed to WCS +Z until 5-axis is in scope. |
-| **D-8** | Geometry references use SolidCraft persistent face names (SolidCraft source) or explicit picks (other sources). |
+| **D-8** | *Superseded in v4.0 by D-24.* Geometry references use SolidCraft persistent face names (SolidCraft source) or explicit picks (other sources). |
 | **D-9** | A single rotated setup enters 3+1 mode. |
 | **D-10** | Cycle time is ToolpathCraft's own estimate. The Fusion `estimatedTime` is not used. |
 | **D-11** | ToolpathCraft has no runtime, API, file-format, or post-processor dependency on Autodesk Fusion. |
@@ -744,25 +910,40 @@ Every 3+1 program is dry-run on the machine (air cut, spindle off, or stock remo
 | **D-13** | All controller flavours are Rhai scripts, from S1. The Rust core emits neutral motion blocks and does not format G-code. |
 | **D-14** | The OCCT binding is `cadrum` 0.9.3, with a pinned crate version and prebuilt OCCT. |
 | **D-15** | The tool number (`number`, the T word) stays on the tool. The pocket or bin is controller state and is not stored in the tool library. The S1 target is a carousel ATC, so the post emits `T<n> M6` and `G43 H<n>` with no pocket data. Random ATC (`Tnn M107` prefetch) is out of scope until decided. |
-| **D-16** | Owner decision, 2026-12-11. CAM data stays in `project.tpc.json` beside the part (option A). It is not stored in SolidCraft's `.sc` container, and no SolidCraft plugin route is used. A later export or sync may revisit this. Libraries are covered by D-22. |
+| **D-16** | *Superseded in v4.0 by D-25 for the project file. Libraries are still covered by D-22.* Owner decision, 2026-12-11. CAM data stays in `project.tpc.json` beside the part (option A). It is not stored in SolidCraft's `.sc` container, and no SolidCraft plugin route is used. A later export or sync may revisit this. Libraries are covered by D-22. |
 | **D-17** | M6 stops the spindle and coolant (GandMcodes §M06). No separate M9 is emitted before M6. The emitter re-issues spindle and coolant after M6 (Section 7.1). Architect's decision, 2026-12-11; the owner may override. Resolves the M9 part of OD-15. |
 | **D-18** | The CNC12 profile uses `per_axis` rapids. The CNC12 G-code notes say the control moves Z separately (Z up first, Z down last). The emitter does not rely on that order, and `per_axis` keeps each rapid explicit. The F1 golden's rapid blocks change to match. Architect's decision, 2026-12-11; the owner may override. Closed 2026-12-11: the clearance hop at loop starts is kept. XY travel then runs at clearance height (25 mm, above every stock and fixture height), not at retract (5 mm, 5 mm above the stock top, which a fixture or clamp could reach). The hop does not rely on the controller's Z order. Resolves the rapid part of OD-15. |
 | **D-19** | Operation model (Sections 4.4, 4.5, 8.4): per-strategy parameter declarations, dialogs generated from them, four-layer defaults, resolved values stored per operation, unknown keys preserved. Architect's decision, 2026-12-11; the owner may override. Resolves OD-12. Ranges are initial values. |
 | **D-21** | F1 pocket crescent loops (OD-14) are kept and cut. A coverage check (stdlib script, scratch, not in the repo, 0.05 mm grid) found that the golden's loops leave 4.44 mm² of inner slivers per level. With the crescents added, the slivers are 0.00 mm². The crescents' tool envelope stays 2.4 mm inside the walls and 2.4 mm clear of the island, so the cut is legal. The narrow-loop reject (Sections 5.2, 6.1, 11.3) is removed. A centre loop is valid when it lies inside the allowed region, which the offset construction guarantees. Self-intersection stays a reject. Sharp inside corners leave a residual of about 7.7 mm² per level for the F1 pocket (grid check 8.4 mm², theory 7.73). S1 reports it as a warning (Section 6.2) and does not clear it. The golden's crescent blocks are written by hand from `F1.md`, then checked against the coverage result. Architect's decision, 2026-12-11; the owner may override. Resolves OD-14. |
 | **D-23** | Z-only G0 is one move under `per_axis`. A G0 with no XY change has nothing to clear. Convention: the Centroid G0 description and the G28 note say Z moves separately (Z up first, Z down last), and the CNC12 mill manual (10.7.1) says the cutter rises first and plunges last. Clarifies the `per_axis` rule in D-18. Owner direction, 2026-12-11 ("follow the conventions"). |
-| **D-22** | Owner direction, 2026-12-11. The tool library, machine profiles, presets, UI settings, and (once scheduled) the workholding library live in the OS user folder, not in a project: macOS `~/Library/Application Support/ToolpathCraft/`, Windows `%APPDATA%\ToolpathCraft\`. The folder name is set explicitly, not taken from the bundle identifier. A project keeps a snapshot of each tool and of its machine profile (Section 4.5), and the program is generated from the snapshot. This supersedes D-16 for libraries only. D-16 still holds for operations and the project file. |
+| **D-22** | Owner direction, 2026-12-11. The tool library, machine profiles, presets (now `userDefaults`, D-31), UI settings, and (once scheduled) the workholding library live in the OS user folder, not in a project: macOS `~/Library/Application Support/ToolpathCraft/`, Windows `%APPDATA%\ToolpathCraft\`. The folder name is set explicitly, not taken from the bundle identifier. A project keeps a snapshot of each tool and of its machine profile (Section 4.5), and the program is generated from the snapshot. This supersedes D-16 for libraries only. D-16 still holds for operations and the project file. |
 | **D-20** | S1 pocketing is contour-parallel only (OD-5). Adaptive and trochoidal clearing come in S2, each with its own generator and parameter declaration. They need the S2 stock model for engagement checks. Architect's decision, 2026-12-11; the owner may override. Resolves OD-13. |
+| **D-24** | Owner direction, 2026-12-12. ToolpathCraft is a standalone CAM application. The SolidCraft companion design is withdrawn: no bridge, no live sync, no persistent SolidCraft face names, and no SolidCraft pin. Geometry comes from a STEP file (AP214, AP242) from any CAD application. Geometry references are explicit viewport picks, stored as coordinates: outline and island vertices, and drill points. Supersedes D-8. Withdraws OD-3, OD-8, and OD-9. |
+| **D-25** | Owner direction, 2026-12-12. The project is one `.tpc` container (zip): `project.json` (Section 4.5) and `model/part.step`, an embedded copy of the imported STEP. Saves are atomic. Supersedes D-16 for the project file. The `project.tpc.json` form is retired. |
+| **D-26** | Owner direction, 2026-12-12: model update re-imports a STEP file and invalidates operations whose picks no longer match (Section 4.6). The check is a coordinate check (Option A): loop vertices on edges, drill points on circle centres, depths, and retract, all within 0.01 mm. Invalid operations stay in the file and produce no toolpath or G-code until re-picked. Chosen over feature matching and invalidate-all. |
+| **D-27** | Owner direction, 2026-12-12. The emitter writes every G0 rapid and every `T<n> M6` tool change that an operation requires. No motion or tool-change code is withheld. The rules that shape a G0 (D-18, D-23) and the retract reject (D-3) stay. |
+| **D-28** | Owner direction, 2026-12-12: an MCP connection for automating setups. The server is part of the app and local only, and is scheduled after M1 exit (M1.5, Section 12). Its operation list is open. Architect's call: placement after M1 and proposals-only setup automation (Section 9.4). The owner may override. |
+| **D-29** | Owner direction, 2026-12-12. Arcs are emitted as I/J/K only, including full circles as one command with start equal to end. The R form is not emitted: R cannot describe a full circle, and a negative R would be needed for any sweep over 180° (CNC12 mill manual 12.3; GandMcodes, Method 1). The G-code emitter does not split arcs. Supersedes D-5 for the emitter. The offset library keeps its split (Section 5.2). Checked against the local manuals. |
+| **D-30** | Owner direction, 2026-12-12. Three library managers, each with a UI (Section 8.6) and user-folder storage: the tool library and machine profiles (S1), and the workholding library (S2). Architect's call on the stage split; the owner may override. Workholding scope stays open as OD-16. |
+| **D-31** | Owner direction, 2026-12-12. Dialog defaults are stored in `userDefaults.json` in the user folder, keyed by strategy id. They are written from the operation dialog ("Set as default") and restored to factory defaults ("Restore factory default") in S1. Replaces the `presets/` folder. Architect's call: a JSON file in the user folder rather than the macOS preferences system, so it behaves the same on Windows (D-22). |
+| **D-32** | *Superseded in v4.3 by D-34 and D-35.* Owner direction, 2026-12-12: edits are shown in a timeline along the bottom of the document window, with undo, redo, and traversal. |
+| **D-33** | Owner direction, 2026-12-12. The main window uses the ribbon and menu convention. On macOS, the system menu bar is minimal: App, File, Edit, Window, Help. On Windows, an in-window menu bar carries the same five menus. The ribbon carries the rest. Supersedes the "minimal OS menus" wish of v3.9. Windows App-menu mapping is an architect's call. |
+| **D-34** | Owner direction, 2026-12-12. Design History is the persisted, ordered operation list in `project.json`, with a rollback marker (`designHistory.marker`). It records the features added to the document. The marker suspends later operations without deleting them. Edits mark the affected entry and every later entry dirty. The sequence is linear, not a graph, because each operation depends on the one before it. Posting requires the marker on the last entry (architect's call; the owner may override). |
+| **D-35** | Owner direction, 2026-12-12. Undo and Redo is a session-only command stack over every edit to the project, including model updates. It is not stored in the file. Undo reverses the last command on whatever object it touched. Moving the Design History marker is navigation and is not undoable. |
+| **D-36** | Owner direction, 2026-12-12. Material-removal display is wanted: a simulation run shows the stock being cut. It is built on the S2 stock model (Section 5.5), so it lands in S2. Selecting an operation shows its toolpath in the viewport (S1, Section 8.2). Supersedes D-6. |
+| **D-37** | Owner direction, 2026-12-12. The operation tree is a browser panel docked to the left window edge (`BrowserTree.vue`). Its Operations branch lists operations in Design History order, and each row shows its number, name, tool number, and cycle time. Grouping by tool (Section 8.2, v4.4) is dropped. Architect's call on the order; the owner may override. |
+| **D-38** | Owner direction, 2026-12-12. The Operations branch of the browser tree has two views: Sequence (default, program order, drag-to-reorder as undoable commands) and By tool (grouped under each tool, display only, reordering disabled). A small toggle in the branch header switches views. The choice is saved in `ui-state.json`, not in the project. |
 
 ---
 
 ## 14. Resolution Record (2026-12-11)
 
-### 14.1 OD-8: SolidCraft pin
+### 14.1 OD-8: SolidCraft pin (withdrawn in v4.0, D-24; kept for the record)
 * Pin `tangency-labs/solidcraft` to the exact M0 baseline commit SHA, or to the latest tagged release at M0 freeze.
 * Record the SHA in `bridge-version.toml`.
 * `Cargo.lock` records the SHA only if a SolidCraft crate is added as a git dependency. The bridge is MCP/JSON-RPC and adds no SolidCraft crate, so no `Cargo.lock` entry is expected.
 
-### 14.2 OD-9: upstream CAM overlap (checked 2026-12-11)
+### 14.2 OD-9: upstream CAM overlap (checked 2026-12-11; withdrawn in v4.0, D-24; kept for the record)
 * **#1153** "[RFC] Manufacture/CAM: 2.5D milling, toolpaths and G-code posts": open, RFC, labelled `priority:P3`.
 * **#1621** "Research Request for Plugin: CAM (Machining & G-code)": open.
 * **#9649** "A 2.5D CAM module for SolidCraft (starting with LinuxCNC)": open, `needs-triage`. An outside proposal. It is not accepted scope.
@@ -788,7 +969,7 @@ Sources: `CentroidDocumentation_MD/GandMcodes_md/GandMcodes.md` and `CentroidDoc
 
 ### 14.4 `cavalier_contours` arc limit (docs.rs 0.7.0, checked)
 * Bulge `tan(θ/4)` is limited to [−1, 1], i.e. at most 180° per segment. The 0.7.0 docs list this as a known limitation. The documented workaround is to chain segments.
-* `parallel_offset()` requires every arc to be split before the call (D-5).
+* `parallel_offset()` requires every arc to be split before the call (Section 4.2, D-29).
 * Pin `cavalier_contours` 0.7.0. The README example calls `parallel_offset(0.2)` on a CCW polyline, and a positive value offsets inward. The full signature was not checked beyond that example.
 
 ---

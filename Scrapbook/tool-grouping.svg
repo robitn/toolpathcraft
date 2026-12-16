@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 640">
+<style>
+ .bg{fill:#2e3440} .panel{fill:#242933;stroke:#4c566a;stroke-width:1}
+ .hdr{fill:#3b4252} .sel{fill:#4c566a} .title{fill:#eceff4;font:600 17px Helvetica,Arial,sans-serif}
+ .sub{fill:#d8dee9;font:12px Helvetica,Arial,sans-serif} .body{fill:#e5e9f0;font:13px Helvetica,Arial,sans-serif}
+ .mono{fill:#e5e9f0;font:12px Menlo,Consolas,monospace} .tool{fill:#88c0d0;font:600 12px Menlo,Consolas,monospace}
+ .muted{fill:#9aa5b8;font:12px Helvetica,Arial,sans-serif} .warn{fill:#ebcb8b;font:600 12px Helvetica,Arial,sans-serif}
+ .foot{fill:#d8dee9;font:12px Helvetica,Arial,sans-serif} .note{fill:#a3be8c;font:600 13px Helvetica,Arial,sans-serif}
+ .rule{stroke:#4c566a;stroke-width:1}
+</style>
+<rect x="0" y="0" width="1120" height="640" class="bg"/>
+<text x="30" y="40" class="title" text-anchor="start">Operation tree: three ways to show tool order</text>
+<text x="30" y="64" class="sub" text-anchor="start">Each panel is the left browser tree (BrowserTree). Only panel A is the program order.</text>
+<rect x="30" y="110" width="320" height="430" rx="6" class="panel"/>
+<rect x="30" y="110" width="320" height="34" rx="6" class="hdr"/>
+<text x="42" y="133" class="body" text-anchor="start">A. Sequence order (current)</text>
+<text x="30" y="88" class="sub" text-anchor="start">Program order. The tree matches Design History.</text>
+<rect x="400" y="110" width="320" height="430" rx="6" class="panel"/>
+<rect x="400" y="110" width="320" height="34" rx="6" class="hdr"/>
+<text x="412" y="133" class="body" text-anchor="start">B. Grouped by tool (view only)</text>
+<text x="400" y="88" class="sub" text-anchor="start">A display option. The program order does not change.</text>
+<rect x="770" y="110" width="320" height="430" rx="6" class="panel"/>
+<rect x="770" y="110" width="320" height="34" rx="6" class="hdr"/>
+<text x="782" y="133" class="body" text-anchor="start">C. Reordered by tool</text>
+<text x="770" y="88" class="sub" text-anchor="start">Changes the program. Edits the Design History.</text>
+<text x="44" y="168" class="body">▸ Setups</text>
+<text x="44" y="192" class="body">▸ Stock</text>
+<text x="44" y="216" class="body">▾ Operations</text>
+<rect x="36" y="230" width="308" height="24" rx="3" class="sel" fill-opacity="0.0"/>
+<text x="54" y="246" class="mono">OP01</text>
+<text x="112" y="246" class="body">Pocket 1</text>
+<text x="318" y="246" class="tool" text-anchor="end">T3</text>
+<rect x="36" y="258" width="308" height="24" rx="3" class="sel" fill-opacity="0.0"/>
+<text x="54" y="274" class="mono">OP02</text>
+<text x="112" y="274" class="body">Contour</text>
+<text x="318" y="274" class="tool" text-anchor="end">T3</text>
+<rect x="36" y="286" width="308" height="24" rx="3" class="sel" fill-opacity="0.0"/>
+<text x="54" y="302" class="mono">OP03</text>
+<text x="112" y="302" class="body">Drill G81</text>
+<text x="318" y="302" class="tool" text-anchor="end">T2</text>
+<rect x="36" y="314" width="308" height="24" rx="3" class="sel" fill-opacity="0.0"/>
+<text x="54" y="330" class="mono">OP04</text>
+<text x="112" y="330" class="body">Drill G83</text>
+<text x="318" y="330" class="tool" text-anchor="end">T2</text>
+<rect x="36" y="342" width="308" height="24" rx="3" class="sel" fill-opacity="0.0"/>
+<text x="54" y="358" class="mono">OP05</text>
+<text x="112" y="358" class="body">Pocket 2</text>
+<text x="318" y="358" class="tool" text-anchor="end">T3</text>
+<line x1="44" y1="390" x2="336" y2="390" class="rule"/>
+<text x="44" y="410" class="warn" text-anchor="start">Tool changes: 3   (T3 → T2 → T3)</text>
+<text x="44" y="432" class="foot" text-anchor="start">Matches the program. Each operation runs</text>
+<text x="44" y="450" class="foot" text-anchor="start">after the one above it.</text>
+<text x="414" y="168" class="body">▸ Setups</text>
+<text x="414" y="192" class="body">▸ Stock</text>
+<text x="414" y="216" class="body">▾ Operations</text>
+<text x="424" y="244" class="tool">T3</text>
+<text x="458" y="244" class="muted">6 mm flat endmill</text>
+<text x="444" y="268" class="mono">OP01</text>
+<text x="502" y="268" class="body">Pocket 1</text>
+<text x="708" y="268" class="tool" text-anchor="end">T3</text>
+<text x="444" y="294" class="mono">OP02</text>
+<text x="502" y="294" class="body">Contour</text>
+<text x="708" y="294" class="tool" text-anchor="end">T3</text>
+<text x="444" y="320" class="mono">OP05</text>
+<text x="502" y="320" class="body">Pocket 2</text>
+<text x="708" y="320" class="tool" text-anchor="end">T3</text>
+<text x="424" y="354" class="tool">T2</text>
+<text x="458" y="354" class="muted">3 mm drill</text>
+<text x="444" y="378" class="mono">OP03</text>
+<text x="502" y="378" class="body">Drill G81</text>
+<text x="708" y="378" class="tool" text-anchor="end">T2</text>
+<text x="444" y="404" class="mono">OP04</text>
+<text x="502" y="404" class="body">Drill G83</text>
+<text x="708" y="404" class="tool" text-anchor="end">T2</text>
+<line x1="414" y1="434" x2="706" y2="434" class="rule"/>
+<text x="414" y="454" class="warn" text-anchor="start">Tool changes: 3   (unchanged)</text>
+<text x="414" y="476" class="foot" text-anchor="start">The tree no longer matches the program.</text>
+<text x="414" y="494" class="foot" text-anchor="start">Needs a note that it is a view only.</text>
+<text x="784" y="168" class="body">▸ Setups</text>
+<text x="784" y="192" class="body">▸ Stock</text>
+<text x="784" y="216" class="body">▾ Operations</text>
+<text x="794" y="246" class="mono">OP01</text>
+<text x="852" y="246" class="body">Pocket 1</text>
+<text x="1058" y="246" class="tool" text-anchor="end">T3</text>
+<text x="794" y="274" class="mono">OP02</text>
+<text x="852" y="274" class="body">Contour</text>
+<text x="1058" y="274" class="tool" text-anchor="end">T3</text>
+<text x="794" y="302" class="mono">OP05</text>
+<text x="852" y="302" class="body">Pocket 2</text>
+<text x="1058" y="302" class="tool" text-anchor="end">T3</text>
+<text x="794" y="330" class="mono">OP03</text>
+<text x="852" y="330" class="body">Drill G81</text>
+<text x="1058" y="330" class="tool" text-anchor="end">T2</text>
+<text x="794" y="358" class="mono">OP04</text>
+<text x="852" y="358" class="body">Drill G83</text>
+<text x="1058" y="358" class="tool" text-anchor="end">T2</text>
+<line x1="784" y1="390" x2="1076" y2="390" class="rule"/>
+<text x="784" y="410" class="note" text-anchor="start">Tool changes: 2   (T3 → T2)</text>
+<text x="784" y="432" class="foot" text-anchor="start">Dirty: OP05, OP03, OP04 (from</text>
+<text x="784" y="450" class="foot" text-anchor="start">the first moved position). The reorder</text>
+<text x="784" y="468" class="foot" text-anchor="start">is one undo command.</text>
+<text x="30" y="596" class="note" text-anchor="start">Rule (Section 4.5): list order is program order. Only C changes the program, so only C is an edit.</text>
+<text x="30" y="620" class="muted" text-anchor="start">Example: five operations, F1-style setup. OP05 is a second pocket with the 6 mm flat endmill.</text>
+</svg>

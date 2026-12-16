@@ -9,6 +9,77 @@
 
 ---
 
+## Entry 13 — 2026-12-12
+
+**Summary:** Spec v4.1 and v4.2 take the owner's review of v4.0 and split the edit history into Undo/Redo and Design History (v4.3). Arcs are emitted as I/J/K with no split, so full circles are one command. Library managers, `userDefaults`, window and dialog persistence, the menu bar and ribbon, and the edit-history timeline are added. No code was changed.
+
+**Arcs (D-29, supersedes D-5 for the emitter)**
+* Checked against the CNC12 mill manual 12.3 and GandMcodes Method 1. A negative R selects the larger arc. R cannot describe a closed circle, which needs I/J/K. The owner's point holds.
+* The emitter writes I/J/K for every arc and does not split. The offset library still splits, because `cavalier_contours` limits bulges to 180° (Section 14.4). That split is internal and not a G-code rule.
+* Ingest: coincident start and end is a full circle. Any other coincident pair is a reject.
+
+**Library managers and storage (D-30)**
+* Tool library manager and machine manager: S1. Workholding library manager: S2, with the fixture-bounds check. OD-16 stays open until S2.
+* Machine profile gains `travel_mm`, `home_mm`, and `spindle_nose`. Values are not measured.
+
+**Dialog defaults (D-31)**
+* `presets/` is replaced by `userDefaults.json`. Set as default and restore factory default are in S1, not S2.
+
+**Shell and history (D-32, D-33)**
+* Window and dialog geometry and general preferences are S1.
+* Undo/Redo and Design History are separate (v4.3, D-35 and D-34). Undo/Redo is a session-only command stack over every edit. Design History is the saved, ordered operation list in `project.json`, with a rollback marker. Editing an operation marks it and every later operation dirty.
+* macOS: a minimal system menu bar (App, File, Edit, Window, Help). Windows: an in-window menu bar with the same five menus. The ribbon carries the rest.
+
+**Changed**
+* `Project Specification.md` v4.1 through v4.6 in the same session (v4.4 material-removal display, v4.5 left browser tree, v4.6 two Operations views) (Undo/Redo and Design History split, macOS system menu, Windows in-window menu): header, revision note, Sections 2.1, 3, 4.2, 4.3, 4.4, 5.2, 5.5, 6.1, 7.1, 7.2, 7.3, 8.4, 8.5, 8.6, 8.7, 9.1, 11.1, 11.3, 12, 13, and the arc notes in 14.4.
+* Decisions D-5 (superseded for the emitter), D-6 (superseded by D-36), D-22 (presets renamed), D-32 (superseded by D-34 and D-35), D-29 to D-38 added. OD-16 re-timed. OD-18 added.
+
+**Not changed**
+* No Rust or Vue code. The arc emitter still splits (`tpc-post`), and `presets/`-based code still exists. Both must change in M1.
+
+**Open**
+* Owner to confirm the stage split (managers S1, workholding S2).
+* OD-18 closed by the owner (2026-12-12): material-removal display is wanted, built in S2 (v4.4, D-36, which supersedes D-6). Selecting an operation shows its toolpath in S1.
+* Architect's call to confirm: `userDefaults.json` as a JSON file, not the macOS preferences system. Design History is saved in `project.json` (owner direction, v4.3).
+* Machine values (`travel_mm`, `home_mm`, `spindle_nose`) need measuring on the mill.
+* Not done: an independent review of v4.1. Nothing committed or pushed.
+
+---
+
+## Entry 12 — 2026-12-12
+
+**Summary:** The project is now a standalone CAM app for the owner's mill. The SolidCraft companion design is withdrawn. Spec v4.0 records the new direction: a `.tpc` container, a model-update command with coordinate checks, complete G0 and M6 output, and an in-app MCP server. No code was changed.
+
+**Direction (owner, this session)**
+* Standalone application for one user, a hobby machinist. Milling only for version one (the CNC mill). Lathe, router, and plasma are not in this version.
+* Input is a STEP file from any CAD application, starting with Fusion. Opening a `.step` is the first action.
+* The output is never restricted. G0 rapids and M6 tool changes are emitted in full. The Fusion personal-licence limit on those codes is the reason for this requirement, and it is not written into the spec (CLAUDE.md).
+* A model update re-imports a changed STEP and invalidates the operations whose picks no longer match. The owner chose the coordinate check (Option A) over feature matching and invalidate-all.
+
+**Changed**
+* `Project Specification.md` is v4.0. A revision note sets out the new direction.
+* Sections 1, 2, 3, 4.4, 4.5, 5.1, 6, 7.1, 8.1, 9, 11, and 12 are updated. Section 4.6 (model update) is new.
+* SolidCraft items are withdrawn or superseded in Section 13 and 14: OD-3, OD-8, OD-9 withdrawn; D-8 and D-16 superseded by D-24 and D-25.
+* New decisions D-24 to D-28. Their sources are recorded in the table.
+* M1 now includes the container, STEP import of AP214 and AP242, and the model-update command. A new M1.5 covers the MCP server.
+
+**Checked in the code (read only)**
+* Geometry is stored as coordinates: `Geometry.outline` and `points` (`tpc-core/src/project.rs`). `face_name` is reserved and unused.
+* The project file is `project.tpc.json`. The M1 code still reads it.
+
+**Not changed**
+* No Rust or Vue code. The container, model update, `face_name` removal, and the CSS file rename are still to do.
+* The Section 8 UI layout is unchanged. The UI design is the next task.
+
+**Open**
+* Not verified: the mill runs the Centroid CNC12 controller. The spec assumes it (OD-2).
+* Assumed: the owner has no real projects in the old `project.tpc.json` form. Confirm before M1 closes.
+* Owner to review: the MCP placement after M1 (D-28), and proposals-only setup automation (Section 9.4). Both are my calls.
+* Not done: an independent review of the v4.0 text. The F5 AP214 fixture is not yet in `tpc/testdata/`.
+* Nothing committed or pushed.
+
+---
+
 ## Entry 11 — 2026-12-11
 
 **Summary:** Closed the open question on the `per_axis` clearance hop: it stays. The safest choice is to travel in XY at clearance height (25 mm), not at retract (5 mm). The spec records this under D-18.

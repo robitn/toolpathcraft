@@ -29,7 +29,7 @@ ToolpathCraft is a standalone 2.5D and 3+1 milling CAM application (Tauri v2 + R
 * Report unverified claims as unverified. Do not present a guess as a checked fact.
 
 ## Build Sources
-* Libraries and crates must be permissively licensed (MIT, Apache-2.0, BSD, ISC, Zlib); do not use copyleft (GPL/AGPL) or brand-restricted (`LICENSE-BRAND`) dependencies.
+* Libraries and crates must be permissively licensed (MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0); do not use copyleft (GPL/AGPL) or brand-restricted (`LICENSE-BRAND`) dependencies.
 * Dependencies must be pulled from source (Git repositories, `crates.io`, or `npm`) rather than prebuilt binaries or proprietary SDKs.
 * Prefer geometry, STEP, and kernel crates from `tangency-labs` (e.g., `tangency-labs/solidcraft` core crates) and `storytold/craft-libs` first; use broader ecosystem crates only when they offer a clearly better solution. Exclude SolidCraft UI/branding crates (`ui-kit`, `theme`, `look`).
 

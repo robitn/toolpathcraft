@@ -9,6 +9,41 @@
 
 ---
 
+## Entry 20 — 2026-12-13
+
+**Summary:** SolidCore (tangency-labs) was run against the M0 STEP fixture as the first test for OD-19. It passed on that fixture, but the test is not independent and several checks remain. The scratch folder used for the test was deleted. No product code was changed.
+
+**Decisions**
+* `Unicode-3.0` is added to the permissive licences in `CLAUDE.md` (owner).
+* The scratch folder `~/Developer/scratch-solidcraft-eval` is deleted (owner confirmed). The first delete attempt reported "directory not empty", and a retry removed it.
+* `Scrapbook/ui-mockup/` stays uncommitted (owner).
+
+**Done**
+* Cloned `tangency-labs/solidcraft` at `9798044` outside the repo. Built a small program on `solidcraft-kernel-solidcore` and ran it on `tpc/testdata/m0_block_v1.step`. The build also installed Rust 1.99.1 through rustup, because the clone pins that toolchain.
+
+**Verified (run, M0 fixture only)**
+* Import in 23 ms: one closed body, 9 faces, no refusals.
+* Volume 48101.1593 mm³ against the closed-form 48101.16. Bounds (−30, −20, 0) to (30, 20, 30).
+* 18 edges queryable as exact lines or circles. The four circles have the expected centres and radii. A display mesh was produced in 2.5 ms.
+* Dependency graph read with `cargo metadata`: 118 crates, all permissive, no UI crates, no copyleft. One is `Unicode-3.0`. `LICENSE-BRAND` covers branding and icon artwork, not these crates.
+* Clean build about 12 minutes, 753 MB `target`.
+
+**Not verified**
+* The fixture was exported by SolidCraft, so the read is not independent. A Fusion AP214 read (F5), a larger or messier part, mesh contents, the model-update checks, and a Windows build were not tested.
+* Whether other crates in the tree are on crates.io. Only `solidcore-step` was seen to be `publish = false`.
+* The test program and its output are deleted, so the numbers above cannot be re-run from this repo.
+
+**Changed**
+* `Project Specification.md`: OD-19 now records the first test run, its cost, and what is untested. The version stays v4.14. D-14 is unchanged.
+* `History.md`: this entry.
+
+**Open**
+* OD-19: get a Fusion AP214 export and a more complex part, then run the untested checks and a Windows build. D-14 stays until then.
+* Pin the SolidCraft commit and decide how to depend on it (Git dependency) if SolidCore is chosen.
+* Nothing from this entry is committed. `Scrapbook/ui-mockup/` is still untracked.
+
+---
+
 ## Entry 19 — 2026-12-13
 
 **Summary:** The spec and `CLAUDE.md` were reviewed. The new Build Sources rules in `CLAUDE.md` now override earlier decisions, SolidCore is to be tested as an OCCT replacement, R arcs return as a user-selectable format, and two S1 details were settled (tool `hOffset`, G81 and G83 only). Stale spec text was fixed. The spec is v4.14. No product code was changed.

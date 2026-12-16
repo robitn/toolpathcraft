@@ -9,6 +9,40 @@
 
 ---
 
+## Entry 41 — 2026-12-15
+
+**Summary:** Added the geometry-edit command, so re-picking an operation's outline, islands or drill points clears that operation's `modelCheck` in the same undoable step (spec 4.5). Wired it through Tauri as `set_geometry`. The viewport re-picking itself is M1b work, and no frontend calls the commands yet.
+
+**Work completed**
+* `tpc-core/src/command.rs`: `SetGeometry` replaces an operation's geometry and clears its `modelCheck`. Undo restores both. A drill cycle (`drill.cycle`) takes points only, and at least one. A milling strategy (`contour`, `pocket.contour_parallel`) takes an outline loop, with optional island loops, and each loop needs at least three vertices. The command does not check the model; Update model does that. Six tests.
+* `tpc-app/src/project_commands.rs`: `set_geometry_in` and the `set_geometry` command, which is one undo step. One test.
+* `tpc-app/src/main.rs`: registers `set_geometry`.
+* `tpc-core/src/command.rs`: unused imports for the tests moved into the test module, so the build has no warnings in this file.
+
+**Decisions**
+* The geometry rules are my choice. The spec says a geometry is "picked loops or points" (Section 4.4) and gives no minimum vertex count or kind check. I chose a drill takes points, a milling strategy takes loops, and three vertices is the smallest loop.
+* The command does not check the new geometry against the model, so a re-pick is accepted as the user's current picks. The model check runs only at Update model, as spec 4.6 defines it.
+
+**Checks**
+* `cargo test --workspace`: tpc-core 110 unit and 5 F4 integration, tpc-app 10, tpc-geom 30, tpc-post 2, F1 golden 2. All pass.
+* Clippy: no warnings in the files changed in this entry. The ten lints in the workspace predate this work, in `plan.rs`, `strategy.rs`, `tool.rs`, `offset.rs` and `tpc-post/src/lib.rs`.
+* Process: the tests were written first and failed to compile before the implementation, both in the core and in the Tauri crate.
+
+**Commits**
+* `53e59ab`: the geometry-edit command.
+
+**Open items**
+* Not built: a frontend that calls the commands, and re-picking in the viewport (M1b).
+* Not built: native file dialogs.
+* Not built: an undo entry for Save As, which is not a command.
+* Not tested: the import's user-folder profile lookup. It runs only inside the app.
+* Not decided: the import's setup, stock box and WCS defaults. The spec is silent. Owner to confirm, and the spec may need a rule.
+* Not decided: the geometry kind rules above. Owner to confirm, or the spec may need a rule.
+* F5, the owner's own F1 export, is still needed for the M1a gate (spec 11.1).
+* Ten clippy lints predate this work. Not fixed, pending a decision.
+* Uncommitted and not this work: the deletions of `Scrapbook/*.svg` and `*.svg.png`, and the untracked Scrapbook dialog notes and STEP files.
+* Assumed, not checked: the owner has no real projects in the old `project.tpc.json` form (spec 4.5).
+
 ## Entry 40 — 2026-12-15
 
 **Summary:** Added the Update model preview (spec 4.6), so the report for a new STEP can be shown before anything is applied. The preview runs the same checks as Apply, and it leaves the session unchanged. Also checked the IDE's Problems tab: its stale diagnostics came from an earlier file state, and the frontend dependencies were not installed.

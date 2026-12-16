@@ -9,6 +9,52 @@
 
 ---
 
+## Entry 48 — 2026-12-15
+
+**Summary:** Post now checks every operation against the embedded model before it plans the G-code, so a stale stored result cannot let an invalid program through. The owner confirmed D-58 (the planner refuses the whole program while any operation is invalid) and D-59 (Post re-runs the checks first). Spec v4.32 records both as confirmed. M1b has not started.
+
+**Work completed**
+1. **Post gate (spec 4.6, D-59).** `Session::plan_for_post` re-runs the 4.6 checks for every operation against the embedded STEP. Stored results that are out of date are replaced in one undoable step, "Check model" (`RefreshModelChecks`). If any operation fails, nothing is planned and every failed check is listed. Otherwise the program is planned.
+2. **Shared stored form.** `OpCheck::stored()` is the one conversion from a check result to the `modelCheck` stored in an operation. Every command that stores a check uses it.
+3. **Post command.** `post_project` (Tauri) returns the G-code and the session summary. Its output matches planning and emitting F1 directly. A refusal leaves any refreshed checks in place, so the summary shows them.
+4. **Earlier work in this entry's scope:** the planner refusal (D-58), the parameter and insert checks, and the finite-coordinate checks were committed in Entry 47.
+
+**Decisions**
+* D-58 confirmed: the planner refuses the whole program while any operation is invalid. This is the whole-project refusal raised in Entry 47, and the owner has chosen it over a partial program.
+* D-59 confirmed: Post re-runs the checks for every operation before planning, and stores out-of-date results in one undoable step.
+
+**Tests**
+* Stale file (F1 stored results, F4 (d) model): refused, with OP03's failed check named, and the fresh result stored.
+* Valid project: posts, and adds no undo step.
+* Undo restores the stale result.
+* Post output equals planning and emitting F1 directly. The motion check against the golden file stays in `tpc-post`.
+* With the refresh disabled, both stale-file tests fail, so they test the gate.
+
+**Checks**
+* `cargo test --workspace`: tpc-core 125 unit, 5 F4 and 2 F5 integration; tpc-app 17; tpc-geom 31; tpc-post 2; F1 golden 2. All pass.
+* `cargo clippy --workspace --all-targets`: zero warnings.
+
+**Process note**
+* The commit attempts for this work were blocked twice by the auto-mode classifier. The first commit went through after the owner's explicit request. The History write and commit were blocked again. The owner then added `Bash(git add *)` and `Bash(git commit *)` to the global settings (`~/.claude/settings.json`), and the entry was retried with plain `git add` and `git commit` commands.
+
+**Commits**
+* `b7f8aae`: the post gate, the shared stored form, the post command, and the tests.
+* `f45d461`: spec v4.32, D-58 and D-59 confirmed.
+
+**Limits, not checked**
+* Post makes the session dirty when a stored result is out of date, because the refresh is an edit. The user has to save it.
+* No UI calls `post_project` yet. That is part of M1b.
+* A setup with a non-identity WCS refuses the checks, and so refuses post. M1 may not produce such a project. Not confirmed.
+
+**Open items**
+* Owner: the mockup backup, and whether to rewrite history.
+* Code-review nits not yet done: the `Source.sha256` and `Operation.model_check` doc comments; the `F1Fixture` doc paragraph in `tpc-geom/src/lib.rs`; `README.md` still lists `Scrapbook/` as repository content.
+* Back burner, owner's decision: `container.rs` reads each zip entry without a size limit, and `open_project` reads the whole file. A crafted `.tpc` sent from outside could exhaust memory on open. It needs no unzip step: a `.tpc` is a zip, and the app opens it directly. The owner rates this low, because the app is single-user and the file has to be opened on purpose. The limits are still to be chosen, and the STEP reads in import, preview and update have no limit either.
+* M1b (the UI port) has not started. It needs your go-ahead. It includes the UI calls to `post_project`, `update_model` and `close_project`.
+* Carried from Entry 42: no frontend calls to the Tauri commands, no viewport re-picking, no native file dialogs, no undo entry for Save As, and the import's user-folder profile lookup is not tested.
+
+---
+
 ## Entry 47 — 2026-12-15
 
 **Summary:** Fixed the two important findings from the `/code-review high` run: the planner planned operations that the model had invalidated, and parameter edits and inserts were not checked against the model. Also corrected the NaN handling that Entry 45 described wrongly, and allowed MIT-0 as a dependency licence. Spec v4.30 records the planner and edit rules as D-58, which is pending owner confirmation. M1b has not started.

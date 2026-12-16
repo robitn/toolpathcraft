@@ -12,6 +12,12 @@ pub const PROJECT_ENTRY: &str = "project.json";
 /// The embedded STEP copy, the geometry source of truth (spec 4.5).
 pub const STEP_ENTRY: &str = "model/part.step";
 
+/// SHA-256 of `bytes` as lower-case hex (spec 4.5, `source.sha256`).
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// The entries of a container, as bytes. `other` holds entries this build does not write, and
 /// they are kept on save.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -166,5 +172,15 @@ mod tests {
         let path = dir("no-temp").join("a.tpc");
         write_archive(&path, &archive()).unwrap();
         assert!(!temp_path(&path).exists());
+    }
+}
+
+#[cfg(test)]
+mod hash_tests {
+    use super::sha256_hex;
+
+    #[test]
+    fn sha256_hex_matches_the_known_digest_of_abc() {
+        assert_eq!(sha256_hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     }
 }

@@ -4,12 +4,11 @@
 //! The stack is held in memory. It is never written to the `.tpc` file, and it is cleared
 //! when the project is closed.
 
-use crate::container::STEP_ENTRY;
+use crate::container::{sha256_hex, STEP_ENTRY};
 use crate::project::{settings_for, Document, ModelCheck, Operation, Project, Source};
 use crate::strategy::{self, Params};
 use crate::update::check_model_update;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
 /// One undoable edit. `apply` makes the change and records the state it replaced. `revert`
 /// restores that state. `apply` runs again on redo, so it must overwrite what it recorded.
@@ -371,11 +370,6 @@ fn solids_of(step: &[u8]) -> Result<Vec<tpc_geom::Solid>, String> {
         .map_err(|e| format!("STEP does not read: {e}"))
 }
 
-/// SHA-256 of `bytes` as lower-case hex (spec 4.5, `source.sha256`).
-fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
-}
-
 impl Command for ApplyModelUpdate {
     fn label(&self) -> String {
         "Update model".into()
@@ -665,8 +659,4 @@ mod tests {
         assert_eq!(op1.model_check.as_ref().unwrap().failed_checks.len(), 2);
     }
 
-    #[test]
-    fn sha256_hex_matches_the_known_digest_of_abc() {
-        assert_eq!(sha256_hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
-    }
 }

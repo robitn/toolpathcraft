@@ -4,6 +4,7 @@
 
 pub mod command;
 pub mod container;
+pub mod import;
 pub mod ir;
 pub mod plan;
 pub mod preview;

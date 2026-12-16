@@ -1,4 +1,4 @@
-# ToolpathCraft — Technical Specification (v4.25)
+# ToolpathCraft — Technical Specification (v4.26)
 
 > **Status:** Active. Standalone CAM application for a single user. Replaces the Fusion-based design (archived in `archive/Project Specification - Fusion Archive (v2.2).md`).
 > **Project name:** `ToolpathCraft` (alias `tpc`)
@@ -6,6 +6,10 @@
 > **Target stack:** Tauri v2 + Rust + Vue 3 (TypeScript / Pinia) + Three.js
 > **Current focus:** milling. Lathe turning is deferred (OD-10).
 > **Decisions:** Section 13. Open items are listed in Section 13.1.
+
+**Revision notes (v4.26, 2026-12-15):**
+- **`Scrapbook/` is local, not in the repository (owner direction, 2026-12-15).** It holds the owner's development references, and it is used on the owner's Mac. It is git-ignored and removed from the index (commit `5736c5f`), and its files stay on disk. Every reference to it in this spec is a pointer to a local file. The UI mockup is the source for the M1b port, so it must stay on disk until M1b is done. Whether a backup is kept elsewhere is an owner decision, not yet made.
+- **Motor Mount AP242 reference corrected (11.5).** The file is a Fusion export, not a SolidCraft export. The repository copy is `tpc/testdata/z_axis_motor_ap242.step`.
 
 **Revision notes (v4.25, 2026-12-15):**
 - **F5 fixture provided (11.1).** The owner's Fusion export of F1 is in `tpc/testdata/`: `F_testblock-AP214.step` (AP214) and `F_testblock-AP242.step` (AP242). Both read with the F1 volume and bounds, and every F1 operation passes the model-update checks against them.
@@ -22,7 +26,7 @@
 - **F4 (d) wording fixed (11.1).** The case invalidates the drill operations whose bottoms are cut away, OP03 and OP04 in F1, because both share `zBottom` −8. F1's design is not changed to force one operation. Architect's call, 2026-12-15; the owner may override.
 
 **Revision notes (v4.22, 2026-12-14):**
-- **UI integration milestone set (M1b, D-52).** The UI mockup (`Scrapbook/ui-mockup/`) is ported into `tpc/` as a second stage of M1, after the engine stage (M1a) passes its exit gates. This is my call; the owner may move it. Section 12 has the staging, the gate, the port order, and the exit.
+- **UI integration milestone set (M1b, D-52).** The UI mockup (`Scrapbook/ui-mockup/`, local, not in the repository) is ported into `tpc/` as a second stage of M1, after the engine stage (M1a) passes its exit gates. This is my call; the owner may move it. Section 12 has the staging, the gate, the port order, and the exit.
 
 **Revision notes (v4.21, 2026-12-14):**
 - **`cadrum`/OCCT is kept as the STEP kernel (D-51, OD-19 closed).** Owner decision after the monstertruck test. D-50 is superseded. The monstertruck results stay in Section 11.5 as a record, and no migration is planned. The `CLAUDE.md` Build Sources exception for `cadrum` and its prebuilt OCCT is now permanent, by owner decision.
@@ -60,7 +64,7 @@
 - Supersedes the right-docked placement in D-40 and in Sections 8.2, 8.4, and 8.9.
 
 **Revision notes (v4.11, owner direction 2026-12-12):**
-- **Machine Profile Manager (MPM, D-42):** designed in Section 8.6.2, with the same look and feel as the TLM. The tab groups are a proposal for the owner to confirm. A draft is in `Scrapbook/ui-machine-profile-v1.svg`.
+- **Machine Profile Manager (MPM, D-42):** designed in Section 8.6.2, with the same look and feel as the TLM. The tab groups are a proposal for the owner to confirm. A draft is in `Scrapbook/ui-machine-profile-v1.svg` (local, not in the repository).
 - Section 7.2: `arc_format` is IJK only (D-29). The R option is removed. `native_units` is added, as Section 7.3 requires.
 
 **Revision notes (v4.10, owner direction 2026-12-12):**
@@ -68,10 +72,10 @@
 
 **Revision notes (v4.9, owner direction 2026-12-12):**
 - **App menu (D-33):** the standard App menu items (About, Hide, Hide Others, Show All, Quit) are supplied by Tauri and are not hand-built. ToolpathCraft adds Preferences only.
-- **Tool library manager (D-41):** designed in Section 8.6.1. It is a dialog with a list on the left and an editor on the right. A draft is in `Scrapbook/ui-tool-library-v1.svg`.
+- **Tool library manager (D-41):** designed in Section 8.6.1. It is a dialog with a list on the left and an editor on the right. A draft is in `Scrapbook/ui-tool-library-v1.svg` (local, not in the repository).
 
 **Revision notes (v4.8, UI design, owner direction 2026-12-12):**
-- **Section 8 rewritten to the draft layout (D-40).** The layout is in `Scrapbook/ui-main-window-v1.svg`. Regions: menu bar, document tab bar with model status, ribbon, browser tree (left), viewport (centre) with the playback bar, View Cube and operation card over the window. Design History was removed by D-47.
+- **Section 8 rewritten to the draft layout (D-40).** The layout is in `Scrapbook/ui-main-window-v1.svg` (local, not in the repository). Regions: menu bar, document tab bar with model status, ribbon, browser tree (left), viewport (centre) with the playback bar, View Cube and operation card over the window. Design History was removed by D-47.
 - The playback bar sits in the viewport column along the bottom edge.
 - Post settings are a dialog opened from the Post ribbon tab, not a docked drawer. *(v4.14: the original reason, that the right edge held the operation card, no longer applies since the card floats, D-43. A dialog is kept as the design.)*
 - Library managers open as dialogs. The title bar no longer holds App or Undo/Redo, which are in the menu bar.
@@ -138,7 +142,7 @@
 - Renumbered Section 14.
 
 **Revision notes (v3.3):**
-- Added Section 15, a parked tool-setup sync idea (OD-11), with a review of the three reference providers in `Scrapbook/`. Not scheduled. Nothing in S1–S4 depends on it.
+- Added Section 15, a parked tool-setup sync idea (OD-11), with a review of the three reference providers in `Scrapbook/` (local, not in the repository). Not scheduled. Nothing in S1–S4 depends on it.
 
 **Revision notes (v3.4):**
 - Rhai is the post engine for all controller flavours, from S1 (D-13). It is no longer tied to S4 or to 4th-axis work.
@@ -789,7 +793,7 @@ Checked against the local Centroid documentation in `~/Developer/CentroidDocumen
 * Managers edit user-folder data only. A project is unaffected until its snapshot is refreshed (Section 4.5).
 
 #### 8.6.1 Tool library manager (S1, D-41)
-Opens as a dialog (Section 8.6). Layout: a list on the left, the editor on the right. The draft is `Scrapbook/ui-tool-library-v1.svg`.
+Opens as a dialog (Section 8.6). Layout: a list on the left, the editor on the right. The draft is `Scrapbook/ui-tool-library-v1.svg` (local, not in the repository).
 
 * **List (left):** columns for T number, name, type, and diameter, sorted by T number. A filter box above the list matches name and type. Buttons below the list: New, Duplicate, Delete.
 * **Editor (right):** a tabbed panel docked to the right of the list. A header above the tabs always shows the selected tool's name, T number, and type, with the entry-units switch. The tabs:
@@ -808,7 +812,7 @@ Opens as a dialog (Section 8.6). Layout: a list on the left, the editor on the r
 * **Dialog:** geometry is persisted (Section 8.5).
 
 #### 8.6.2 Machine Profile Manager (S1, D-42)
-Opens as a dialog from the Library ribbon tab (Section 8.5) or the Post settings dialog (Section 8.2). Same look and feel as the TLM (Section 8.6.1): a list on the left, and a tabbed panel on the right. The header always shows the profile name, its id, and its dialect. The draft is `Scrapbook/ui-machine-profile-v1.svg`.
+Opens as a dialog from the Library ribbon tab (Section 8.5) or the Post settings dialog (Section 8.2). Same look and feel as the TLM (Section 8.6.1): a list on the left, and a tabbed panel on the right. The header always shows the profile name, its id, and its dialect. The draft is `Scrapbook/ui-machine-profile-v1.svg` (local, not in the repository).
 
 * **List (left):** profile name and id, sorted by name. A filter box above the list. Buttons below: New, Duplicate, Delete. Profile ids cannot leave `profiles/` (Section 11.3).
 * **Tabs (right, proposal for the owner to confirm):**
@@ -834,7 +838,7 @@ Opens as a dialog from the Library ribbon tab (Section 8.5) or the Post settings
 Design History, rollback markers, dirty-entry state, and a bottom history strip are not part of ToolpathCraft. The operations list is the ordered program. Undo/Redo is the session-only mechanism for reversing project edits (Section 8.7).
 
 ### 8.9 Window layout and viewport [S1; D-40]
-The layout is the draft in `Scrapbook/ui-main-window-v1.svg`. Its regions, top to bottom and left to right:
+The layout is the draft in `Scrapbook/ui-main-window-v1.svg` (local, not in the repository). Its regions, top to bottom and left to right:
 * **Menu bar:** the macOS system menu bar, or the in-window menu bar on Windows (Section 8.5).
 * **Document tab bar:** the document tab (file name) and the model status. The status reads "Model current". After a model update it names the number of invalid operations (Section 4.6).
 * **Ribbon:** the tabs and the active tab's groups (Section 8.5).
@@ -955,7 +959,7 @@ Every 3+1 program is dry-run on the machine (air cut, spindle off, or stock remo
 * **I1 — Fusion AP214:** `tpc/testdata/z_axis_stepper_mount_ap214.step` (Autodesk Translation Framework, ST-Developer). Reference: FreeCAD/OCCT, 1 solid, 37 faces, 271517.752121 mm³, bounds `-100/0/-60` to `100/12/60`, 46 circle edges.
 * **I2 — feature part:** built in FreeCAD and exported as AP214: 100 × 60 × 20 block, a pocket with a round island, a through hole, a blind hole, and four filleted corners. Reference: 95860.451169 mm³, 14 circle edges. Variants for F4 (Section 11.1): `i2_b_wall_moved`, `i2_c_body_moved`, `i2_d_shallower`. Not independent of OCCT as a writer.
 * **I3 — inch file:** a 2 × 1 × 0.5 in block with a 0.25 in hole, declared with `CONVERSION_BASED_UNIT('INCH')`. FreeCAD would not write inches, so the file is the FreeCAD mm export with coordinates scaled by 1/25.4 and the unit rewritten. FreeCAD/OCCT reads it as 50.8 × 25.4 × 12.7 mm, 15984.8649 mm³.
-* **AP242:** `Scrapbook/Z-Axis Motor Mount.step` (SolidCraft export), 65 faces, 137780.942798 mm³ (OCCT). Cone and cylinder faces.
+* **AP242:** `tpc/testdata/z_axis_motor_ap242.step` (Fusion export, copied from the local `Scrapbook/Z-Axis Motor_AP242.step`), 65 faces, 137780.942798 mm³ (OCCT). Cone and cylinder faces.
 * **M0 control:** `tpc/testdata/m0_block_ap214.step`, 48101.16 mm³ exact.
 
 **Checks, with results (monstertruck 0.4.3)**
@@ -1022,7 +1026,7 @@ Every 3+1 program is dry-run on the machine (air cut, spindle off, or stock remo
     * The mockup's JavaScript undo stack is replaced by the `tpc-core` command stack. Operation cards are generated from the parameter declarations (Section 8.4), not from the mockup's field table.
     * Order: (1) shell, layout, ribbon, icons and CSS; (2) viewport, View Cube and viewport bar on the real mesh IPC; (3) browser tree and `BrowserItem` on real operations; (4) operation card; (5) playback bar on the real toolpath IPC (`toolpathCodec.ts`); (6) tool library and machine profile managers; (7) undo/redo and Update model report.
     * The icons, CSS, `ViewCube.vue`, `ViewportBar.vue` and `BrowserItem.vue` are expected to carry over with little change. Playback timing in `playback.js` is reused with real block feeds.
-    * After the M1b exit, `Scrapbook/ui-mockup/` is archived or removed. The owner confirms which.
+    * After the M1b exit, the local `Scrapbook/ui-mockup/` (not in the repository) is archived or removed. The owner confirms which.
   * **M1b exit:** the UI drives F1 end to end: open a STEP, add contour, pocket and drill operations, edit them through cards, see the toolpaths, post, and the output matches the golden `.nc`. Undo/Redo and the Update model report work in the UI. The Windows build check (OD-7) is at the M1b exit.
 
 **M1.5 — MCP server (v4.0, Section 9.4)**
@@ -1056,7 +1060,7 @@ Every 3+1 program is dry-run on the machine (air cut, spindle off, or stock remo
 | **OD-16** | Workholding library scope: which fixture types it holds, and which fields it records for each | Open. To be decided at the start of S2 (Section 5.5, D-30). Location is fixed by D-22. |
 | **OD-17** | MCP server shape: separate server or part of the app, and which operations it exposes | Part of the app (D-28). The operation list is open and is decided when M1.5 starts (Section 9.4). |
 | **OD-20** | Stock structure for S3: how removed material carries between setups with different orientations | Open. To be decided at the start of S3 (Section 5.5). S1 and S2 use one top-down heightfield per setup. |
-| **OD-11** | Tool-setup sync with controller tool tables | Parked. Not scheduled. Evaluate after the S1 golden test. Samples in `Scrapbook/`; see Section 15. |
+| **OD-11** | Tool-setup sync with controller tool tables | Parked. Not scheduled. Evaluate after the S1 golden test. Samples in `Scrapbook/` (local, not in the repository); see Section 15. |
 
 ### 13.2 Answered (2026-12-11)
 
@@ -1186,7 +1190,7 @@ Sync the ToolpathCraft tool library with the tool table or tool library a contro
 
 Sync would be file exchange (export and import of the controller's table or a snapshot file). It is not a live controller connection, so it does not conflict with the Section 2.2 non-goal on direct controller communication. It does touch the non-goal on importing other CAM tool libraries (see question 5 in 15.4).
 
-### 15.2 Reference samples (`Scrapbook/`)
+### 15.2 Reference samples (local `Scrapbook/`, not in the repository)
 Three Rust fragments. None is compiled or wired in. All implement one trait with the same shape:
 * `provider_id() -> &str`
 * `pull_tools() -> Result<ToolLibraryDoc, ToolSyncError>`

@@ -9,6 +9,50 @@
 
 ---
 
+## Entry 37 — 2026-12-15
+
+**Summary:** Built the model update checks of spec 4.6 (D-26) in `tpc-core` and ran F4 (a) to (d) against `f1.tpc`, which now embeds a Fusion AP214 export of F1. Fixed the depth-check reading and the F4 (b) and (d) cases in the spec (v4.23, D-53), and committed the work as `c4ac1d9`.
+
+**Work completed**
+* `tpc-core/src/update.rs` (new): `check_model_update(project, old, new)` runs the 4.6 checks per operation and returns a report with the frame shift and each operation's failures and flags. Loop vertices must lie within 0.01 mm of a model edge, on the plane at `depthTop`. Drill points must lie within 0.01 mm, radially in X and Y, of a circle centre. The depth check uses `depthBottom`, or `zBottom` for a drill cycle. A model top below `depthTop` is a flag, not a failure. Retract must be at or above the stock top, within the tolerance. Eleven unit tests.
+* `tpc-core/tests/f4_model_update.rs` (new): F4 (a) to (d) on `f1.tpc`, plus a test that records the limit of check 2 (an outward wall move passes).
+* `tpc-geom/src/lib.rs`: `F1Fixture` builds the F4 cases from F1.md. `PocketWallMoved` moves the wall 2 mm inward. `PocketWallMovedOut` moves it outward and is used only for the limit test. `Shifted` moves the body 3 mm in +Y. `ShallowBottom` raises the bottom to Z −6. Also `distance_to_edges` and `circle_edges`. `Solid` and `DVec3` are re-exported for `tpc-core`.
+* `tpc/testdata/f1/f1.tpc`: `model/part.step` is now `f1-fusion.step`, the Fusion AP214 export of F1 (declared mm, one solid, volume 40758.83 mm³, the same as the F1 closed form). The source name is updated. The project JSON is unchanged.
+* `tpc/testdata/f1/f4/`: the three changed cases, `f4-b-pocket-wall-moved.step`, `f4-c-shifted.step` and `f4-d-shallow-bottom.step`. Case (a) is `f1-fusion.step` itself.
+* `Project Specification.md`: v4.23. Revision notes for the check 4 depth reading, the F4 (b) inward wall, and the F4 (d) wording. D-53 records the decisions. The "Not checked" paragraph in 4.6 now notes that an outward wall move can pass.
+
+**Results**
+* F4 (a): all four operations valid, frame shift 0.
+* F4 (b): OP01 invalid, on outline vertices 0 and 1 (the corners at X +15, 2 mm off the moved wall). OP02, OP03 and OP04 valid. Shift 0.
+* F4 (c): all four operations invalid. Shift 3.000.
+* F4 (d): OP03 and OP04 invalid on depth. OP01 and OP02 valid. Shift 14.000.
+* `cargo test --workspace`: tpc-core 76 unit and 5 F4 integration, tpc-geom 29, tpc-post 2, F1 golden 2. All pass.
+* Clippy: no warnings in the new code. One doc-list warning in the `F1Fixture` comment was fixed.
+
+**Decisions**
+* Check 4 depth reading (owner, D-53): `depthBottom` must not be below the new model's bottom, within 0.01 mm. The v4.22 wording was inverted. It failed F4 (a) because −4 is above the stock bottom at −20.
+* F4 (b) uses the inward move (owner, D-53). An outward move passes check 2, because the outline corners still lie on the longer pocket edges. This is the "not checked" limit in 4.6.
+* F4 (d) invalidates OP03 and OP04, not one operation (architect's call, v4.23). Both drills have depth −8, so the single-operation wording in 11.1 cannot be met without changing the F1 design.
+* Drill tolerance is radial in X and Y. A 0.009 mm offset on each axis is 0.0127 mm radially and fails. This is my reading of "in X and Y".
+* Only the identity WCS is supported. Any other WCS returns an error.
+* The frame shift is reported and does not invalidate an operation on its own.
+
+**Process**
+* `update.rs` and its tests were written in one step, so I did not see the tests fail first. To check they can fail, I loosened the loop tolerance to 0.5 mm. Two unit tests failed, and I restored the code.
+* A test in `update.rs` used the wrong block edge (x = 10 instead of 20). It was fixed before the first passing run.
+
+**Commits**
+* `edd7e7c`: `CLAUDE.md` licensing rewrite, with MPL-2.0 added to the allowed list. The commit also contains the owner's pre-existing rewrite and the removal of "Build Sources".
+* `c4ac1d9`: M1a model update checks and F4 fixtures.
+
+**Open items**
+* The owner's real F1 model (spec 11.1 F5). `f1-fusion.step` is a Fusion export of F1 built from F1.md, not the owner's part. Replace `f1.tpc`'s model when the owner's export arrives, and check it against F1's bounds.
+* The Fusion document holding the F1 body is unsaved, and the body is named `Body3`.
+* Not built: the STEP import that sets `sha256`, the Tauri command for `Update model…` (apply as one undo step), and the report UI.
+* Not decided: whether the owner overrides the F4 (d) reading. The spec notes the architect's call.
+* Uncommitted and not this work: the deletions of `Scrapbook/*.svg` and `*.svg.png`, and the untracked `README.md`, `TTD.md`, and the Scrapbook dialog notes and STEP files.
+* Assumed, not checked: the owner has no real projects in the old `project.tpc.json` form (spec 4.5).
+
 ## Entry 36 — 2026-12-15
 
 **Summary:** Built the `.tpc` project container (D-25) in `tpc-core`, with `project.json` and `model/part.step` in a zip, atomic saves, and a STEP check on load. Replaced the old `project.tpc.json` form in the repo with `f1.tpc`, which embeds a stand-in F1 part built from F1.md. Nothing else in the STEP import or the F4 fixtures is built yet.

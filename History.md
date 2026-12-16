@@ -9,6 +9,45 @@
 
 ---
 
+## Entry 44 — 2026-12-15
+
+**Summary:** Reviewed the day's code on request and fixed the first three findings: Update model no longer saves the user's other unsaved edits, an unsaved project can now be closed with an explicit discard, and the Update model apply is tied to the previewed file by a SHA-256. Spec v4.27 records the rules as D-56. The owner has not yet confirmed D-56. M1b has not started.
+
+**Review findings** (from reading `session.rs`, `update.rs`, `command.rs`, `project_commands.rs`; the tests were not re-run for the review, and `tpc-geom`, `import.rs`, `container.rs` and the frontend were not read)
+* Fixed: items 1 to 3 below.
+* Not fixed, awaiting the owner:
+  * `SetGeometry` clears `modelCheck` without re-checking, so an edited operation shows valid although it was not checked. This follows spec 4.5 and D-54.
+  * `d > TOLERANCE_MM` in `update.rs` lets a NaN distance pass. JSON cannot carry NaN, so it is not reachable from files.
+  * `summarize` derives `valid` from an empty `failedChecks` and ignores `modelCheck.valid`.
+  * The NaN checks rewritten in `tool.rs` and `offset.rs` have no direct test.
+* Repository: the mockup in `Scrapbook/ui-mockup/` has one copy and no backup is confirmed. Untracking did not remove the old `Scrapbook/` files from earlier commits. Whether the repository has a remote is not known.
+
+**Work completed**
+1. `Session::apply_model_update` is refused when the project has a file and unsaved edits. The apply saves the container, which would also write those edits. A project with no file yet is not refused.
+2. New `close_project(discard)` command and `close_in`. Unsaved edits are refused unless `discard` is true. A clean project, or none open, closes without error. A fresh import is dirty, so this is the way to drop it.
+3. `preview_update` returns `sha256` of the bytes it checked. `update_model` takes `expected_sha256` and refuses a file that changed since the preview. Before this, the two commands read the path separately.
+* Tests: one session test and four project-command tests. The session test failed by behaviour first. The project-command tests failed to compile first. The SHA comparison was not mutation-checked.
+* `Project Specification.md` v4.27: rules in Section 4.6, a revision note, and D-56.
+
+**Decisions**
+* D-56 holds the architect's choices (refuse while dirty, SHA-tied apply, explicit discard). The owner has not confirmed them.
+
+**Checks**
+* `cargo test --workspace`: tpc-core 112 unit, 5 F4 and 2 F5 integration; tpc-app 14; tpc-geom 30; tpc-post 2; F1 golden 2. All pass.
+* `cargo clippy --workspace --all-targets`: zero warnings.
+* `cargo fmt --check` flags `main.rs` near line 101. That code predates this work and was not changed.
+
+**Commits**
+* `eb69a51`: the three fixes, their tests, and spec v4.27.
+
+**Open items**
+* Owner: confirm or change D-56.
+* Owner: the four unfixed review findings above, the mockup backup, and whether to rewrite history.
+* M1b (the UI port) has not started. The UI must pass the preview's `sha256` to `update_model` and use `close_project`.
+* Carried from Entry 42: no frontend calls to the Tauri commands, no viewport re-picking, no native file dialogs, no undo entry for Save As, and the import's user-folder profile lookup is not tested.
+
+---
+
 ## Entry 43 — 2026-12-15
 
 **Summary:** Took `Scrapbook/` out of the repository and recorded that in the spec as v4.26. The folder is git-ignored and no longer tracked, and its 2,139 files stay on disk on the owner's Mac. The UI mockup in `Scrapbook/ui-mockup/` is still the source for the M1b port. M1b has not started.

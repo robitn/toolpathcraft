@@ -9,6 +9,52 @@
 
 ---
 
+## Entry 38 — 2026-12-15
+
+**Summary:** Built the M1a engine pieces after the model update checks: the Update model apply as one undo step, a project session with Open, Save and Save As, and starting a project from a STEP file. Added the Fusion AP242 Motor Mount fixture, and recorded the invalid-operation state in the spec (v4.24, D-54). Nothing in the Tauri app is wired to these yet.
+
+**Work completed**
+* `tpc-core/src/command.rs`: the command stack now edits a `Document` (the project plus its embedded STEP bytes), so undo covers the model as well as the operations. The six existing commands moved across unchanged, and their 12 tests pass.
+* `tpc-core/src/command.rs`: `ApplyModelUpdate` runs the 4.6 checks against the document's current model and the stored coordinates. On apply it replaces `model/part.step`, sets `source.sha256`, and sets or clears each operation's `modelCheck`. It refuses an unreadable STEP with nothing changed. Undo restores the step, the source and every `modelCheck`. Seven tests.
+* `tpc-core/src/project.rs`: `Operation.model_check` (`ModelCheck`, spec 4.5) round-trips through the container. The failed-check messages are stored, not the flags. `save_project` refuses a project whose `schemaVersion` is newer than this build, and refuses to overwrite an existing container whose `project.json` is newer. Before this, Save As could overwrite a newer file.
+* `tpc-core/src/session.rs` (new): `Session` holds the document, its file path, the undo stack and a dirty flag. `open` starts clean and refuses a newer schema. `new_unsaved` is for a project with no file yet. `save` refuses without a file. `save_as` moves the path only on success. `apply_model_update` applies the update and saves when there is a file. Eleven tests.
+* `tpc-core/src/import.rs` (new): `new_project_from_step` makes an unsaved project from STEP bytes, with `source.sha256` set. It has one setup, `S1` "Top", at the identity WCS, and the stock box equal to the model's bounding box. `stock_from_bounds` refuses a model with no extent on any axis. Six tests.
+* `tpc-core/src/container.rs`: `sha256_hex` moved here from `command.rs`, so the import and Update model share it.
+* `tpc-geom`: the Fusion AP242 Motor Mount, copied from `Scrapbook/` to `testdata/z_axis_motor_ap242.step`. The test checks the AP242 header, one body, declared mm, volume 137780.94 mm³ to 0.01, size 92 × 24 × 92 mm, and tessellation. The expected values come from an earlier read with the same reader, so this is a regression check, not an independent one.
+* `Project Specification.md`: v4.24. Section 4.5 adds the optional `modelCheck` key, and section 4.6 points to it. D-54 records the decision. It was written as the architect's recommendation, which the owner accepted.
+* `.gitignore`: `TTD.md` replaces `WishList.md` in the ignore list. `WishList.md` is no longer ignored.
+* `README.md`: added to the repository.
+
+**Decisions**
+* The STEP import's setup, stock and WCS are my defaults. The spec does not define them. The stock box has no allowance, and the setup is named "Top" with `G54`.
+* Apply does not write a file by itself. The session saves when the project has a path, and reports "update applied but not saved" if the write fails. The update stays applied and the project stays dirty.
+* The newer-version guard is in `save_project`, so every save path gets it, not only Save As.
+
+**Checks**
+* `cargo test --workspace`: tpc-core 100 unit and 5 F4 integration, tpc-geom 30, tpc-post 2, F1 golden 2. All pass.
+* Clippy: no warnings in the files changed in this entry.
+* Process: the Apply and import tests were written first and failed to compile before the implementation. The `update.rs` and `session.rs` tests were written in the same step as their code. Two session tests failed on the missing newer-version guard, which was then added. The rest passed on the first run. `update.rs` was checked by a mutation (loop tolerance loosened to 0.5 mm, which two tests caught).
+
+**Commits**
+* `05919bd`: the Motor AP242 fixture and its test.
+* `afe4e33`: `.gitignore`.
+* `4c5b4a1`: `README.md`.
+* `12b8726`: spec v4.24.
+* `ab827a7`: the Apply command.
+* `07f31e8`: the session and the newer-version guard.
+* `cfcde42`: the STEP import.
+
+**Open items**
+* Not built: the Tauri commands for open, save, Save As, the STEP import and Update model. The session belongs in Tauri's managed state.
+* Not built: the user-folder lookup for the machine profile. The import takes the profile from its caller.
+* Not built: the preview report for Update model. Spec 4.6 says the report is shown before Apply.
+* Not built: clearing `modelCheck` when an operation's geometry is re-picked. No geometry-edit command exists yet.
+* Not built: an undo entry for Save As, which is not a command.
+* Not decided: the import's setup, stock and WCS defaults. The spec is silent. Owner to confirm, and the spec may need a rule.
+* F5, the owner's own F1 export, is still needed for the M1a gate (spec 11.1).
+* Uncommitted and not this work: the deletions of `Scrapbook/*.svg` and `*.svg.png`, and the untracked Scrapbook dialog notes and STEP files.
+* Assumed, not checked: the owner has no real projects in the old `project.tpc.json` form (spec 4.5).
+
 ## Entry 37 — 2026-12-15
 
 **Summary:** Built the model update checks of spec 4.6 (D-26) in `tpc-core` and ran F4 (a) to (d) against `f1.tpc`, which now embeds a Fusion AP214 export of F1. Fixed the depth-check reading and the F4 (b) and (d) cases in the spec (v4.23, D-53), and committed the work as `c4ac1d9`.

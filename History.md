@@ -9,6 +9,40 @@
 
 ---
 
+## Entry 21 — 2026-12-13
+
+**Summary:** truck (`truck-stepio`, `truck-meshalgo`, `truck-modeling`) was run against the M0 STEP fixture as a second OD-19 candidate, and a fork to fix its `SameVertex` limit was assessed. truck passed on the fixture, with one limit on closed circular edges. No product code was changed.
+
+**Decisions**
+* The test crate in `/tmp/truck-eval` is deleted (owner confirmed).
+* D-14 stays. Both candidates are to be tested on an independent AP214 part and a part with holes and fillets before OD-19 is decided.
+
+**Verified (run, M0 fixture only)**
+* Parse in 4 ms: 1 shell, 9 faces, 18 edges, 12 vertices. Lines exact. The four circles decode from their transform matrices to the right centres and radii. 380 triangles in 1.3 ms at tolerance 0.01. Bounds correct. Mesh volume 48101.77 mm³ against 48101.16 exact.
+* Clean release build 39 s, 332 MB `target`, 109 crates, all permissive.
+* `Shell::extract` fails with `SameVertex` on the closed circles. The cause is in `truck-topology` 0.6.0: `Edge::try_new` refuses an edge whose front and back vertex are equal (`edge.rs`, read in the local registry source).
+* `truck-meshalgo` 0.4.0 has a separate tessellation for `CompressedShell` (`cshell_tessellation`), which is the path that worked.
+
+**Fork assessment (reasoning, not tested)**
+* Apache-2.0 allows a fork, and a Git dependency is allowed by `CLAUDE.md`.
+* The `SameVertex` rule is a topology invariant of the whole crate, so removing it would touch the topology, modeling, and tessellation code. A fork is not needed for ToolpathCraft's read, edge query, and mesh needs, because the compressed path already avoids it.
+* A fork would only matter if Shell-level operations were wanted. They are not in the spec.
+* The cost of a fork is maintaining a kernel that has had no release since September 2024.
+* Not checked: whether `cshell_tessellation` meshes every face on harder parts. Its result is an `Option` per face, so a face can come back empty.
+
+**Changed**
+* `Project Specification.md`: OD-19 records the truck result. The version stays v4.14.
+* `History.md`: this entry.
+
+**Not verified**
+* An independent AP214 file, a larger part, units other than mm, and Windows, for both candidates.
+
+**Open**
+* OD-19 test on an independent AP214 part and a part with holes and fillets, for both candidates.
+* Nothing from this entry is committed. `Scrapbook/ui-mockup/` is still untracked.
+
+---
+
 ## Entry 20 — 2026-12-13
 
 **Summary:** SolidCore (tangency-labs) was run against the M0 STEP fixture as the first test for OD-19. It passed on that fixture, but the test is not independent and several checks remain. The scratch folder used for the test was deleted. No product code was changed.

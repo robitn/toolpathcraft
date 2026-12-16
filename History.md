@@ -9,6 +9,86 @@
 
 ---
 
+## Entry 17 — 2026-12-12
+
+**Summary:** The operation card floats, which changes the right-docked placement in D-40. While the card is open, the viewport stays usable (orbit, pan, zoom, View Cube, and geometry picks), and the browser tree and Design History are locked. No code was changed.
+
+**Decisions**
+* Operation card floats, movable, position saved. OK commits and closes; Cancel discards and closes (D-43).
+* While open: viewport orbit, pan, zoom, View Cube, and picks work. Browser tree and Design History are locked. Undo and Redo are disabled.
+* Picks are not in the owner's list. They are included because the Geometry tab needs them (D-8).
+
+**Changed**
+* `Project Specification.md` v4.12: Sections 3, 8.2, 8.4, 8.5, 8.9, D-40 note, D-43 added.
+* `Scrapbook/ui-floating-card-v1.svg` and its PNG preview.
+
+**Open**
+* Architect's calls to confirm: View Cube position (viewport top-right), which commands stay enabled while the card is open, and the picks inclusion.
+* Owner review.
+* Not committed.
+
+---
+
+## Entry 16 — 2026-12-12
+
+**Summary:** The Machine Profile Manager (MPM) is designed with the same look and feel as the TLM. Its tabs are a proposal for the owner to confirm. The machine profile table gains `native_units` and loses the R arc option. No code was changed.
+
+**Decisions**
+* MPM (D-42, owner review pending): dialog, list left, tabbed panel right. Proposed tabs: Controller, Travel, Spindle, Rotary (greyed in S1), Margins, Strategies.
+* `arc_format` is IJK only (D-29). `native_units` is added to the profile, as Section 7.3 requires.
+
+**Changed**
+* `Project Specification.md` v4.11: Section 7.2 table, Section 8.6.2 (new), D-42 added.
+* `Scrapbook/ui-machine-profile-v1.svg` and its PNG preview.
+
+**Open**
+* Owner to confirm the MPM tab grouping and the Rotary tab in S1.
+* Owner to define the TLM tabs (after a day's thought, per the owner).
+* Not committed.
+
+---
+
+## Entry 15 — 2026-12-12
+
+**Summary:** Two UI corrections and the tool library manager design. The App menu no longer lists the standard items by hand, because Tauri supplies them. The tool library manager (TLM) is a dialog with a list and a tabbed right-hand editor. No code was changed.
+
+**Decisions**
+* App menu: Tauri supplies About, Hide, Hide Others, Show All, and Quit. ToolpathCraft adds Preferences (Section 8.5, D-33).
+* Tool library manager (TLM, D-41, owner review pending): dialog, list left and tabbed editor right. The header always shows the tool. Tabs: Cutter and Holder, plus Speeds (fields TBD by the owner), with further tabs TBD. Checks run on Save. Changes are not project edits and are not undoable.
+
+**Changed**
+* `Project Specification.md` v4.9 and v4.10: Section 8.5 App menu line, Section 8.6.1 (new, tabbed editor), D-41 added.
+* `Scrapbook/ui-tool-library-v1.svg` (superseded by v2) and `Scrapbook/ui-tool-library-v2.svg`, each with a PNG preview.
+
+**Open**
+* Architect's calls to confirm: the unsaved-edits prompt, Duplicate naming ("<name> (copy)"), and the Delete confirmation wording.
+* Owner to define the Speeds fields and the remaining tabs.
+* Owner review of D-41 and the mockup.
+* Not committed.
+
+---
+
+## Entry 14 — 2026-12-12
+
+**Summary:** UI design, first pass. The owner chose a main-window layout and Section 8 of the spec now describes it. The operation card commits on OK, and the Design History strip spans the bottom of the window. No code was changed.
+
+**Decisions**
+* Operation card: edits are staged and commit on OK as one undo step. Cancel discards them (D-39). Set as default and Restore factory act at once on `userDefaults`.
+* macOS system menu bar: App, File, Edit, Window, Help (D-33).
+* Layout (D-40, owner review pending): document tab bar with model status, ribbon with per-operation tabs, browser tree left, viewport centre with the playback bar, View Cube and operation card right, Design History strip bottom.
+* Post settings are a dialog from the Post tab, not a docked drawer. Library managers are dialogs.
+
+**Changed**
+* `Project Specification.md` v4.7 and v4.8. Section 8 rewritten (8.2, 8.4, 8.5, 8.6, 8.7 wording, new 8.9). Section 3 title bar line. D-39 and D-40 added.
+* `Scrapbook/ui-main-window-v1.svg` and its PNG preview: the draft layout, with OK and Cancel.
+
+**Open**
+* Architect's calls to confirm: ribbon contents, View Cube behaviour, Set as default and Restore factory acting at once, and the Windows App-menu mapping.
+* Owner review of the layout (D-40). The Windows variant is not drawn.
+* Not committed.
+
+---
+
 ## Entry 13 — 2026-12-12
 
 **Summary:** Spec v4.1 and v4.2 take the owner's review of v4.0 and split the edit history into Undo/Redo and Design History (v4.3). Arcs are emitted as I/J/K with no split, so full circles are one command. Library managers, `userDefaults`, window and dialog persistence, the menu bar and ribbon, and the edit-history timeline are added. No code was changed.
@@ -32,7 +112,7 @@
 
 **Changed**
 * `Project Specification.md` v4.1 through v4.6 in the same session (v4.4 material-removal display, v4.5 left browser tree, v4.6 two Operations views) (Undo/Redo and Design History split, macOS system menu, Windows in-window menu): header, revision note, Sections 2.1, 3, 4.2, 4.3, 4.4, 5.2, 5.5, 6.1, 7.1, 7.2, 7.3, 8.4, 8.5, 8.6, 8.7, 9.1, 11.1, 11.3, 12, 13, and the arc notes in 14.4.
-* Decisions D-5 (superseded for the emitter), D-6 (superseded by D-36), D-22 (presets renamed), D-32 (superseded by D-34 and D-35), D-29 to D-38 added. OD-16 re-timed. OD-18 added.
+* Decisions D-5 (superseded for the emitter), D-6 (superseded by D-36), D-22 (presets renamed), D-32 (superseded by D-34 and D-35), D-29 to D-39 added. OD-16 re-timed. OD-18 added.
 
 **Not changed**
 * No Rust or Vue code. The arc emitter still splits (`tpc-post`), and `presets/`-based code still exists. Both must change in M1.

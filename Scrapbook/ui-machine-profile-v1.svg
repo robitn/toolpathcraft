@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 640">
+<style>
+.b{fill:#e5e9f0;font:13px Helvetica,Arial,sans-serif}
+.s{fill:#d8dee9;font:12px Helvetica,Arial,sans-serif}
+.m{fill:#9aa5b8;font:12px Helvetica,Arial,sans-serif}
+.h{fill:#eceff4;font:600 14px Helvetica,Arial,sans-serif}
+.g{fill:#eceff4;font:600 12px Helvetica,Arial,sans-serif}
+.mono{fill:#e5e9f0;font:13px Menlo,Consolas,monospace}
+.tool{fill:#88c0d0;font:600 12px Menlo,Consolas,monospace}
+.ok{fill:#a3be8c;font:600 12px Helvetica,Arial,sans-serif}
+.tbd{fill:#ebcb8b;font:italic 12px Helvetica,Arial,sans-serif}
+.btn{fill:#e5e9f0;font:13px Helvetica,Arial,sans-serif}
+</style>
+<rect x="0" y="0" width="1000" height="640" rx="0" fill="#1d2129"/>
+<rect x="60" y="30" width="880" height="580" rx="8" fill="#2e3440" stroke="#4c566a"/>
+<rect x="60" y="30" width="880" height="36" rx="8" fill="#3b4252"/>
+<text x="76" y="54" class="h" text-anchor="start">Machine Profile Manager (MPM)</text>
+<text x="922" y="54" class="b" text-anchor="end">✕</text>
+<rect x="76" y="80" width="320" height="490" rx="6" fill="#242933" stroke="#4c566a"/>
+<rect x="86" y="90" width="300" height="26" rx="4" fill="#1d2129" stroke="#4c566a"/>
+<text x="96" y="108" class="m" text-anchor="start">Filter…</text>
+<text x="92" y="134" class="g" text-anchor="start">Name</text>
+<text x="300" y="134" class="g" text-anchor="start">Dialect</text>
+<line x1="86" y1="140" x2="386" y2="140" stroke="#4c566a" stroke-width="1"/>
+<rect x="82" y="146" width="308" height="40" rx="3" fill="#4c566a"/>
+<text x="92" y="162" class="b" text-anchor="start">Centroid CNC12 (mill)</text>
+<text x="92" y="178" class="m" text-anchor="start">centroid-cnc12</text>
+<text x="300" y="170" class="m" text-anchor="start">centroid.rhai</text>
+<text x="92" y="214" class="m" text-anchor="start">Seeded on first run. Existing files are never</text>
+<text x="92" y="230" class="m" text-anchor="start">overwritten (Section 9.1).</text>
+<rect x="86" y="520" width="92" height="28" rx="4" fill="#3b4252" stroke="#4c566a"/>
+<text x="132" y="539" class="btn" text-anchor="middle">New</text>
+<rect x="186" y="520" width="110" height="28" rx="4" fill="#3b4252" stroke="#4c566a"/>
+<text x="241" y="539" class="btn" text-anchor="middle">Duplicate</text>
+<rect x="304" y="520" width="82" height="28" rx="4" fill="#3b4252" stroke="#4c566a"/>
+<text x="345" y="539" class="btn" text-anchor="middle">Delete</text>
+<rect x="412" y="80" width="512" height="490" rx="6" fill="#242933" stroke="#4c566a"/>
+<text x="428" y="108" class="h" text-anchor="start">Centroid CNC12 (mill)</text>
+<text x="428" y="126" class="ok" text-anchor="start">centroid-cnc12 · centroid.rhai · Saved</text>
+<line x1="428" y1="140" x2="908" y2="140" stroke="#4c566a" stroke-width="1"/>
+<rect x="428" y="148" width="90" height="26" rx="4" fill="#4c566a"/>
+<text x="438" y="166" class="g" text-anchor="start">Controller</text>
+<rect x="516" y="148" width="62" height="26" rx="4" fill="#3b4252" stroke="#4c566a"/>
+<text x="526" y="166" class="m" text-anchor="start">Travel</text>
+<rect x="582" y="148" width="69" height="26" rx="4" fill="#3b4252" stroke="#4c566a"/>
+<text x="592" y="166" class="m" text-anchor="start">Spindle</text>
+<rect x="652" y="148" width="62" height="26" rx="4" fill="#3b4252" stroke="#4c566a"/>
+<text x="662" y="166" class="m" text-anchor="start">Rotary</text>
+<text x="718" y="166" class="m" text-anchor="start">S3</text>
+<rect x="718" y="148" width="69" height="26" rx="4" fill="#3b4252" stroke="#4c566a"/>
+<text x="728" y="166" class="m" text-anchor="start">Margins</text>
+<rect x="792" y="148" width="90" height="26" rx="4" fill="#3b4252" stroke="#4c566a"/>
+<text x="802" y="166" class="m" text-anchor="start">Strategies</text>
+<line x1="428" y1="176" x2="908" y2="176" stroke="#4c566a" stroke-width="1"/>
+<text x="428" y="196" class="s" text-anchor="start">Dialect</text>
+<rect x="428" y="202" width="200" height="26" rx="4" fill="#3b4252" stroke="#4c566a"/>
+<text x="436" y="219" class="mono" text-anchor="start">centroid.rhai  ▾</text>
+<text x="644" y="196" class="s" text-anchor="start">Native units</text>
+<rect x="644" y="202" width="120" height="26" rx="4" fill="#1d2129" stroke="#4c566a"/>
+<rect x="646" y="204" width="58" height="22" rx="3" fill="#4c566a"/>
+<text x="675" y="220" class="g" text-anchor="middle">mm</text>
+<text x="744" y="220" class="m" text-anchor="middle">in</text>
+<text x="428" y="252" class="s" text-anchor="start">G0 interpolation</text>
+<rect x="428" y="258" width="200" height="26" rx="4" fill="#3b4252" stroke="#4c566a"/>
+<text x="436" y="275" class="mono" text-anchor="start">per_axis  ▾</text>
+<text x="644" y="252" class="s" text-anchor="start">Retract style</text>
+<rect x="644" y="258" width="264" height="26" rx="4" fill="#3b4252" stroke="#4c566a"/>
+<text x="652" y="275" class="mono" text-anchor="start">G53_G0_Z0  ▾</text>
+<text x="428" y="308" class="s" text-anchor="start">Arc format</text>
+<rect x="428" y="314" width="200" height="26" rx="4" fill="#2e3440" stroke="#343b48"/>
+<text x="436" y="331" class="m" text-anchor="start">IJK</text>
+<text x="644" y="308" class="m" text-anchor="start">Arc format is IJK only.</text>
+<text x="644" y="324" class="m" text-anchor="start">The R form is not emitted (D-29).</text>
+<text x="428" y="380" class="m" text-anchor="start">Used in this project: this project (snapshot, Section 4.5)</text>
+<text x="428" y="398" class="m" text-anchor="start">Changes here apply to other projects only when they refresh.</text>
+<text x="428" y="430" class="tbd" text-anchor="start">Tab groups are a proposal for the owner to confirm.</text>
+<rect x="724" y="582" width="96" height="30" rx="4" fill="#88c0d0"/>
+<text x="772" y="602" class="btn" text-anchor="middle">Save</text>
+<rect x="826" y="582" width="98" height="30" rx="4" fill="#3b4252" stroke="#4c566a"/>
+<text x="875" y="602" class="btn" text-anchor="middle">Close</text>
+<text x="76" y="602" class="m" text-anchor="start">Save writes the profile file. Changes are not project edits and are not undoable.</text>
+</svg>

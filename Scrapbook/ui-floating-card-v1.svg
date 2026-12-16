@@ -1,0 +1,201 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 800">
+<defs><filter id="sh" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="6" stdDeviation="8" flood-color="#000" flood-opacity="0.45"/></filter></defs>
+<style>
+.b{fill:#e5e9f0;font:13px Helvetica,Arial,sans-serif}
+.s{fill:#d8dee9;font:12px Helvetica,Arial,sans-serif}
+.m{fill:#9aa5b8;font:12px Helvetica,Arial,sans-serif}
+.h{fill:#eceff4;font:600 13px Helvetica,Arial,sans-serif}
+.mono{fill:#e5e9f0;font:12px Menlo,Consolas,monospace}
+.tool{fill:#88c0d0;font:600 12px Menlo,Consolas,monospace}
+.ok{fill:#a3be8c;font:600 12px Helvetica,Arial,sans-serif}
+.warn{fill:#ebcb8b;font:600 12px Helvetica,Arial,sans-serif}
+.sysb{fill:#1d2129;font:600 13px Helvetica,Arial,sans-serif}
+.sysm{fill:#2e3440;font:13px Helvetica,Arial,sans-serif}
+.lock{fill:#ebcb8b;font:600 12px Helvetica,Arial,sans-serif}
+.dro{fill:#eceff4;font:600 13px Menlo,Consolas,monospace}
+</style>
+<rect x="0" y="0" width="1280" height="800" rx="0" fill="#2e3440" fill-opacity="1" />
+<rect x="0" y="0" width="1280" height="24" rx="0" fill="#d8dee9" fill-opacity="1" />
+<text x="12" y="17" class="sysb" text-anchor="start">ToolpathCraft</text>
+<text x="130" y="17" class="sysm">File</text>
+<text x="176" y="17" class="sysm">Edit</text>
+<text x="222" y="17" class="sysm">Window</text>
+<text x="284" y="17" class="sysm">Help</text>
+<rect x="0" y="24" width="1280" height="32" rx="0" fill="#3b4252" fill-opacity="1" />
+<rect x="8" y="28" width="170" height="28" rx="4" fill="#2e3440" fill-opacity="1" />
+<text x="22" y="47" class="h" text-anchor="start">bracket.tpc</text>
+<text x="1266" y="47" class="ok" text-anchor="end">Model: current  ·  marker on OP04</text>
+<rect x="0" y="56" width="1280" height="68" rx="0" fill="#2e3440" fill-opacity="1" />
+<line x1="0" y1="124" x2="1280" y2="124" stroke="#4c566a" stroke-width="1"/>
+<text x="12" y="74" class="s" text-anchor="start">Setup</text>
+<text x="92" y="74" class="s" text-anchor="start">Contour</text>
+<rect x="164" y="58" width="66" height="22" rx="3" fill="#4c566a" fill-opacity="1" />
+<text x="172" y="74" class="h" text-anchor="start">Pocket</text>
+<text x="252" y="74" class="s" text-anchor="start">Drill</text>
+<text x="318" y="74" class="s" text-anchor="start">Post</text>
+<text x="380" y="74" class="s" text-anchor="start">View</text>
+<text x="446" y="74" class="s" text-anchor="start">Library</text>
+<rect x="172" y="86" width="128" height="30" rx="4" fill="#3b4252" fill-opacity="1" stroke="#4c566a" />
+<text x="180" y="106" class="s" text-anchor="start">Contour-parallel</text>
+<rect x="308" y="86" width="51" height="30" rx="4" fill="#3b4252" fill-opacity="1" stroke="#4c566a" />
+<text x="316" y="106" class="s" text-anchor="start">Stock</text>
+<rect x="367" y="86" width="44" height="30" rx="4" fill="#3b4252" fill-opacity="1" stroke="#4c566a" />
+<text x="375" y="106" class="s" text-anchor="start">Tool</text>
+<rect x="0" y="125" width="250" height="627" rx="0" fill="#242933" fill-opacity="1" />
+<line x1="250" y1="125" x2="250" y2="752" stroke="#4c566a" stroke-width="1"/>
+<text x="14" y="146" class="h" text-anchor="start">Browser</text>
+<text x="14" y="172" class="b" text-anchor="start">▸  Setups</text>
+<text x="14" y="194" class="b" text-anchor="start">▸  Stock</text>
+<text x="14" y="216" class="b" text-anchor="start">▾  Operations</text>
+<rect x="132" y="202" width="108" height="22" rx="4" fill="#1d2129" fill-opacity="1" stroke="#4c566a" />
+<text x="160" y="217" class="s" text-anchor="middle">Sequence</text>
+<text x="214" y="217" class="m" text-anchor="middle">By tool</text>
+<text x="18" y="244" class="mono" text-anchor="start">OP01</text>
+<text x="70" y="244" class="b" text-anchor="start">Pocket 1</text>
+<text x="214" y="244" class="tool" text-anchor="start">T3</text>
+<rect x="6" y="252" width="238" height="22" rx="3" fill="#3b4252" fill-opacity="1" />
+<text x="18" y="268" class="mono" text-anchor="start">OP02</text>
+<text x="70" y="268" class="b" text-anchor="start">Contour</text>
+<text x="214" y="268" class="tool" text-anchor="start">T3</text>
+<text x="18" y="292" class="mono" text-anchor="start">OP03</text>
+<text x="70" y="292" class="b" text-anchor="start">Drill G81</text>
+<text x="214" y="292" class="tool" text-anchor="start">T2</text>
+<text x="18" y="316" class="mono" text-anchor="start">OP04</text>
+<text x="70" y="316" class="b" text-anchor="start">Drill G83</text>
+<text x="214" y="316" class="tool" text-anchor="start">T2</text>
+<line x1="14" y1="330" x2="236" y2="330" stroke="#ebcb8b" stroke-width="1.5" stroke-dasharray="4 3"/>
+<text x="14" y="344" class="warn" text-anchor="start">marker: last active operation</text>
+<text x="18" y="364" class="mono" text-anchor="start">OP05</text>
+<text x="70" y="364" class="m" text-anchor="start">Pocket 2</text>
+<text x="14" y="394" class="b" text-anchor="start">▸  Tool Library</text>
+<rect x="0" y="125" width="250" height="627" rx="0" fill="#2e3440" fill-opacity="0.55" />
+<rect x="16" y="380" width="218" height="52" rx="6" fill="#242933" fill-opacity="1" stroke="#ebcb8b" />
+<text x="125" y="402" class="lock" text-anchor="middle">Locked while editing OP02</text>
+<text x="125" y="420" class="m" text-anchor="middle">Finish or cancel the card to unlock.</text>
+<rect x="251" y="125" width="1029" height="595" rx="0" fill="#1d2129" fill-opacity="1" />
+<line x1="260" y1="125" x2="260" y2="720" stroke="#242933" stroke-width="1"/>
+<line x1="300" y1="125" x2="300" y2="720" stroke="#242933" stroke-width="1"/>
+<line x1="340" y1="125" x2="340" y2="720" stroke="#242933" stroke-width="1"/>
+<line x1="380" y1="125" x2="380" y2="720" stroke="#242933" stroke-width="1"/>
+<line x1="420" y1="125" x2="420" y2="720" stroke="#242933" stroke-width="1"/>
+<line x1="460" y1="125" x2="460" y2="720" stroke="#242933" stroke-width="1"/>
+<line x1="500" y1="125" x2="500" y2="720" stroke="#242933" stroke-width="1"/>
+<line x1="540" y1="125" x2="540" y2="720" stroke="#242933" stroke-width="1"/>
+<line x1="580" y1="125" x2="580" y2="720" stroke="#242933" stroke-width="1"/>
+<line x1="620" y1="125" x2="620" y2="720" stroke="#242933" stroke-width="1"/>
+<line x1="660" y1="125" x2="660" y2="720" stroke="#242933" stroke-width="1"/>
+<line x1="700" y1="125" x2="700" y2="720" stroke="#242933" stroke-width="1"/>
+<line x1="740" y1="125" x2="740" y2="720" stroke="#242933" stroke-width="1"/>
+<line x1="780" y1="125" x2="780" y2="720" stroke="#242933" stroke-width="1"/>
+<line x1="820" y1="125" x2="820" y2="720" stroke="#242933" stroke-width="1"/>
+<line x1="860" y1="125" x2="860" y2="720" stroke="#242933" stroke-width="1"/>
+<line x1="900" y1="125" x2="900" y2="720" stroke="#242933" stroke-width="1"/>
+<line x1="940" y1="125" x2="940" y2="720" stroke="#242933" stroke-width="1"/>
+<line x1="980" y1="125" x2="980" y2="720" stroke="#242933" stroke-width="1"/>
+<line x1="1020" y1="125" x2="1020" y2="720" stroke="#242933" stroke-width="1"/>
+<line x1="1060" y1="125" x2="1060" y2="720" stroke="#242933" stroke-width="1"/>
+<line x1="1100" y1="125" x2="1100" y2="720" stroke="#242933" stroke-width="1"/>
+<line x1="1140" y1="125" x2="1140" y2="720" stroke="#242933" stroke-width="1"/>
+<line x1="1180" y1="125" x2="1180" y2="720" stroke="#242933" stroke-width="1"/>
+<line x1="1220" y1="125" x2="1220" y2="720" stroke="#242933" stroke-width="1"/>
+<line x1="1260" y1="125" x2="1260" y2="720" stroke="#242933" stroke-width="1"/>
+<line x1="251" y1="125" x2="1280" y2="125" stroke="#242933" stroke-width="1"/>
+<line x1="251" y1="165" x2="1280" y2="165" stroke="#242933" stroke-width="1"/>
+<line x1="251" y1="205" x2="1280" y2="205" stroke="#242933" stroke-width="1"/>
+<line x1="251" y1="245" x2="1280" y2="245" stroke="#242933" stroke-width="1"/>
+<line x1="251" y1="285" x2="1280" y2="285" stroke="#242933" stroke-width="1"/>
+<line x1="251" y1="325" x2="1280" y2="325" stroke="#242933" stroke-width="1"/>
+<line x1="251" y1="365" x2="1280" y2="365" stroke="#242933" stroke-width="1"/>
+<line x1="251" y1="405" x2="1280" y2="405" stroke="#242933" stroke-width="1"/>
+<line x1="251" y1="445" x2="1280" y2="445" stroke="#242933" stroke-width="1"/>
+<line x1="251" y1="485" x2="1280" y2="485" stroke="#242933" stroke-width="1"/>
+<line x1="251" y1="525" x2="1280" y2="525" stroke="#242933" stroke-width="1"/>
+<line x1="251" y1="565" x2="1280" y2="565" stroke="#242933" stroke-width="1"/>
+<line x1="251" y1="605" x2="1280" y2="605" stroke="#242933" stroke-width="1"/>
+<line x1="251" y1="645" x2="1280" y2="645" stroke="#242933" stroke-width="1"/>
+<line x1="251" y1="685" x2="1280" y2="685" stroke="#242933" stroke-width="1"/>
+<polygon points="330,330 550,330 620,385 400,385" fill="#4c566a" fill-opacity="0.55" stroke="#88c0d0" stroke-width="1"/>
+<polygon points="400,385 620,385 620,470 400,470" fill="#3b4252" fill-opacity="0.7" stroke="#88c0d0" stroke-width="1"/>
+<polygon points="550,330 620,385 620,470 550,415" fill="#2e3440" fill-opacity="0.7" stroke="#88c0d0" stroke-width="1"/>
+<polygon points="420,350 530,350 560,372 450,372" fill="none" fill-opacity="1" stroke="#ebcb8b" stroke-width="1"/>
+<polyline points="426,356 524,356 550,372 456,372 426,356" fill="none" stroke="#88c0d0" stroke-width="2"/>
+<polyline points="436,359 516,359 536,369 462,369 436,359" fill="none" stroke="#88c0d0" stroke-width="2"/>
+<text x="266" y="146" class="m" text-anchor="start">Top · Fit · Stock on</text>
+<text x="266" y="160" class="s" text-anchor="start">Selected: OP02 Contour (toolpath shown)</text>
+<line x1="282" y1="690" x2="322" y2="690" stroke="#bf616a" stroke-width="2"/>
+<text x="326" y="694" class="m" text-anchor="start">X</text>
+<line x1="282" y1="690" x2="282" y2="650" stroke="#a3be8c" stroke-width="2"/>
+<text x="276" y="644" class="m" text-anchor="start">Y</text>
+<rect x="1180" y="136" width="62" height="62" rx="6" fill="#3b4252" fill-opacity="1" stroke="#4c566a" />
+<text x="1211" y="174" class="h" text-anchor="middle">TOP</text>
+<rect x="700" y="190" width="300" height="470" rx="8" fill="#242933" fill-opacity="1" stroke="#88c0d0" filter="url(#sh)"/>
+<rect x="700" y="190" width="300" height="36" rx="8" fill="#3b4252" fill-opacity="1" />
+<text x="714" y="213" class="h" text-anchor="start">⋮⋮   OP02 · Contour</text>
+<text x="990" y="213" class="m" text-anchor="end">✕</text>
+<text x="714" y="244" class="m" text-anchor="start">Setup S1 · Tool T3 · 6 mm flat endmill</text>
+<line x1="708" y1="254" x2="992" y2="254" stroke="#4c566a" stroke-width="1"/>
+<rect x="708" y="260" width="54" height="20" rx="3" fill="#4c566a" fill-opacity="1" />
+<text x="714" y="274" class="h" text-anchor="start">Speeds</text>
+<text x="778" y="274" class="m" text-anchor="start">Geometry</text>
+<text x="858" y="274" class="m" text-anchor="start">Heights</text>
+<text x="930" y="274" class="m" text-anchor="start">Passes</text>
+<text x="714" y="320" class="s" text-anchor="start">Feed XY</text>
+<text x="830" y="320" class="b" text-anchor="start">1200 mm/min</text>
+<text x="984" y="320" class="m" text-anchor="end">default</text>
+<line x1="708" y1="330" x2="992" y2="330" stroke="#343b48" stroke-width="1"/>
+<text x="714" y="350" class="s" text-anchor="start">Feed Z</text>
+<text x="830" y="350" class="b" text-anchor="start">400 mm/min</text>
+<text x="984" y="350" class="warn" text-anchor="end">edited</text>
+<line x1="708" y1="360" x2="992" y2="360" stroke="#343b48" stroke-width="1"/>
+<text x="714" y="380" class="s" text-anchor="start">Spindle</text>
+<text x="830" y="380" class="b" text-anchor="start">12000 rpm</text>
+<text x="984" y="380" class="m" text-anchor="end">default</text>
+<line x1="708" y1="390" x2="992" y2="390" stroke="#343b48" stroke-width="1"/>
+<text x="714" y="410" class="s" text-anchor="start">Coolant</text>
+<text x="830" y="410" class="b" text-anchor="start">flood</text>
+<text x="984" y="410" class="m" text-anchor="end">default</text>
+<line x1="708" y1="420" x2="992" y2="420" stroke="#343b48" stroke-width="1"/>
+<text x="714" y="440" class="s" text-anchor="start">Stepover</text>
+<text x="830" y="440" class="b" text-anchor="start">2.4 mm</text>
+<text x="984" y="440" class="m" text-anchor="end">default</text>
+<line x1="708" y1="450" x2="992" y2="450" stroke="#343b48" stroke-width="1"/>
+<rect x="714" y="490" width="130" height="26" rx="4" fill="#3b4252" fill-opacity="1" stroke="#4c566a" />
+<text x="779" y="507" class="s" text-anchor="middle">Set as default</text>
+<rect x="852" y="490" width="130" height="26" rx="4" fill="#3b4252" fill-opacity="1" stroke="#4c566a" />
+<text x="917" y="507" class="s" text-anchor="middle">Restore factory</text>
+<rect x="714" y="600" width="130" height="30" rx="4" fill="#3b4252" fill-opacity="1" stroke="#4c566a" />
+<text x="779" y="620" class="s" text-anchor="middle">Cancel</text>
+<rect x="856" y="600" width="126" height="30" rx="4" fill="#88c0d0" fill-opacity="1" />
+<text x="919" y="620" class="sysb" text-anchor="middle">OK</text>
+<text x="714" y="650" class="m" text-anchor="start">OK commits and closes. Cancel discards and closes.</text>
+<text x="714" y="668" class="m" text-anchor="start">Undo and Redo are disabled while this card is open.</text>
+<rect x="251" y="720" width="1029" height="32" rx="0" fill="#242933" fill-opacity="1" />
+<line x1="251" y1="720" x2="1280" y2="720" stroke="#4c566a" stroke-width="1"/>
+<rect x="262" y="724" width="40" height="24" rx="4" fill="#3b4252" fill-opacity="1" stroke="#4c566a" />
+<text x="282" y="741" class="b" text-anchor="middle">▶</text>
+<text x="420" y="741" class="dro" text-anchor="start">X 12.500</text>
+<text x="530" y="741" class="dro" text-anchor="start">Y -4.200</text>
+<text x="640" y="741" class="dro" text-anchor="start">Z 10.000</text>
+<rect x="0" y="752" width="1280" height="48" rx="0" fill="#242933" fill-opacity="1" />
+<line x1="0" y1="752" x2="1280" y2="752" stroke="#4c566a" stroke-width="1"/>
+<text x="16" y="781" class="h" text-anchor="start">Design History</text>
+<rect x="170" y="760" width="112" height="32" rx="4" fill="#3b4252" fill-opacity="1" stroke="#4c566a" />
+<text x="178" y="775" class="mono" text-anchor="start">OP01</text>
+<text x="228" y="775" class="s" text-anchor="start">Pocket 1</text>
+<rect x="294" y="760" width="112" height="32" rx="4" fill="#4c566a" fill-opacity="1" stroke="#88c0d0" />
+<text x="302" y="775" class="mono" text-anchor="start">OP02</text>
+<text x="352" y="775" class="s" text-anchor="start">Contour</text>
+<rect x="418" y="760" width="112" height="32" rx="4" fill="#3b4252" fill-opacity="1" stroke="#4c566a" />
+<text x="426" y="775" class="mono" text-anchor="start">OP03</text>
+<text x="476" y="775" class="s" text-anchor="start">Drill G81</text>
+<rect x="542" y="760" width="112" height="32" rx="4" fill="#3b4252" fill-opacity="1" stroke="#4c566a" />
+<text x="550" y="775" class="mono" text-anchor="start">OP04</text>
+<text x="600" y="775" class="s" text-anchor="start">Drill G83</text>
+<line x1="674" y1="756" x2="674" y2="796" stroke="#ebcb8b" stroke-width="2"/>
+<text x="680" y="781" class="warn" text-anchor="start">marker</text>
+<rect x="746" y="760" width="112" height="32" rx="4" fill="#3b4252" fill-opacity="0.45" stroke="#4c566a" />
+<text x="754" y="775" class="mono" text-anchor="start">OP05</text>
+<text x="804" y="775" class="s" text-anchor="start">Pocket 2</text>
+<rect x="170" y="752" width="1110" height="48" rx="0" fill="#2e3440" fill-opacity="0.5" />
+<text x="1266" y="781" class="lock" text-anchor="end">Locked while editing</text>
+</svg>

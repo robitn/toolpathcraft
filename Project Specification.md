@@ -1,4 +1,4 @@
-# ToolpathCraft — Technical Specification (v4.6)
+# ToolpathCraft — Technical Specification (v4.12)
 
 > **Status:** Active. Standalone CAM application for a single user. Replaces the Fusion-based design (archived in `archive/Project Specification - Fusion Archive (v2.2).md`).
 > **Project name:** `ToolpathCraft` (alias `tpc`)
@@ -6,6 +6,31 @@
 > **Target stack:** Tauri v2 + Rust + Vue 3 (TypeScript / Pinia) + Three.js
 > **Current focus:** milling. Lathe turning is deferred (OD-10).
 > **Decisions:** Section 13. Open items are listed in Section 13.1.
+
+**Revision notes (v4.12, owner direction 2026-12-12):**
+- **The operation card floats (D-43).** It is no longer docked on the right. It can be moved anywhere over the window, and its position is saved. OK commits and closes it. Cancel discards and closes it.
+- **While the card is open (D-43):** the viewport accepts orbit (tilt), pan, zoom, and View Cube input. The browser tree and the Design History strip are locked. Undo and Redo are disabled.
+- Supersedes the right-docked placement in D-40 and in Sections 8.2, 8.4, and 8.9.
+
+**Revision notes (v4.11, owner direction 2026-12-12):**
+- **Machine Profile Manager (MPM, D-42):** designed in Section 8.6.2, with the same look and feel as the TLM. The tab groups are a proposal for the owner to confirm. A draft is in `Scrapbook/ui-machine-profile-v1.svg`.
+- Section 7.2: `arc_format` is IJK only (D-29). The R option is removed. `native_units` is added, as Section 7.3 requires.
+
+**Revision notes (v4.10, owner direction 2026-12-12):**
+- **Tool library manager (TLM) editor is a tabbed right-hand panel (D-41).** The header always shows the tool. The tabs are Cutter and Holder, plus Speeds (fields to be defined by the owner) and further tabs the owner has not yet decided. The list stays on the left.
+
+**Revision notes (v4.9, owner direction 2026-12-12):**
+- **App menu (D-33):** the standard App menu items (About, Hide, Hide Others, Show All, Quit) are supplied by Tauri and are not hand-built. ToolpathCraft adds Preferences only.
+- **Tool library manager (D-41):** designed in Section 8.6.1. It is a dialog with a list on the left and an editor on the right. A draft is in `Scrapbook/ui-tool-library-v1.svg`.
+
+**Revision notes (v4.8, UI design, owner direction 2026-12-12):**
+- **Section 8 rewritten to the draft layout (D-40).** The layout is in `Scrapbook/ui-main-window-v1.svg`. Regions: menu bar, document tab bar with model status, ribbon, browser tree (left), viewport (centre) with the playback bar, View Cube and operation card (right), and the Design History strip (bottom).
+- The playback bar sits in the viewport column, above Design History (previously "placement set in the UI design task").
+- Post settings are a dialog opened from the Post ribbon tab, not a docked drawer, because the right edge holds the operation card.
+- Library managers open as dialogs. The title bar no longer holds App or Undo/Redo, which are in the menu bar.
+
+**Revision notes (v4.7, owner direction 2026-12-12):**
+- **Operation dialog commits on OK (D-39).** Edits in the operation card are staged. OK commits them as one Undo/Redo command, and Cancel discards them (Section 8.4).
 
 **Revision notes (v4.6, owner direction 2026-12-12):**
 - **Two Operations views (D-38):** the browser tree's Operations branch has two views, Sequence (the default, program order) and By tool (grouped under each tool). A small toggle in the branch header switches between them. Sequence is the program order. By tool is display only. It never changes the program or the Design History (Section 8.2).
@@ -176,10 +201,10 @@ tpc/
     ├── styles/
     │   └── theme-dark.css      # Dark theme tokens (#2e3440 / #242933, 1px hairline borders). Palette to be revisited in the UI design task
     ├── components/
-    │   ├── TitleBar.vue        # App menu, Undo/Redo, document tabs, model-update status
+    │   ├── TitleBar.vue        # Document tabs and model status (App menu and Undo/Redo are in the menu bar, Section 8.5)
     │   ├── RibbonBar.vue       # Operation tabs (labelled/compact); Milling mode only (Turning deferred, OD-10)
     │   ├── BrowserTree.vue     # Left browser tree, docked to the left window edge (Setups, Stock, Operations, Tool Library; Section 8.2)
-    │   ├── OperationPanel.vue  # Right docked card below View Cube; generated from strategy declarations (Section 8.4)
+    │   ├── OperationPanel.vue  # Floating operation card, movable; generated from strategy declarations (Sections 8.4, D-43)
     │   ├── Viewport3D.vue      # Three.js canvas: B-rep faces/edges, stock, toolpaths, View Cube
     │   ├── TimelineBar.vue     # Bottom operation strip, playback scrubber, G-code line sync
     │   ├── DesignHistory.vue   # Design History strip along the bottom, with rollback marker (Section 8.8)
@@ -612,7 +637,8 @@ Not in scope for S1–S4. When lathe is reopened, its rules are specified then. 
 | `home_mm` | Machine position for the tool-change and retract moves (v4.1). Used by `G53_G0_Z0` | — |
 | `spindle_nose` | Spindle nose and gauge geometry: nose diameter, length to gauge (v4.1). Used by the S2 holder and head checks (Section 5.5) | — |
 | `retract_style` | `G53_G0_Z0` \| `clearance_plane` | `G53_G0_Z0` |
-| `arc_format` | `IJK` \| `R` | `IJK` |
+| `arc_format` | `IJK` only. The R form is not emitted (D-29) | `IJK` |
+| `native_units` | The control's native units, `mm` or `in` (Section 7.3) | — |
 | `a_axis.enabled` | Allows 3+1 (S3) | `false` |
 | `a_axis.sign` | `+1` or `-1`, controller A convention | — |
 | `a_axis.travel_deg` | `[min, max]` A travel | — |
@@ -660,17 +686,17 @@ Checked against the local Centroid documentation in `~/Developer/CentroidDocumen
 ```
 
 ### 8.2 Frontend panels
-* **Browser tree (left, D-37; `BrowserTree.vue`):** a tree docked to the left window edge with four branches: Setups, Stock, Operations, and Tool Library. The Operations branch lists operations in Design History order (Section 8.8). Each row shows its number, name, tool number, and estimated cycle time, and has a visibility toggle. The Tool Library branch opens the tool library manager (Section 8.6).
-  * **Docking (S1, v4.5):** the panel docks to the left edge. Its width is set by dragging and saved in `ui-state.json` (Section 8.5). The other docked panels are the operation dialog on the right (`OperationPanel.vue`) and the Design History strip at the bottom. Floating or undocking panels is not in S1.
+* **Browser tree (left, D-37; `BrowserTree.vue`):** a tree docked to the left window edge with four branches: Setups, Stock, Operations, and Tool Library. The Operations branch lists operations in Design History order (Section 8.8). Each row shows its number, name, tool number, and estimated cycle time, and has a visibility toggle. The Tool Library branch opens the tool library manager (Section 8.6). A-angle badges appear only in 3+1 mode (S3).
+  * **Docking (S1, v4.5):** the panel docks to the left edge. Its width is set by dragging and saved in `ui-state.json` (Section 8.5). The browser tree and the Design History strip are the docked panels. The operation card is a floating panel (D-43, Section 8.4). Undocking the tree is not in S1.
   * **Two views (D-38, S1):** a small toggle in the Operations branch header switches between two views.
     * **Sequence (default):** the Design History order (program order). Drag-to-reorder is available here, and each reorder is an undoable command (Section 8.7).
     * **By tool:** operations grouped under each tool (tool number and name as the group heading). Display only: the program order and the Design History do not change. Reordering is disabled here, and the branch header shows "View only". Each group lists its operations in Design History order.
     * The view choice is saved in `ui-state.json` (Section 8.5), not in the project. Selection (D-36), the marker, and the Design History strip work the same in both views.
-  * **Selection (S1, D-36):** selecting an operation in the tree or on the Design History strip shows its toolpath in the viewport. The visibility toggles add other toolpaths. Selecting an operation does not move the marker. An operation after the marker shows no toolpath, and its entry says why. A-angle badges appear only in 3+1 mode (S3).
-* **Playback & DRO bar (above Design History, Section 8.8):** play/pause, speed multiplier, single-block stepping, live X/Y/Z readout. An A readout appears only in 3+1 mode. Its exact placement is set in the UI design task.
+  * **Selection (S1, D-36):** selecting an operation in the tree or on the Design History strip shows its toolpath in the viewport. The visibility toggles add other toolpaths. Selecting an operation does not move the marker. An operation after the marker shows no toolpath, and its entry says why.
+* **Playback & DRO bar (S1):** in the viewport column, above the Design History strip (Section 8.8), spanning the viewport width only. Play/pause, speed multiplier, single-block stepping, live X/Y/Z readout. An A readout appears only in 3+1 mode (S3). The layout is set in Section 8.9.
 * **Playback linkage:** each G-code line maps to a segment with a line index and operation ID. Scrubbing highlights the G-code line, and selecting a line moves the scrubber.
 * **Cycle time:** labelled "estimate." Computed by ToolpathCraft from move lengths and feeds, plus rapids at `rapid_feed`, plus tool-change time (D-10).
-* **Post-processor drawer (right):** dialect, retract style, arc format, `g0_interpolation`, and export of the `.nc` file.
+* **Post settings (S1, D-40):** dialect, retract style, arc format, `g0_interpolation`, and export of the `.nc` file. They open as a dialog from the Post ribbon tab (Section 8.5), not as a docked panel, because the right edge holds the operation card.
 
 ### 8.3 Binary streaming
 * Tessellated meshes go to Vue as Float32Array vertex and normal buffers. Toolpath vertices use the same binary response format.
@@ -678,27 +704,71 @@ Checked against the local Centroid documentation in `~/Developer/CentroidDocumen
 
 ---
 
-### 8.4 Operation dialog [S1; D-19]
+### 8.4 Operation dialog [S1; D-19, D-39]
+* **Floating (D-43):** the card floats over the window and can be moved anywhere. It opens on request (for example, double-clicking an operation, or its Edit command) and closes on OK or Cancel. Implemented as `OperationPanel.vue`. Its position is saved (Section 8.5).
+* **While the card is open (D-43):**
+  * The viewport accepts orbit (tilt), pan, zoom, and View Cube input. A drag orbits and does not pick. A click on geometry picks for the Geometry tab. Picking is needed for D-8, so it is included; it is not in the owner's list.
+  * The browser tree is locked: no selection, reordering, or view change. The operation shown in the card cannot change.
+  * The Design History strip is locked: no selection and no marker move.
+  * Undo and Redo are disabled. Staged edits are based on the current state, so an undo would conflict with them.
+  * Commands that would change the project are disabled. Others, such as preferences and the managers, stay available. Architect's call.
+  * A lock notice names the operation being edited, so the reason for the lock is visible.
 * Generated from the strategy's parameter declarations (Section 4.4). No form is written by hand for each strategy.
 * One tab per parameter group (Tool & Speeds, Geometry, Heights, Passes, Linking, Cycle).
 * Each field shows its value and whether it is "default" or "edited". A reset action resolves that field again from the built-in, user defaults, and project layers.
-* An edit is checked against type, range, and allowed values before it is accepted.
+* **Commit on OK (D-39):** edits in the operation card are staged. Nothing is written to the project until OK. OK checks every staged value against type, range, and allowed values. If any check fails, OK does nothing and the failing field is named. If all pass, the staged changes are committed as one Undo/Redo command (Section 8.7), and the card closes. Cancel discards the staged changes and closes the card.
+* **Not staged:** Set as default and Restore factory write `userDefaults` at once. They are not project edits and are not undoable (Section 8.7). Architect's call; the owner may override.
 * **Set as default (S1, D-31):** the dialog can write the current value of a field, or of a whole strategy, to `userDefaults`. A confirmation names the strategy and the fields that change.
 * **Restore factory default (S1, D-31):** resets a field, or a whole strategy, to the built-in value by removing it from `userDefaults`. The operation itself is not changed.
 * The dialog reads project defaults as well (Section 4.4).
 
-### 8.5 UI settings, preferences, and menus [S1, v4.1]
+### 8.5 Menus, ribbon, and preferences [S1, v4.8]
 * **Main window shell (D-33):**
-  * **macOS:** the system menu bar carries App, File, Edit, Window, and Help only. The App menu holds About, Preferences, and Quit. Every other command (View, Tools, and so on) is on the tool ribbon (Section 3).
+  * **macOS:** the system menu bar carries App, File, Edit, Window, and Help only. The App menu holds the standard items that Tauri supplies (About, Hide, Hide Others, Show All, Quit) and Preferences. ToolpathCraft does not hand-build the standard items. Every other command (View, Tools, and so on) is on the tool ribbon (Section 3).
   * **Windows:** an in-window menu bar carries the same five menus, with Preferences and Exit under File. The ribbon is the same as on macOS. Mapping the App menu to Windows is an architect's call; the owner may override.
   * The tool ribbon is the same on both platforms (Section 3).
+* **Ribbon (S1, D-40):** tabs are Setup, Contour, Pocket, Drill, Post, View, and Library. Each operation tab shows that strategy's commands. Setup: new setup and WCS. Post: Post .nc and Dialect (Section 8.2). View: stock on or off, fit, and standard views. Library: the tool, machine, and workholding managers (Section 8.6). Only the active tab's groups are shown. The contents are an architect's call; the owner may override.
 * **Preferences (S1):** general preferences are edited in one dialog. Stored in `settings.json` in the user folder (D-22). The list of preferences is set in the UI design task.
-* **Window and dialog geometry (S1):** the main window, each dialog, and each docked panel persist their size and position between sessions, and the browser tree's view choice (D-38) persists, in `ui-state.json` in the user folder (D-22). They are not in the project. The four-layer defaults (Section 4.4) do not apply to UI state. A window position is restored only when its top-left corner is on a connected monitor (Section 9.1).
+* **Window and dialog geometry (S1):** the main window, each dialog, each docked panel, and the floating operation card persist their size and position between sessions, and the browser tree's view choice (D-38) persists, in `ui-state.json` in the user folder (D-22). They are not in the project. The four-layer defaults (Section 4.4) do not apply to UI state. A window position is restored only when its top-left corner is on a connected monitor (Section 9.1).
 
 ### 8.6 Library managers [S1; workholding S2] (D-30)
-* The tool library (Section 4.3), machine profiles (Section 7.2), and the workholding library (Section 5.5, S2) each have a manager. All three share one layout: a list on the left, an editor on the right, and Save, Duplicate, and Delete actions.
+* The tool library (Section 4.3), machine profiles (Section 7.2), and the workholding library (Section 5.5, S2) each have a manager. All three share one layout: a list on the left, an editor on the right, and Save, Duplicate, and Delete actions. Each manager opens as a dialog, from the Library ribbon tab or from the browser tree (Section 8.2).
 * A save is atomic (Section 9.1). A failed check names the field and the allowed range.
 * Managers edit user-folder data only. A project is unaffected until its snapshot is refreshed (Section 4.5).
+
+#### 8.6.1 Tool library manager (S1, D-41)
+Opens as a dialog (Section 8.6). Layout: a list on the left, the editor on the right. The draft is `Scrapbook/ui-tool-library-v1.svg`.
+
+* **List (left):** columns for T number, name, type, and diameter, sorted by T number. A filter box above the list matches name and type. Buttons below the list: New, Duplicate, Delete.
+* **Editor (right):** a tabbed panel docked to the right of the list. A header above the tabs always shows the selected tool's name, T number, and type, with the entry-units switch. The tabs:
+  * **Cutter:** diameter, corner radius (flat endmill only), flute length, overall length, and shank diameter. All lengths are in mm.
+  * **Holder:** gauge length, and a table of holder segments (height, lower diameter, upper diameter) with add and remove row actions.
+  * **Speeds (TBD by owner):** spindle speed and feed entries for the tool. The fields are not yet defined.
+  * **Further tabs (TBD by owner):** the owner has not yet decided them. The panel is built so a tab can be added without changing the list or the header.
+  * **Entry units:** a mm/in switch sets the unit for typed values. Inch entries are converted to mm on entry (Section 4.3). Stored and displayed values are always mm.
+* **Fields by tab:** a tab's fields are stored in its tool's library entry (Section 4.3). A field is stored only once its tab is defined. Unknown keys are kept (Section 4.4).
+* **Usage (below the tabs):** "Used in this project" lists the operations of the open project that use the tool. The library does not know other projects. Each project keeps its own snapshot (Section 4.5), so editing a tool here does not change any project until that project refreshes its snapshot.
+* **Checks on Save:** a duplicate T number is refused, and the dialog names both tools. A diameter, flute length, or overall length of zero or less is refused. A flute length longer than the overall length is refused. Holder segment heights must be above zero and ascend. Each failed check names the field and its allowed range (Section 8.6).
+* **Selection and unsaved edits:** if the selected tool has unsaved edits and the user selects another tool or closes the dialog, the dialog asks: Save, Discard, or Cancel. Architect's call.
+* **Duplicate:** copies the selected tool, gives the copy the next free T number, and names it "<name> (copy)". Architect's call.
+* **Delete:** asks for confirmation, naming the tool and the open project's operations that use it. Those operations keep their snapshot (Section 4.5), so the project does not change.
+* **Not project edits:** changes here are not project edits and are not in Undo/Redo (Section 8.7). Save is atomic (Section 9.1).
+* **Dialog:** geometry is persisted (Section 8.5).
+
+#### 8.6.2 Machine Profile Manager (S1, D-42)
+Opens as a dialog from the Machine ribbon group (Section 8.5) or the Library tab. Same look and feel as the TLM (Section 8.6.1): a list on the left, and a tabbed panel on the right. The header always shows the profile name, its id, and its dialect. The draft is `Scrapbook/ui-machine-profile-v1.svg`.
+
+* **List (left):** profile name and id, sorted by name. A filter box above the list. Buttons below: New, Duplicate, Delete. Profile ids cannot leave `profiles/` (Section 11.3).
+* **Tabs (right, proposal for the owner to confirm):**
+  * **Controller:** dialect (from the installed dialect scripts; S1 is `centroid.rhai`), native units (`mm` or `in`, Section 7.3), `g0_interpolation` (`per_axis` or `linear`), retract style, and arc format (IJK only, D-29).
+  * **Travel:** travel per axis (min and max), `z_max_mm`, `clearance_z`, and `home_mm`. These are the machine geometry used by the travel and transition checks.
+  * **Spindle:** spindle nose geometry (`spindle_nose`) and `rapid_feed`. Nose geometry is used from S2 (Section 5.5).
+  * **Rotary:** A-axis enabled, sign, travel in degrees, and `rotary_center_mm`. Greyed out in S1, used from S3.
+  * **Margins:** `retract_margin_mm`, `flute_margin_mm`, `angle_tolerance_deg`, and `grid_mm` (used from S2).
+  * **Strategies:** the strategy ids allowed on this machine (`allowed_strategies`, Section 7.2). In S1 the choices are `contour`, `pocket.contour_parallel`, and `drill.cycle`.
+* **Checks on Save:** `z_max_mm` must be at least `clearance_z`. Each travel range must have min below max. A-axis sign must be +1 or -1. Margins and `grid_mm` must be above zero, and `retract_margin_mm` may be zero. An unknown dialect or strategy id is refused, and the dialog names it. Each failed check names the field and its allowed range (Section 8.6).
+* **Projects:** a project keeps a copy of the profile it uses (Section 4.5). Saving a profile here does not change any project until that project refreshes its copy. The Used-in-this-project line lists the open project only.
+* **Not project edits:** profile changes are not project edits and are not in Undo/Redo (Section 8.7). Save is atomic (Section 9.1).
 
 ### 8.7 Undo and Redo [S1; D-35]
 * **Scope:** every edit to the project is a command. Commands include setting a parameter (for example, stepover), changing a tool, adding, deleting, reordering, or inserting an operation, editing an operation's geometry, renaming, changing a setup, and applying a model update (Section 4.6). Undo reverses the most recent command, whichever object it touched. Undoing an edit to Operation 1 that was made after Operation 5 was added works the same way.
@@ -706,7 +776,7 @@ Checked against the local Centroid documentation in `~/Developer/CentroidDocumen
 * **Redo:** a new command after an undo clears the redo stack.
 * **Not commands:** moving the Design History marker (Section 8.8), selecting, scrolling, and changing preferences or user defaults. They are not undoable and do not clear the redo stack.
 * **Session only:** the stack is held in memory and is not written to `.tpc`. It survives a save. It is cleared when the project is closed.
-* **Access:** Edit menu items Undo and Redo, with the platform shortcuts (Section 8.5). There is no timeline strip for it.
+* **Access:** Edit menu items Undo and Redo, with the platform shortcuts (Section 8.5). The menu item names the command, for example "Undo Set Stepover". There is no timeline strip for it.
 
 ### 8.8 Design History [S1; D-34]
 * **What it is:** the ordered list of operations in `project.json` (Section 4.5), saved with the project. It is a record of the features added to the document. It is not the undo stack (Section 8.7). Each entry shows its number, name, and tool.
@@ -720,6 +790,20 @@ Checked against the local Centroid documentation in `~/Developer/CentroidDocumen
 * **Posting:** a program is posted only when the marker is on the last entry and no entry is invalid (Section 4.6). Otherwise the post is refused and the message names the reason. Architect's call; the owner may override.
 * **Deleting an entry** is an undoable command (Section 8.7). If the marker is on the deleted entry, it moves to the entry before it.
 * Applying a model update is not a Design History entry. Invalid operations (Section 4.6) stay in the list.
+
+### 8.9 Window layout and viewport [S1; D-40]
+The layout is the draft in `Scrapbook/ui-main-window-v1.svg`. Its regions, top to bottom and left to right:
+* **Menu bar:** the macOS system menu bar, or the in-window menu bar on Windows (Section 8.5).
+* **Document tab bar:** the document tab (file name) and the model status. The status reads "Model current" and names the marker position. After a model update it names the number of invalid operations (Section 4.6).
+* **Ribbon:** the tabs and the active tab's groups (Section 8.5).
+* **Left:** the browser tree (Section 8.2).
+* **Centre:** the viewport, with the playback bar along its bottom edge (Section 8.2).
+* **Viewport top-right:** the View Cube (Section 8.9). The operation card floats over the window (Section 8.4).
+* **Bottom:** the Design History strip, across the full width (Section 8.8).
+
+**Viewport (S1):** a Three.js canvas. It shows the stock box outline for each setup, the selected operation's toolpath (D-36), any other toolpaths turned on with the visibility toggles, and an axis indicator. An overlay names the selected operation. From S2, the stock is shown with the material removed during a run (D-36).
+
+**View Cube (S1):** in the viewport's top-right corner. Clicking the cube or one of its faces sets a standard view. Proposal: the owner may change the position and views. It is not in the card.
 
 ---
 
@@ -933,6 +1017,11 @@ Every 3+1 program is dry-run on the machine (air cut, spindle off, or stock remo
 | **D-36** | Owner direction, 2026-12-12. Material-removal display is wanted: a simulation run shows the stock being cut. It is built on the S2 stock model (Section 5.5), so it lands in S2. Selecting an operation shows its toolpath in the viewport (S1, Section 8.2). Supersedes D-6. |
 | **D-37** | Owner direction, 2026-12-12. The operation tree is a browser panel docked to the left window edge (`BrowserTree.vue`). Its Operations branch lists operations in Design History order, and each row shows its number, name, tool number, and cycle time. Grouping by tool (Section 8.2, v4.4) is dropped. Architect's call on the order; the owner may override. |
 | **D-38** | Owner direction, 2026-12-12. The Operations branch of the browser tree has two views: Sequence (default, program order, drag-to-reorder as undoable commands) and By tool (grouped under each tool, display only, reordering disabled). A small toggle in the branch header switches views. The choice is saved in `ui-state.json`, not in the project. |
+| **D-39** | Owner direction, 2026-12-12. Operation dialog edits are staged and committed on OK as one Undo/Redo command. Cancel discards them. Set as default and Restore factory act at once on `userDefaults` and are not project edits. |
+| **D-40** | Owner direction, 2026-12-12 (layout from the draft mockup; owner review pending). *The operation card placement is superseded by D-43 (v4.12).* Section 8 layout: menu bar per D-33; document tab bar with model status; ribbon with per-operation tabs; browser tree left; viewport centre with playback bar; View Cube and operation card right; Design History strip bottom. Post settings open as a dialog from the Post tab. Library managers open as dialogs. Architect's calls on ribbon contents and View Cube behaviour; the owner may override. |
+| **D-41** | Owner direction, 2026-12-12 (draft; owner review pending). Tool library manager (TLM): a dialog with a list (left) and a tabbed editor (right). The header always shows the tool. Tabs: Cutter and Holder, plus Speeds (fields TBD), with further tabs TBD by the owner. Checks run on Save. Changes are not project edits and are not undoable. Architect's calls on unsaved-edit prompts and Duplicate naming; the owner may override. |
+| **D-42** | Owner direction, 2026-12-12 (draft; owner review pending). Machine Profile Manager (MPM): the TLM's look and feel. Tabs are a proposal: Controller, Travel, Spindle, Rotary, Margins, Strategies. Rotary is greyed in S1. `arc_format` is IJK only (D-29). `native_units` is added (Section 7.3). Architect's call on the tab grouping; the owner may override. |
+| **D-43** | Owner direction, 2026-12-12. The operation card floats and can be moved; its position is saved. While it is open, the viewport accepts orbit, pan, zoom, and View Cube input, and clicks pick geometry for the Geometry tab. The browser tree and the Design History strip are locked, and Undo and Redo are disabled. OK commits and closes; Cancel discards and closes. Supersedes the right-docked placement in D-40. Architect's calls on the View Cube position and the commands that stay enabled. |
 
 ---
 

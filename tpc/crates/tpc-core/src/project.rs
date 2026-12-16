@@ -379,7 +379,30 @@ pub fn load_project(path: &Path) -> Result<LoadedProject, String> {
 /// Entries of an existing container that this build does not write are kept. A file that exists
 /// but cannot be read as a container is not overwritten.
 pub fn save_project(path: &Path, project: &Project, step: &[u8]) -> Result<(), String> {
-    let other = if path.exists() { read_archive(path)?.other } else { Default::default() };
+    // A newer project is not saved, and a newer container is not overwritten (spec 4.5).
+    if project.schema_version > SCHEMA_VERSION {
+        return Err(format!(
+            "{}: project schemaVersion {} is newer than this build; not saved",
+            path.display(),
+            project.schema_version
+        ));
+    }
+    let other = if path.exists() {
+        let existing = read_archive(path)?;
+        let existing_version = serde_json::from_slice::<Value>(&existing.project_json)
+            .ok()
+            .and_then(|v| v.get("schemaVersion")?.as_u64());
+        if existing_version.is_some_and(|v| v > u64::from(SCHEMA_VERSION)) {
+            return Err(format!(
+                "{}: existing project schemaVersion {} is newer than this build; not overwritten",
+                path.display(),
+                existing_version.unwrap_or_default()
+            ));
+        }
+        existing.other
+    } else {
+        Default::default()
+    };
     let project_json = serde_json::to_vec_pretty(project).map_err(|e| format!("{}: {e}", path.display()))?;
     write_archive(path, &Archive { project_json, step: step.to_vec(), other })
 }

@@ -10,6 +10,7 @@ pub mod preview;
 pub mod strategy;
 pub mod profile;
 pub mod project;
+pub mod session;
 pub mod tool;
 pub mod update;
 pub mod userdir;

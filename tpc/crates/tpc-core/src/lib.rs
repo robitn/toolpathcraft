@@ -11,4 +11,5 @@ pub mod strategy;
 pub mod profile;
 pub mod project;
 pub mod tool;
+pub mod update;
 pub mod userdir;

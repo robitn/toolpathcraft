@@ -1,0 +1,301 @@
+//! Model update checks (spec 4.6, D-26). A new STEP is checked against each operation's stored
+//! coordinates. Loop vertices must lie on an edge of the new model, and drill points must match
+//! a circle centre in X and Y, both within `TOLERANCE_MM`. Depths and the retract height are
+//! checked against the new model and the stock. The frame shift is reported and does not
+//! invalidate an operation by itself.
+//!
+//! S1 reads loop and point coordinates in the model frame. Only the identity WCS is supported,
+//! so a setup with any other WCS is refused.
+
+use crate::project::{Loop, Operation, Project, Setup, Wcs};
+use crate::strategy::{get_path, Params};
+use tpc_geom::{bounds, circle_edges, distance_to_edges, CircleEdge, DVec3, Solid};
+
+/// Spec 4.6: the tolerance for every check, in mm.
+pub const TOLERANCE_MM: f64 = 0.01;
+
+/// The result for one operation. It is valid when `failures` is empty.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OpCheck {
+    pub op_id: String,
+    /// Failed checks, in spec order. Any failure makes the operation invalid.
+    pub failures: Vec<String>,
+    /// Reported changes that do not invalidate the operation (spec 4.6 check 4).
+    pub flags: Vec<String>,
+}
+
+impl OpCheck {
+    pub fn is_valid(&self) -> bool {
+        self.failures.is_empty()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct UpdateReport {
+    /// The largest change in a bounding-box corner coordinate, in mm (spec 4.6 check 1).
+    pub frame_shift: f64,
+    /// One entry per operation, in file order.
+    pub ops: Vec<OpCheck>,
+}
+
+/// Runs the spec 4.6 checks for every operation. `old` is the current model and `new` the
+/// model being imported. Returns an error when the project cannot be checked (an unknown setup,
+/// or a setup whose WCS is not the model frame).
+pub fn check_model_update(project: &Project, old: &[Solid], new: &[Solid]) -> Result<UpdateReport, String> {
+    let [min, max] = bounds(new);
+    let circles = circle_edges(new);
+    let mut ops = Vec::with_capacity(project.operations.len());
+    for op in &project.operations {
+        let setup = project
+            .setups
+            .iter()
+            .find(|s| s.id == op.setup_id)
+            .ok_or_else(|| format!("operation {} names unknown setup {}", op.id, op.setup_id))?;
+        if !is_model_frame(&setup.wcs) {
+            return Err(format!(
+                "setup {} has a WCS other than the model frame; S1 checks take model-frame coordinates",
+                setup.id
+            ));
+        }
+        ops.push(check_op(op, setup, new, &circles, [min, max]));
+    }
+    Ok(UpdateReport { frame_shift: frame_shift(old, new), ops })
+}
+
+fn check_op(op: &Operation, setup: &Setup, new: &[Solid], circles: &[CircleEdge], [min, max]: [DVec3; 2]) -> OpCheck {
+    let p = &op.strategy.parameters;
+    let depth_top = number(p, "depthTop");
+    let depth_bottom = number(p, "depthBottom").or_else(|| number(p, "zBottom"));
+    let mut check = OpCheck { op_id: op.id.clone(), failures: Vec::new(), flags: Vec::new() };
+
+    // Check 2: each outline and island vertex lies on an edge, on the plane at depthTop.
+    let loops = op.geometry.outline.iter().map(|l| ("outline", l)).chain(op.geometry.islands.iter().map(|l| ("island", l)));
+    for (kind, lp) in loops {
+        check_loop(&mut check, kind, lp, depth_top, new);
+    }
+
+    // Check 3: each drill point matches a circle centre in X and Y.
+    for (i, pt) in op.geometry.points.iter().enumerate() {
+        let d = circles
+            .iter()
+            .map(|c| (c.centre.x - pt.x).hypot(c.centre.y - pt.y))
+            .fold(f64::INFINITY, f64::min);
+        if d > TOLERANCE_MM {
+            check.failures.push(format!(
+                "drill point {i} ({}, {}) is {d:.3} mm from the nearest circle centre",
+                pt.x, pt.y
+            ));
+        }
+    }
+
+    // Check 4: depthBottom may not be below the new model's bottom. A model top below depthTop
+    // is flagged, and the operation stays valid.
+    if let Some(zb) = depth_bottom {
+        if zb < min.z - TOLERANCE_MM {
+            check.failures.push(format!("depth bottom {zb} is below the new model bottom {:.3}", min.z));
+        }
+    }
+    if let Some(zt) = depth_top {
+        if max.z < zt - TOLERANCE_MM {
+            check.flags.push(format!("new model top {:.3} is below depthTop {zt}", max.z));
+        }
+    }
+
+    // Check 5 (D-3): the retract height is at or above the stock top.
+    let stock_top = setup.stock_box.max[2];
+    match number(p, "heights.retract") {
+        Some(r) if r < stock_top - TOLERANCE_MM => {
+            check.failures.push(format!("heights.retract {r} is below the stock top {stock_top}"));
+        }
+        Some(_) => {}
+        None => check.failures.push("heights.retract is missing".to_string()),
+    }
+    check
+}
+
+fn check_loop(check: &mut OpCheck, kind: &str, lp: &Loop, depth_top: Option<f64>, new: &[Solid]) {
+    let Some(z) = depth_top else {
+        check.failures.push(format!("{kind} loop cannot be placed: no depthTop"));
+        return;
+    };
+    for (i, v) in lp.vertices.iter().enumerate() {
+        let d = distance_to_edges(new, DVec3::new(v[0], v[1], z));
+        if d > TOLERANCE_MM {
+            check.failures.push(format!("{kind} vertex {i} is {d:.3} mm from the nearest edge"));
+        }
+    }
+}
+
+fn number(p: &Params, key: &str) -> Option<f64> {
+    get_path(p, key).and_then(|v| v.as_f64())
+}
+
+fn is_model_frame(wcs: &Wcs) -> bool {
+    wcs.origin == [0.0; 3] && wcs.x == [1.0, 0.0, 0.0] && wcs.y == [0.0, 1.0, 0.0] && wcs.z == [0.0, 0.0, 1.0]
+}
+
+/// The largest change in any bounding-box corner coordinate, in mm.
+fn frame_shift(old: &[Solid], new: &[Solid]) -> f64 {
+    let [a_min, a_max] = bounds(old);
+    let [b_min, b_max] = bounds(new);
+    (b_min - a_min).abs().max_element().max((b_max - a_max).abs().max_element())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::project::load_project;
+    use serde_json::json;
+    use std::path::PathBuf;
+    use tpc_geom::{f1_fixture_part, F1Fixture};
+
+    fn f1_project() -> Project {
+        let path = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/f1/f1.tpc"));
+        load_project(&path).unwrap().project
+    }
+
+    fn f1_model() -> Vec<Solid> {
+        f1_fixture_part(F1Fixture::Base).unwrap()
+    }
+
+    /// A 40 × 20 block from `z_bottom` to `z_top`, with its top edges at Z `z_top`.
+    fn block(z_bottom: f64, z_top: f64) -> Vec<Solid> {
+        vec![Solid::cube(DVec3::new(-20.0, -10.0, z_bottom), DVec3::new(20.0, 10.0, z_top))]
+    }
+
+    fn op_mut<'a>(p: &'a mut Project, id: &str) -> &'a mut Operation {
+        p.operations.iter_mut().find(|o| o.id == id).unwrap()
+    }
+
+    /// The project with only `id` left, so a result is about that operation alone.
+    fn only(mut p: Project, id: &str) -> Project {
+        p.operations.retain(|o| o.id == id);
+        p
+    }
+
+    /// Removes the outline, islands and points, so only depths and retract are checked.
+    fn without_loops_or_points(p: &mut Project, id: &str) {
+        let op = op_mut(p, id);
+        op.geometry.outline = None;
+        op.geometry.islands.clear();
+        op.geometry.points.clear();
+    }
+
+    fn check_of(p: &Project, id: &str, new: &[Solid]) -> OpCheck {
+        let report = check_model_update(p, &f1_model(), new).unwrap();
+        report.ops.into_iter().find(|c| c.op_id == id).unwrap()
+    }
+
+    fn contour_with_outline(vertices: &[[f64; 3]]) -> Project {
+        let mut p = only(f1_project(), "OP02");
+        op_mut(&mut p, "OP02").geometry.outline = Some(Loop { vertices: vertices.to_vec(), extra: Default::default() });
+        p
+    }
+
+    #[test]
+    fn loop_vertex_9_microns_off_a_line_edge_passes() {
+        let p = contour_with_outline(&[[20.009, 0.0, 0.0], [20.0, 5.0, 0.0]]);
+        let c = check_of(&p, "OP02", &block(-20.0, 0.0));
+        assert!(c.is_valid(), "failures: {:?}", c.failures);
+    }
+
+    #[test]
+    fn loop_vertex_11_microns_off_a_line_edge_fails() {
+        let p = contour_with_outline(&[[20.011, 0.0, 0.0], [20.0, 5.0, 0.0]]);
+        let c = check_of(&p, "OP02", &block(-20.0, 0.0));
+        assert_eq!(c.failures.len(), 1, "failures: {:?}", c.failures);
+        assert!(c.failures[0].starts_with("outline vertex 0"), "{:?}", c.failures);
+    }
+
+    #[test]
+    fn island_vertex_on_a_circle_edge_passes_and_11_microns_off_fails() {
+        let mut p = only(f1_project(), "OP01");
+        op_mut(&mut p, "OP01").geometry.islands =
+            vec![Loop { vertices: vec![[3.009, 0.0, -1.0], [-3.0, 0.0, -1.0]], extra: Default::default() }];
+        assert!(check_of(&p, "OP01", &f1_model()).is_valid());
+
+        op_mut(&mut p, "OP01").geometry.islands[0].vertices[0] = [3.011, 0.0, -1.0];
+        let c = check_of(&p, "OP01", &f1_model());
+        assert!(c.failures.iter().any(|f| f.starts_with("island vertex 0")), "{:?}", c.failures);
+    }
+
+    #[test]
+    fn drill_point_9_microns_off_a_circle_centre_passes_and_11_microns_fails() {
+        let mut p = only(f1_project(), "OP03");
+        op_mut(&mut p, "OP03").geometry.points[0].x = -26.009;
+        assert!(check_of(&p, "OP03", &f1_model()).is_valid());
+
+        op_mut(&mut p, "OP03").geometry.points[0].x = -26.011;
+        assert!(!check_of(&p, "OP03", &f1_model()).is_valid());
+    }
+
+    #[test]
+    fn drill_point_tolerance_is_radial_in_x_and_y_not_per_axis() {
+        // Each axis is 0.009 mm off, which is inside 0.01 per axis, but the radial offset is 0.0127 mm.
+        let mut p = only(f1_project(), "OP03");
+        op_mut(&mut p, "OP03").geometry.points[0].x = -26.009;
+        op_mut(&mut p, "OP03").geometry.points[0].y = 0.009;
+        assert!(!check_of(&p, "OP03", &f1_model()).is_valid());
+    }
+
+    #[test]
+    fn drill_point_with_no_circle_edge_fails() {
+        let p = only(f1_project(), "OP03");
+        let c = check_of(&p, "OP03", &block(-20.0, 0.0));
+        assert!(c.failures.iter().any(|f| f.starts_with("drill point 0")), "{:?}", c.failures);
+    }
+
+    #[test]
+    fn depth_bottom_9_microns_below_the_new_bottom_passes_and_11_microns_fails() {
+        let mut p = only(f1_project(), "OP01");
+        without_loops_or_points(&mut p, "OP01");
+        op_mut(&mut p, "OP01").strategy.parameters.insert("depthBottom".into(), json!(-6.009));
+        assert!(check_of(&p, "OP01", &block(-6.0, 0.0)).is_valid());
+
+        op_mut(&mut p, "OP01").strategy.parameters.insert("depthBottom".into(), json!(-6.011));
+        let c = check_of(&p, "OP01", &block(-6.0, 0.0));
+        assert!(c.failures.iter().any(|f| f.starts_with("depth bottom")), "{:?}", c.failures);
+    }
+
+    #[test]
+    fn model_top_below_depth_top_is_flagged_and_the_operation_stays_valid() {
+        let mut p = only(f1_project(), "OP01");
+        without_loops_or_points(&mut p, "OP01");
+        let c = check_of(&p, "OP01", &block(-20.0, -2.0));
+        assert!(c.is_valid(), "failures: {:?}", c.failures);
+        assert_eq!(c.flags.len(), 1, "flags: {:?}", c.flags);
+    }
+
+    #[test]
+    fn retract_9_microns_below_the_stock_top_passes_and_11_microns_fails() {
+        let mut p = only(f1_project(), "OP01");
+        without_loops_or_points(&mut p, "OP01");
+        let heights = |v: f64| json!({ "clearance": 25, "retract": v, "feed": 5 });
+        op_mut(&mut p, "OP01").strategy.parameters.insert("heights".into(), heights(-0.009));
+        assert!(check_of(&p, "OP01", &block(-20.0, 0.0)).is_valid());
+
+        op_mut(&mut p, "OP01").strategy.parameters.insert("heights".into(), heights(-0.011));
+        let c = check_of(&p, "OP01", &block(-20.0, 0.0));
+        assert!(c.failures.iter().any(|f| f.starts_with("heights.retract")), "{:?}", c.failures);
+    }
+
+    #[test]
+    fn frame_shift_is_the_largest_bounding_box_corner_change() {
+        let p = f1_project();
+        let shifted = f1_fixture_part(F1Fixture::Shifted).unwrap();
+        let report = check_model_update(&p, &f1_model(), &shifted).unwrap();
+        assert!((report.frame_shift - 3.0).abs() < 1e-6, "shift {}", report.frame_shift);
+
+        let shallow = f1_fixture_part(F1Fixture::ShallowBottom).unwrap();
+        let report = check_model_update(&p, &f1_model(), &shallow).unwrap();
+        assert!((report.frame_shift - 14.0).abs() < 1e-6, "shift {}", report.frame_shift);
+    }
+
+    #[test]
+    fn a_setup_with_a_wcs_other_than_the_model_frame_is_refused() {
+        let mut p = f1_project();
+        p.setups[0].wcs.origin = [1.0, 0.0, 0.0];
+        let err = check_model_update(&p, &f1_model(), &f1_model()).unwrap_err();
+        assert!(err.contains("WCS"), "{err}");
+    }
+}

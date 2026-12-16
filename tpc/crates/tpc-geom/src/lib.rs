@@ -6,7 +6,8 @@
 
 pub mod offset;
 
-use cadrum::{DVec3, Mesh, Solid, Step, Tessellation};
+pub use cadrum::{DVec3, Solid};
+use cadrum::{Mesh, Step, Tessellation};
 use std::collections::{BTreeSet, HashMap};
 use std::fs::File;
 use std::io::BufReader;
@@ -224,7 +225,24 @@ pub fn m0_expected_volume() -> f64 {
 /// * Outside the R5 40 × 30 boss, the stock is cut down to Z −4 (the OP02 contour).
 /// * Pocket 30 × 20 from Z 0 to −4, with a Ø6 island standing to Z 0 (OP01).
 /// * Two Ø3.3 holes, 4 mm deep, in the flange at Z −4, at x = ±26 (OP03, OP04).
-pub fn f1_standin_part() -> GeomResult<Vec<Solid>> {
+///
+/// The F1 fixtures for F4 (spec 11.1). `Base` is the stand-in part. The others change it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum F1Fixture {
+    Base,
+    /// The pocket wall at +X moved 2 mm inward, so the pocket shrinks to X 13 (F4 case b).
+    PocketWallMoved,
+    /// The pocket wall at +X moved 2 mm outward, to X 17. Not an F4 case: it documents the
+    /// limit of check 2, because the outline corners still land on the longer pocket edges.
+    PocketWallMovedOut,
+    /// The whole part moved 3 mm in +Y, in the model frame (F4 case c).
+    Shifted,
+    /// The stock bottom raised to Z −6, which cuts away the drill bottoms at Z −8 (F4 case d).
+    ShallowBottom,
+}
+
+/// Build an F1 fixture part, in mm.
+pub fn f1_fixture_part(fixture: F1Fixture) -> GeomResult<Vec<Solid>> {
     let z_floor = -4.0;
     let stock = Solid::cube(DVec3::new(-30.0, -20.0, -20.0), DVec3::new(30.0, 20.0, 0.0));
 
@@ -240,7 +258,12 @@ pub fn f1_standin_part() -> GeomResult<Vec<Solid>> {
     let outside = (&frame - &boss).build()?;
     let flange = (&stock - &outside).build()?;
 
-    let pocket = Solid::cube(DVec3::new(-15.0, -10.0, z_floor), DVec3::new(15.0, 10.0, 1.0));
+    let pocket_x = match fixture {
+        F1Fixture::PocketWallMoved => 13.0,
+        F1Fixture::PocketWallMovedOut => 17.0,
+        _ => 15.0,
+    };
+    let pocket = Solid::cube(DVec3::new(-15.0, -10.0, z_floor), DVec3::new(pocket_x, 10.0, 1.0));
     let cut = (&flange - &pocket).build()?;
     let island = Solid::cylinder(3.0, DVec3::Z * 4.0).translate(DVec3::new(0.0, 0.0, z_floor));
     let mut part = (&cut + &island).build()?;
@@ -249,7 +272,69 @@ pub fn f1_standin_part() -> GeomResult<Vec<Solid>> {
         let hole = Solid::cylinder(1.65, DVec3::Z * 5.0).translate(DVec3::new(x, 0.0, -8.0));
         part = (&part - &hole).build()?;
     }
+    let part = match fixture {
+        F1Fixture::Shifted => part.translate(DVec3::new(0.0, 3.0, 0.0)),
+        F1Fixture::ShallowBottom => {
+            let below = Solid::cube(DVec3::new(-31.0, -21.0, -21.0), DVec3::new(31.0, 21.0, -6.0));
+            (&part - &below).build()?
+        }
+        F1Fixture::Base | F1Fixture::PocketWallMoved | F1Fixture::PocketWallMovedOut => part,
+    };
     Ok(vec![part])
+}
+
+/// The F1 stand-in part: the `Base` fixture.
+pub fn f1_standin_part() -> GeomResult<Vec<Solid>> {
+    f1_fixture_part(F1Fixture::Base)
+}
+
+/// Distance from `p` to the nearest edge of the solids, in mm.
+pub fn distance_to_edges(solids: &[Solid], p: DVec3) -> f64 {
+    solids
+        .iter()
+        .flat_map(|s| s.iter_edge())
+        .map(|e| (e.project(p).0 - p).length())
+        .fold(f64::INFINITY, f64::min)
+}
+
+/// A circular edge: its centre and radius. The edge may be a full circle or an arc of one.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CircleEdge {
+    pub centre: DVec3,
+    pub radius: f64,
+}
+
+/// The circular edges of the solids. An edge is circular when every sampled point on it is
+/// the same distance from the centre found through three of its points.
+pub fn circle_edges(solids: &[Solid]) -> Vec<CircleEdge> {
+    let mut out = Vec::new();
+    for edge in solids.iter().flat_map(|s| s.iter_edge()) {
+        let pts = edge.approximation_segments(Tessellation::default());
+        if pts.len() < 4 {
+            continue;
+        }
+        let n = pts.len() - 1;
+        let Some((centre, radius)) = circumcircle(pts[0], pts[n / 3], pts[2 * n / 3]) else {
+            continue;
+        };
+        if pts.iter().all(|p| ((*p - centre).length() - radius).abs() < 1e-4) {
+            out.push(CircleEdge { centre, radius });
+        }
+    }
+    out
+}
+
+/// Centre and radius of the circle through three points, or `None` if they are collinear.
+fn circumcircle(a: DVec3, b: DVec3, c: DVec3) -> Option<(DVec3, f64)> {
+    let ab = b - a;
+    let ac = c - a;
+    let (d, e, f) = (ab.dot(ab), ab.dot(ac), ac.dot(ac));
+    let det = d * f - e * e;
+    if det <= 1e-12 * d * f {
+        return None;
+    }
+    let offset = ab * (f * (d - e) / (2.0 * det)) + ac * (d * (f - e) / (2.0 * det));
+    Some((a + offset, offset.length()))
 }
 
 /// Expected volume of [`f1_standin_part`] in mm³, from closed-form formulas. The R5 corners
@@ -274,6 +359,56 @@ mod f1_standin_tests {
         let expected = f1_standin_expected_volume();
         let rel = (volume - expected).abs() / expected;
         assert!(rel < 1e-6, "volume {volume:.4} mm3, expected {expected:.4} mm3");
+    }
+
+    #[test]
+    fn pocket_wall_moved_adds_two_mm_of_wall_volume() {
+        let total = |f| -> f64 { f1_fixture_part(f).unwrap().iter().map(|s| s.volume()).sum() };
+        // The pocket shrinks 2 mm in X, over its 20 mm length and 4 mm depth: 160 mm3 of wall.
+        let added = total(F1Fixture::PocketWallMoved) - total(F1Fixture::Base);
+        assert!((added - 160.0).abs() < 1e-3, "added {added} mm3, expected 160");
+    }
+
+    #[test]
+    fn pocket_wall_moved_out_removes_two_mm_of_wall_volume() {
+        let total = |f| -> f64 { f1_fixture_part(f).unwrap().iter().map(|s| s.volume()).sum() };
+        let removed = total(F1Fixture::Base) - total(F1Fixture::PocketWallMovedOut);
+        assert!((removed - 160.0).abs() < 1e-3, "removed {removed} mm3, expected 160");
+    }
+
+    #[test]
+    fn shifted_fixture_moves_three_mm_in_y() {
+        let part = f1_fixture_part(F1Fixture::Shifted).unwrap();
+        let [min, max] = bounds(&part);
+        assert!((min - DVec3::new(-30.0, -17.0, -20.0)).abs().max_element() < 1e-6, "min {min:?}");
+        assert!((max - DVec3::new(30.0, 23.0, 0.0)).abs().max_element() < 1e-6, "max {max:?}");
+    }
+
+    #[test]
+    fn shallow_bottom_fixture_starts_six_mm_down_the_stock_top_is_unchanged() {
+        let part = f1_fixture_part(F1Fixture::ShallowBottom).unwrap();
+        let [min, max] = bounds(&part);
+        assert!((min.z + 6.0).abs() < 1e-6, "min z {}", min.z);
+        assert!(max.z.abs() < 1e-6, "max z {}", max.z);
+    }
+
+    #[test]
+    fn distance_to_edges_is_zero_on_the_pocket_corner_and_0_011_past_it() {
+        let part = f1_standin_part().unwrap();
+        assert!(distance_to_edges(&part, DVec3::new(15.0, 10.0, 0.0)) < 1e-6);
+        let d = distance_to_edges(&part, DVec3::new(15.0, 10.011, 0.0));
+        assert!((d - 0.011).abs() < 1e-4, "distance {d}");
+    }
+
+    #[test]
+    fn circle_edges_find_the_drill_and_island_centres() {
+        let part = f1_standin_part().unwrap();
+        let circles = circle_edges(&part);
+        let has = |centre: DVec3, radius: f64| {
+            circles.iter().any(|c| (c.centre - centre).length() < 1e-6 && (c.radius - radius).abs() < 1e-6)
+        };
+        assert!(has(DVec3::new(26.0, 0.0, -4.0), 1.65), "drill circle at x = 26, Z -4");
+        assert!(has(DVec3::new(0.0, 0.0, 0.0), 3.0), "island circle at the origin, Z 0");
     }
 
     #[test]

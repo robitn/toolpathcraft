@@ -1,4 +1,4 @@
-# ToolpathCraft — Technical Specification (v4.22)
+# ToolpathCraft — Technical Specification (v4.23)
 
 > **Status:** Active. Standalone CAM application for a single user. Replaces the Fusion-based design (archived in `archive/Project Specification - Fusion Archive (v2.2).md`).
 > **Project name:** `ToolpathCraft` (alias `tpc`)
@@ -6,6 +6,11 @@
 > **Target stack:** Tauri v2 + Rust + Vue 3 (TypeScript / Pinia) + Three.js
 > **Current focus:** milling. Lathe turning is deferred (OD-10).
 > **Decisions:** Section 13. Open items are listed in Section 13.1.
+
+**Revision notes (v4.23, 2026-12-15):**
+- **Depth check reading fixed (4.6 check 4, D-53).** The v4.22 wording said `depthBottom` must be at or below the new model's bottom. That fails the baseline F4 (a): F1's `depthBottom` −4 is above the stock bottom −20. The check now reads: `depthBottom` must not be below the new model's bottom, to within 0.01 mm. Owner decision, 2026-12-15.
+- **F4 (b) fixes the wall direction (11.1, D-53).** The pocket wall moves 2 mm inward, so the pocket shrinks to X 13. An outward move to X 17 passes check 2, because the outline corners still lie on the longer pocket edges. That is the "not checked" limit in 4.6. Owner decision, 2026-12-15.
+- **F4 (d) wording fixed (11.1).** The case invalidates the drill operations whose bottoms are cut away, OP03 and OP04 in F1, because both share `zBottom` −8. F1's design is not changed to force one operation. Architect's call, 2026-12-15; the owner may override.
 
 **Revision notes (v4.22, 2026-12-14):**
 - **UI integration milestone set (M1b, D-52).** The UI mockup (`Scrapbook/ui-mockup/`) is ported into `tpc/` as a second stage of M1, after the engine stage (M1a) passes its exit gates. This is my call; the owner may move it. Section 12 has the staging, the gate, the port order, and the exit.
@@ -536,7 +541,7 @@ The owner re-exports a part from a CAD application and imports the new STEP file
 1. **Frame.** The report names any change in the bounding-box position larger than 0.01 mm. The loop and point checks use the stored coordinates unchanged, so a moved frame normally fails them.
 2. **Loops.** Each vertex of `outline` and each `islands` loop must lie within 0.01 mm of an edge of the new model. A vertex that lies on no edge fails.
 3. **Drill points.** Each `points` entry must lie within 0.01 mm, in X and Y, of the centre of a circular edge of the new model.
-4. **Depths.** `depthBottom` must be at or below the new model's bottom. If the new model's top is below `depthTop`, the report flags the change, and the operation is not invalidated. Its `depthTop` stays as stored (the S1 defaults rule in Section 4.4 applies to new operations only).
+4. **Depths.** `depthBottom` (`zBottom` for a drill cycle) must not be below the new model's bottom, to within the tolerance. If the new model's top is below `depthTop`, the report flags the change, and the operation is not invalidated. Its `depthTop` stays as stored (the S1 defaults rule in Section 4.4 applies to new operations only).
 5. **Retract (D-3).** `heights.retract` must still be at or above the new stock top. If not, the operation fails.
 
 **Results:**
@@ -547,7 +552,7 @@ The owner re-exports a part from a CAD application and imports the new STEP file
 
 **Tolerance:** 0.01 mm, fixed for S1. A setting comes later only if a real model needs one.
 
-**Not checked:** whether a passing operation still describes the intended feature. A loop can pass by landing on a different edge that happens to be in the same place. The report lists each valid and invalid operation so the user can review them.
+**Not checked:** whether a passing operation still describes the intended feature. A loop can pass by landing on a different edge that happens to be in the same place. A wall moved outward can also pass: a corner still lies on the longer edge (the F4 (b) limit, v4.23). The report lists each valid and invalid operation so the user can review them.
 
 ---
 
@@ -878,9 +883,9 @@ The layout is the draft in `Scrapbook/ui-main-window-v1.svg`. Its regions, top t
 * **F3 — Rejections:** a 3D operation; an unsupported cycle; an unknown `toolId`; a duplicate tool `number`; a setup rotated about Y; an arc with mismatched radius; a zero-sweep arc (start equal to end, not a full circle); retract below stock top; `z_transition` above `z_max_mm`; a non-orthonormal WCS; a commanded angle outside travel; an unknown strategy id; an out-of-range parameter; a `schemaVersion` above the supported one.
 * **F4 — Model update (S1, v4.0):** F1's container with a changed STEP. Four cases, each checked against Section 4.6:
   * (a) the same STEP re-imported: all operations valid;
-  * (b) one pocket wall moved 2 mm: that operation invalid, the others valid;
+  * (b) one pocket wall moved 2 mm inward, so the pocket shrinks to X 13 (v4.23): that operation invalid, the others valid;
   * (c) the body moved in the model frame: all operations invalid, with the frame shift reported;
-  * (d) the model made shallower below `depthBottom`: that operation invalid.
+  * (d) the model made shallower, with its bottom raised to Z −6 (v4.23): the operations whose depth lies below the new bottom are invalid. In F1 these are OP03 and OP04 (`zBottom` −8). OP01 and OP02 stay valid.
 * **F5 — AP214 (S1, v4.0):** a STEP file exported from Fusion as AP214. It reads with the expected volume and bounds, and F1's pocket loops match its edges. The fixture is the owner's Fusion export, to be added to `tpc/testdata/`. Not yet present.
 * **F6 — Design History (removed; D-47):** no fixture or acceptance test. The operations list remains program order; Undo/Redo covers project edits (D-35).
 * **F7 — Material-removal display (S2, D-36):** F1's sequence run. The stock volume removed after each operation matches the expected volume for that operation to the grid resolution. Playback of one operation removes material only within its tool sweeps.
@@ -1115,6 +1120,7 @@ Every 3+1 program is dry-run on the machine (air cut, spindle off, or stock remo
 | **D-50** | Owner direction, 2026-12-14. `cadrum`/OCCT is to be replaced by `monstertruck` 0.4.3 (`monstertruck-io`, `-meshing`, `-topology`). SolidCore and truck are dropped as candidates. The spec is updated to test it (Section 11.5). Result: it passes read, volume and bounds, per-face meshing, circle and edge queries, and F4 (a) to (d) on a Fusion AP214 file, an AP242 file, the M0 control, and a feature part; it fails STEP length units (an inch file reads 25.4 times small). One transitive crate, `xxhash-rust`, is BSL-1.0 and needs an owner ruling against the `CLAUDE.md` licence list. **Superseded by D-51 (2026-12-14).** |
 | **D-51** | Owner decision, 2026-12-14. `cadrum` 0.9.3 with its prebuilt OCCT stays as the STEP kernel (D-14). monstertruck is not adopted; its test results stay in Section 11.5. The D-44 interim exception for `cadrum` is made permanent by the owner. OD-19 is closed. No migration work is planned. |
 | **D-52** | My call, 2026-12-14; the owner may move it. The UI mockup is ported into `tpc/` in a second stage of M1 (M1b), after the engine stage (M1a) passes its gates: F1 golden, F4 and F5 fixtures, and the `tpc-core` command stack. The mockup is frozen at the gate and is a design reference; mock state is not ported; the frontend becomes a view over Tauri commands shared with the MCP server. Staging, port order, and exit are in Section 12. |
+| **D-53** | Owner decision, 2026-12-15. Two readings of Section 4.6 and 11.1 are fixed. (1) Check 4 depth: `depthBottom` (or `zBottom`) must not be below the new model's bottom, within 0.01 mm. The v4.22 wording was inverted and failed F4 (a). (2) F4 (b) moves the pocket wall 2 mm inward. An outward move passes check 2 and is recorded as a limit of the coordinate check. F4 (d) invalidates OP03 and OP04, which share depth −8; the single-operation reading is dropped (architect's call, see v4.23). |
 
 ---
 

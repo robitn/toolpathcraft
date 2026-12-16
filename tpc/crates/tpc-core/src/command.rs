@@ -7,7 +7,7 @@
 use crate::container::{sha256_hex, STEP_ENTRY};
 use crate::project::{settings_for, Document, ModelCheck, Operation, Project, Source};
 use crate::strategy::{self, Params};
-use crate::update::check_model_update;
+use crate::update::{check_model_update, read_solids};
 use serde_json::Value;
 
 /// One undoable edit. `apply` makes the change and records the state it replaced. `revert`
@@ -365,12 +365,6 @@ impl ApplyModelUpdate {
     }
 }
 
-fn solids_of(step: &[u8]) -> Result<Vec<tpc_geom::Solid>, String> {
-    tpc_geom::read_step_bytes(step)
-        .map(|f| f.solids)
-        .map_err(|e| format!("STEP does not read: {e}"))
-}
-
 impl Command for ApplyModelUpdate {
     fn label(&self) -> String {
         "Update model".into()
@@ -378,7 +372,7 @@ impl Command for ApplyModelUpdate {
 
     fn apply(&mut self, doc: &mut Document) -> Result<(), String> {
         // Every fallible step runs before the document changes.
-        let report = check_model_update(&doc.project, &solids_of(&doc.step)?, &solids_of(&self.new_step)?)?;
+        let report = check_model_update(&doc.project, &read_solids(&doc.step)?, &read_solids(&self.new_step)?)?;
         let sha = sha256_hex(&self.new_step);
         let saved = Saved {
             step: doc.step.clone(),

@@ -4,6 +4,7 @@
 
 use crate::command::{ApplyModelUpdate, Command, CommandStack};
 use crate::project::{load_project, save_project, Document};
+use crate::update::{check_model_update, read_solids, UpdateReport};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug)]
@@ -103,6 +104,14 @@ impl Session {
             self.write(&path).map_err(|e| format!("update applied but not saved: {e}"))?;
         }
         Ok(())
+    }
+
+    /// Update model, preview (spec 4.6): the checks for a new STEP, with nothing changed. Apply
+    /// runs the same checks, so the preview and the recorded failures agree.
+    pub fn preview_model_update(&self, new_step: &[u8]) -> Result<UpdateReport, String> {
+        let old = read_solids(&self.doc.step)?;
+        let new = read_solids(new_step)?;
+        check_model_update(&self.doc.project, &old, &new)
     }
 
     fn write(&mut self, path: &Path) -> Result<(), String> {
@@ -275,5 +284,47 @@ mod tests {
         s.apply_model_update(step_bytes("f4/f4-b-pocket-wall-moved.step")).unwrap();
         assert!(s.is_dirty());
         assert!(s.document().project.operations[0].model_check.is_some());
+    }
+
+    #[test]
+    fn preview_reports_the_failures_and_changes_nothing() {
+        let path = scratch_copy("preview-only");
+        let s = Session::open(&path).unwrap();
+        let report = s.preview_model_update(&step_bytes("f4/f4-c-shifted.step")).unwrap();
+        std::fs::remove_file(&path).ok();
+        assert!((report.frame_shift - 3.0).abs() < 1e-6, "shift {}", report.frame_shift);
+        assert_eq!(report.ops.len(), 4);
+        assert!(report.ops.iter().all(|o| !o.is_valid()));
+        assert!(!s.is_dirty());
+        assert_eq!(s.undo_label(), None);
+        assert!(s.document().project.operations.iter().all(|o| o.model_check.is_none()));
+        assert_eq!(s.document().step, step_bytes("f1-fusion.step"));
+    }
+
+    #[test]
+    fn preview_of_the_same_step_is_all_valid_with_no_shift() {
+        let s = Session::new_unsaved(f1_doc());
+        let report = s.preview_model_update(&step_bytes("f1-fusion.step")).unwrap();
+        assert!(report.frame_shift < 1e-6);
+        assert!(report.ops.iter().all(|o| o.is_valid()));
+    }
+
+    #[test]
+    fn preview_refuses_bytes_that_are_not_step() {
+        let s = Session::new_unsaved(f1_doc());
+        assert!(s.preview_model_update(b"not a step file").is_err());
+    }
+
+    #[test]
+    fn the_preview_matches_what_apply_then_records() {
+        let mut s = Session::new_unsaved(f1_doc());
+        let new = step_bytes("f4/f4-b-pocket-wall-moved.step");
+        let report = s.preview_model_update(&new).unwrap();
+        s.apply_model_update(new).unwrap();
+        for check in &report.ops {
+            let op = s.document().project.operations.iter().find(|o| o.id == check.op_id).unwrap();
+            let recorded = op.model_check.as_ref().map(|c| c.failed_checks.clone()).unwrap_or_default();
+            assert_eq!(recorded, check.failures, "{}", check.op_id);
+        }
     }
 }

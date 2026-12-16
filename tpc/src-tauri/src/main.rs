@@ -135,6 +135,7 @@ fn main() {
             project_commands::set_parameter,
             project_commands::undo,
             project_commands::redo,
+            project_commands::preview_update,
             project_commands::update_model,
         ])
         .run(tauri::generate_context!())

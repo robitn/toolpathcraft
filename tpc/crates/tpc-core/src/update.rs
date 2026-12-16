@@ -38,6 +38,13 @@ pub struct UpdateReport {
     pub ops: Vec<OpCheck>,
 }
 
+/// The solids of a STEP file's bytes, in mm. A file that does not read is an error.
+pub fn read_solids(step: &[u8]) -> Result<Vec<Solid>, String> {
+    tpc_geom::read_step_bytes(step)
+        .map(|f| f.solids)
+        .map_err(|e| format!("STEP does not read: {e}"))
+}
+
 /// Runs the spec 4.6 checks for every operation. `old` is the current model and `new` the
 /// model being imported. Returns an error when the project cannot be checked (an unknown setup,
 /// or a setup whose WCS is not the model frame).

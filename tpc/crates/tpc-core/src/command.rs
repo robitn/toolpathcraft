@@ -448,12 +448,46 @@ impl SetGeometry {
 /// checks, or `None` when every check passes. Used by every command that changes an operation's
 /// geometry or a checked parameter, so the stored result is never stale.
 fn stored_check_for(project: &Project, op: &Operation, step: &[u8]) -> Result<Option<ModelCheck>, String> {
-    let result = check_operation_model(project, op, &read_solids(step)?)?;
-    Ok(if result.is_valid() {
-        None
-    } else {
-        Some(ModelCheck { valid: false, failed_checks: result.failures, extra: Default::default() })
-    })
+    Ok(check_operation_model(project, op, &read_solids(step)?)?.stored())
+}
+
+/// Re-run the 4.6 checks for every operation against the embedded model and store the results
+/// (D-59). Post runs this when a stored result is out of date. It is one undo step, "Check model".
+#[derive(Debug, Default)]
+pub struct RefreshModelChecks {
+    saved: Option<Vec<(String, Option<ModelCheck>)>>,
+}
+
+impl Command for RefreshModelChecks {
+    fn label(&self) -> String {
+        "Check model".into()
+    }
+
+    fn apply(&mut self, doc: &mut Document) -> Result<(), String> {
+        // The model is checked against itself: no frame shift, and each operation's own
+        // coordinates are checked for fit.
+        let solids = read_solids(&doc.step)?;
+        let report = check_model_update(&doc.project, &solids, &solids)?;
+        let saved = doc.project.operations.iter().map(|o| (o.id.clone(), o.model_check.clone())).collect();
+        for op_check in report.ops {
+            if let Some(op) = doc.project.operations.iter_mut().find(|o| o.id == op_check.op_id) {
+                op.model_check = op_check.stored();
+            }
+        }
+        self.saved = Some(saved);
+        Ok(())
+    }
+
+    fn revert(&mut self, doc: &mut Document) {
+        let Some(saved) = self.saved.take() else {
+            return;
+        };
+        for (id, check) in saved {
+            if let Some(op) = doc.project.operations.iter_mut().find(|o| o.id == id) {
+                op.model_check = check;
+            }
+        }
+    }
 }
 
 /// A drill cycle takes points only. A milling strategy takes an outline loop and optional

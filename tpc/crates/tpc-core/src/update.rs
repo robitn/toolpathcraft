@@ -7,7 +7,7 @@
 //! S1 reads loop and point coordinates in the model frame. Only the identity WCS is supported,
 //! so a setup with any other WCS is refused.
 
-use crate::project::{Loop, Operation, Project, Setup, Wcs};
+use crate::project::{Loop, ModelCheck, Operation, Project, Setup, Wcs};
 use crate::strategy::{get_path, Params};
 use tpc_geom::{bounds, circle_edges, distance_to_edges, CircleEdge, DVec3, Solid};
 
@@ -27,6 +27,15 @@ pub struct OpCheck {
 impl OpCheck {
     pub fn is_valid(&self) -> bool {
         self.failures.is_empty()
+    }
+
+    /// The form stored in the operation (D-54): `None` when every check passed.
+    pub fn stored(&self) -> Option<ModelCheck> {
+        if self.is_valid() {
+            None
+        } else {
+            Some(ModelCheck { valid: false, failed_checks: self.failures.clone(), extra: Default::default() })
+        }
     }
 }
 

@@ -2,7 +2,10 @@
 //! and whether it has edits not yet saved. Open refuses a newer `schemaVersion`. Save and Save As
 //! refuse to write a newer project, or to write over a newer container (spec 4.5).
 
-use crate::command::{ApplyModelUpdate, Command, CommandStack};
+use crate::command::{ApplyModelUpdate, Command, CommandStack, RefreshModelChecks};
+use crate::ir::Event;
+use crate::plan::plan;
+use crate::tool::ToolLibrary;
 use crate::project::{load_project, save_project, Document};
 use crate::update::{check_model_update, read_solids, UpdateReport};
 use std::path::{Path, PathBuf};
@@ -117,6 +120,37 @@ impl Session {
         let old = read_solids(&self.doc.step)?;
         let new = read_solids(new_step)?;
         check_model_update(&self.doc.project, &old, &new)
+    }
+
+    /// The post gate (spec 4.6, D-59). Re-runs the checks for every operation against the embedded
+    /// model. Stored results that are out of date are replaced in one undoable step. If any
+    /// operation fails, nothing is planned and every failed check is listed. Otherwise the
+    /// program is planned.
+    pub fn plan_for_post(&mut self) -> Result<Vec<Event>, String> {
+        let solids = read_solids(&self.doc.step)?;
+        let report = check_model_update(&self.doc.project, &solids, &solids)?;
+        let stale = report.ops.iter().any(|o| {
+            self.doc.project.operations.iter().find(|p| p.id == o.op_id).is_some_and(|p| p.model_check != o.stored())
+        });
+        if stale {
+            self.execute(Box::new(RefreshModelChecks::default()))?;
+        }
+        let failed: Vec<String> = report
+            .ops
+            .iter()
+            .filter(|o| !o.is_valid())
+            .map(|o| format!("{}: {}", o.op_id, o.failures.join("; ")))
+            .collect();
+        if !failed.is_empty() {
+            return Err(format!("not posted, the model check failed: {}", failed.join(" | ")));
+        }
+        let tools = ToolLibrary {
+            schema_version: 1,
+            units: "mm".into(),
+            tools: self.doc.project.tools.clone(),
+            extra: Default::default(),
+        };
+        plan(&self.doc.project, &tools)
     }
 
     fn write(&mut self, path: &Path) -> Result<(), String> {
@@ -296,6 +330,34 @@ mod tests {
         assert!(s.document().project.operations.iter().all(|o| o.model_check.is_none()));
         assert_eq!(std::fs::read(&path).unwrap(), before, "the file was not written");
         std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn post_refuses_a_project_whose_stored_checks_are_stale_and_stores_the_fresh_ones() {
+        // F1's stored checks say every operation is valid, but this model lowers the bottom to Z -6,
+        // so OP03 (zBottom -8) now fails. Only the stored result is stale.
+        let mut s = Session::new_unsaved(Document { project: f1_doc().project, step: step_bytes("f4/f4-d-shallow-bottom.step") });
+        let err = s.plan_for_post().unwrap_err();
+        assert!(err.contains("OP03") && err.contains("depth bottom"), "{err}");
+        assert!(s.document().project.operations[2].model_check.is_some(), "the fresh result is stored");
+        assert_eq!(s.undo_label().as_deref(), Some("Check model"));
+        assert!(s.is_dirty());
+    }
+
+    #[test]
+    fn post_of_a_valid_project_plans_and_adds_no_undo_step() {
+        let mut s = Session::new_unsaved(f1_doc());
+        let events = s.plan_for_post().unwrap();
+        assert!(!events.is_empty());
+        assert_eq!(s.undo_label(), None, "nothing was out of date, so nothing was stored");
+    }
+
+    #[test]
+    fn undoing_the_check_restores_the_stale_result() {
+        let mut s = Session::new_unsaved(Document { project: f1_doc().project, step: step_bytes("f4/f4-d-shallow-bottom.step") });
+        let _ = s.plan_for_post();
+        s.undo();
+        assert_eq!(s.document().project.operations[2].model_check, None);
     }
 
     #[test]

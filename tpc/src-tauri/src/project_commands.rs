@@ -209,6 +209,16 @@ pub fn preview_update_in(slot: &Option<Session>, step: &[u8]) -> Result<UpdatePr
     })
 }
 
+/// Post the open project (spec 4.6, D-59): the checks run first, then the G-code. Returns the
+/// program and the summary. A refusal leaves any refreshed checks in place, so the UI can show them.
+pub fn post_in(slot: &mut Option<Session>) -> Result<(String, SessionSummary), String> {
+    let s = open_session_mut(slot)?;
+    let events = s.plan_for_post()?;
+    let profile = s.document().project.machine.snapshot.clone();
+    let lines = tpc_post::emit(&events, &profile, &tpc_post::Dialect::centroid_cnc12())?;
+    Ok((lines.join("\n") + "\n", summarize(s)))
+}
+
 fn lock<'a>(state: &'a State<'_, SessionState>) -> Result<std::sync::MutexGuard<'a, Option<Session>>, String> {
     state.0.lock().map_err(|_| "the project lock is poisoned".to_string())
 }
@@ -274,6 +284,13 @@ pub fn undo(state: State<SessionState>) -> Result<SessionSummary, String> {
 pub fn redo(state: State<SessionState>) -> Result<SessionSummary, String> {
     let mut guard = lock(&state)?;
     redo_in(&mut guard)
+}
+
+/// Post the open project to G-code, after the checks (spec 4.6, D-59).
+#[tauri::command]
+pub fn post_project(state: State<SessionState>) -> Result<(String, SessionSummary), String> {
+    let mut guard = lock(&state)?;
+    post_in(&mut guard)
 }
 
 /// The Update model report for a STEP file path. Nothing is applied.
@@ -508,6 +525,42 @@ mod tests {
         let summary = summarize(&Session::new_unsaved(doc));
         assert!(!summary.operations[0].valid);
         assert!(summary.operations[1..].iter().all(|o| o.valid));
+    }
+
+    #[test]
+    fn post_returns_the_f1_golden_program() {
+        let path = scratch_copy("post-golden");
+        let mut slot = None;
+        open_in(&mut slot, &path).unwrap();
+        let (gcode, summary) = post_in(&mut slot).unwrap();
+        std::fs::remove_file(&path).ok();
+        // The same program as planning and emitting F1 directly. The motion is compared with the
+        // golden file in tpc-post; the gate must not change the program.
+        let lp = load_project(&testdata("f1.tpc")).unwrap();
+        let events = tpc_core::plan::plan(&lp.project, &lp.tools).unwrap();
+        let direct = tpc_post::emit(&events, &lp.profile, &tpc_post::Dialect::centroid_cnc12()).unwrap();
+        assert_eq!(gcode, direct.join("\n") + "\n");
+        assert!(!summary.dirty);
+    }
+
+    #[test]
+    fn post_refuses_a_stale_file_with_the_failed_checks_and_stores_the_fresh_ones() {
+        // The F1 stored checks say every operation is valid, but the embedded model is F4 (d), which
+        // lowers the bottom to Z -6. This is the stale file that post must catch (D-59).
+        let mut archive = read_archive(&testdata("f1.tpc")).unwrap();
+        archive.step = step("f4/f4-d-shallow-bottom.step");
+        let path = scratch("post-stale");
+        write_archive(&path, &archive).unwrap();
+        let mut slot = None;
+        open_in(&mut slot, &path).unwrap();
+        std::fs::remove_file(&path).ok();
+        assert!(state_in(&slot).unwrap().operations.iter().all(|o| o.valid), "the stored results start valid");
+
+        let err = post_in(&mut slot).unwrap_err();
+        assert!(err.contains("OP03") && err.contains("depth bottom"), "{err}");
+        let after = state_in(&slot).unwrap();
+        assert_eq!(after.undo_label.as_deref(), Some("Check model"));
+        assert!(after.operations.iter().any(|o| o.id == "OP03" && !o.valid));
     }
 
     #[test]

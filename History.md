@@ -31,12 +31,12 @@
 * The zip change was not checked in the running app.
 
 **Commits**
-* The zip fix (`tpc/Cargo.lock`, `tpc/crates/tpc-core/Cargo.toml`, `tpc/crates/tpc-core/src/container.rs`) and this entry are committed together on `main` (local, not pushed).
-* The push to `origin/main` was NOT done. GitHub rejected it with "push declined due to email privacy restrictions". All 53 commits on `main` (52 earlier plus the zip commit) are authored with the owner's private email, and the account blocks command-line pushes that expose it. The pending push includes the M1b branch and `5736c5f` (Scrapbook untracked), which removes the three `Scrapbook/*.rs` files from the remote tip. Their content remains in the remote's older history.
-* The Entry 49 statement "Commits: None" referred to the state before the merge. The branch commit `9a045a5` is now on local `main`, not on `origin/main`.
+* The zip fix (`tpc/Cargo.lock`, `tpc/crates/tpc-core/Cargo.toml`, `tpc/crates/tpc-core/src/container.rs`) and this entry are committed on `main` as `e60bc25`.
+* The first push was rejected by GitHub with "push declined due to email privacy restrictions". The 53 unpushed commits were authored with the owner's private email, and the account blocks command-line pushes that expose it. The owner chose to rewrite them to the GitHub no-reply address (`2889336+robitn@users.noreply.github.com`). The rewrite changed every hash, and the tree of each commit is the same as before.
+* `main` was then pushed: `5d6f4ec..e60bc25`. The push includes the M1b branch (`9a045a5`, now a different hash on `main`) and `5736c5f`, which untracks `Scrapbook/`. That commit removes the three tracked `Scrapbook/*.rs` files from the remote tip. Their content remains in the remote's older history.
+* Commit hashes cited in earlier entries for the 53 rewritten commits are now stale. The old hashes are still in `git reflog` on the owner's Mac. The commit messages are unchanged.
 
 **Open items**
-* Owner: push is blocked. Either turn off "Block command line pushes that expose my email" in GitHub email settings, or approve rewriting the 53 unpushed commits to a no-reply author address (a history rewrite, not done). Then push `main`.
 * Owner: decide whether the `Scrapbook/*.rs` content in the remote's older history needs removing. Rewriting published history is a separate, destructive step and has not been done.
 * M1b step 5: the playback bar and toolpath drawing on selection and visibility. Next when the owner gives the go-ahead.
 * M1b step 6: the tool library and machine profile managers, with the material presets panel (D-62). Build the dialogs from the screenshot named above.

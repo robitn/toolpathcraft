@@ -655,6 +655,31 @@ mod fixture_tests {
         assert!((max - DVec3::new(30.0, 20.0, 30.0)).abs().max_element() < 1e-6, "max {max:?}");
     }
 
+    /// Fusion 360 export of the Z-Axis Motor Mount as AP242, copied from `Scrapbook/`.
+    /// Read once by hand earlier: 92 × 24 × 92 mm, 137780.94 mm³, 65 faces.
+    fn motor_ap242_path() -> std::path::PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/z_axis_motor_ap242.step")
+    }
+
+    #[test]
+    fn fusion_motor_ap242_export_reads_with_expected_volume_and_bounds() {
+        let file = read_step_file(&motor_ap242_path()).expect("read Z-Axis Motor Mount AP242 export");
+        let text = std::fs::read_to_string(motor_ap242_path()).expect("read the Motor Mount text");
+        assert!(text.contains("AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF"), "not an AP242 header");
+        assert_eq!(file.solids.len(), 1, "expected one body");
+        assert_eq!(file.declared_unit, Some(DeclaredUnit::Millimetre));
+        let volume: f64 = file.solids.iter().map(|s| s.volume()).sum();
+        assert!((volume - 137780.94).abs() < 0.01, "volume {volume:.4} mm3, expected 137780.94");
+
+        let [min, max] = bounds(&file.solids);
+        let size = max - min;
+        assert!((size - DVec3::new(92.0, 24.0, 92.0)).abs().max_element() < 1e-3, "size {size:?}");
+
+        let mesh = tessellate_display(&file.solids).expect("tessellate Z-Axis Motor Mount");
+        assert!(!mesh.indices.is_empty(), "no triangles");
+        assert_eq!(mesh.indices.len() % 3, 0, "index count is not a multiple of 3");
+    }
+
     #[test]
     fn bundled_fixtures_declare_millimetres() {
         for path in [fixture_path(), ap214_fixture_path()] {

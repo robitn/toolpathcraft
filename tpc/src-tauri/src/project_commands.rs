@@ -72,7 +72,9 @@ fn summarize(s: &Session) -> SessionSummary {
         .iter()
         .map(|op| {
             let failed_checks = op.model_check.as_ref().map(|c| c.failed_checks.clone()).unwrap_or_default();
-            OperationStatus { id: op.id.clone(), name: op.name.clone(), valid: failed_checks.is_empty(), failed_checks }
+            // A stored check that says `valid: false` is invalid even with no messages.
+            let valid = op.model_check.as_ref().is_none_or(|c| c.valid && c.failed_checks.is_empty());
+            OperationStatus { id: op.id.clone(), name: op.name.clone(), valid, failed_checks }
         })
         .collect();
     SessionSummary {
@@ -493,6 +495,19 @@ mod tests {
         assert!(edited.dirty);
         assert_eq!(edited.undo_label.as_deref(), Some("Edit geometry"));
         assert_eq!(undo_in(&mut slot).unwrap().undo_label, None);
+    }
+
+    #[test]
+    fn an_operation_whose_stored_check_says_invalid_is_not_shown_valid_even_with_no_messages() {
+        let mut doc = {
+            let loaded = load_project(&testdata("f1.tpc")).unwrap();
+            tpc_core::project::Document { project: loaded.project, step: loaded.step }
+        };
+        doc.project.operations[0].model_check =
+            Some(tpc_core::project::ModelCheck { valid: false, failed_checks: Vec::new(), extra: Default::default() });
+        let summary = summarize(&Session::new_unsaved(doc));
+        assert!(!summary.operations[0].valid);
+        assert!(summary.operations[1..].iter().all(|o| o.valid));
     }
 
     #[test]

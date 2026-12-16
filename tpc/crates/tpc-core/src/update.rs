@@ -53,20 +53,33 @@ pub fn check_model_update(project: &Project, old: &[Solid], new: &[Solid]) -> Re
     let circles = circle_edges(new);
     let mut ops = Vec::with_capacity(project.operations.len());
     for op in &project.operations {
-        let setup = project
-            .setups
-            .iter()
-            .find(|s| s.id == op.setup_id)
-            .ok_or_else(|| format!("operation {} names unknown setup {}", op.id, op.setup_id))?;
-        if !is_model_frame(&setup.wcs) {
-            return Err(format!(
-                "setup {} has a WCS other than the model frame; S1 checks take model-frame coordinates",
-                setup.id
-            ));
-        }
+        let setup = setup_for(project, op)?;
         ops.push(check_op(op, setup, new, &circles, [min, max]));
     }
     Ok(UpdateReport { frame_shift: frame_shift(old, new), ops })
+}
+
+/// Runs the same checks for one operation against `model`. Used when an operation's geometry is
+/// edited, so the stored result matches the geometry (spec 4.5, D-57). `op` may be a candidate
+/// that is not yet in `project`.
+pub fn check_operation_model(project: &Project, op: &Operation, model: &[Solid]) -> Result<OpCheck, String> {
+    let setup = setup_for(project, op)?;
+    Ok(check_op(op, setup, model, &circle_edges(model), bounds(model)))
+}
+
+fn setup_for<'a>(project: &'a Project, op: &Operation) -> Result<&'a Setup, String> {
+    let setup = project
+        .setups
+        .iter()
+        .find(|s| s.id == op.setup_id)
+        .ok_or_else(|| format!("operation {} names unknown setup {}", op.id, op.setup_id))?;
+    if !is_model_frame(&setup.wcs) {
+        return Err(format!(
+            "setup {} has a WCS other than the model frame; S1 checks take model-frame coordinates",
+            setup.id
+        ));
+    }
+    Ok(setup)
 }
 
 fn check_op(op: &Operation, setup: &Setup, new: &[Solid], circles: &[CircleEdge], [min, max]: [DVec3; 2]) -> OpCheck {
@@ -87,7 +100,7 @@ fn check_op(op: &Operation, setup: &Setup, new: &[Solid], circles: &[CircleEdge]
             .iter()
             .map(|c| (c.centre.x - pt.x).hypot(c.centre.y - pt.y))
             .fold(f64::INFINITY, f64::min);
-        if d > TOLERANCE_MM {
+        if d.is_nan() || d > TOLERANCE_MM {
             check.failures.push(format!(
                 "drill point {i} ({}, {}) is {d:.3} mm from the nearest circle centre",
                 pt.x, pt.y
@@ -127,7 +140,7 @@ fn check_loop(check: &mut OpCheck, kind: &str, lp: &Loop, depth_top: Option<f64>
     };
     for (i, v) in lp.vertices.iter().enumerate() {
         let d = distance_to_edges(new, DVec3::new(v[0], v[1], z));
-        if d > TOLERANCE_MM {
+        if d.is_nan() || d > TOLERANCE_MM {
             check.failures.push(format!("{kind} vertex {i} is {d:.3} mm from the nearest edge"));
         }
     }
@@ -204,6 +217,13 @@ mod tests {
         let p = contour_with_outline(&[[20.009, 0.0, 0.0], [20.0, 5.0, 0.0]]);
         let c = check_of(&p, "OP02", &block(-20.0, 0.0));
         assert!(c.is_valid(), "failures: {:?}", c.failures);
+    }
+
+    #[test]
+    fn a_loop_vertex_with_a_nan_coordinate_fails_and_does_not_pass() {
+        let p = contour_with_outline(&[[f64::NAN, 0.0, 0.0], [20.0, 5.0, 0.0]]);
+        let c = check_of(&p, "OP02", &block(-20.0, 0.0));
+        assert!(c.failures.iter().any(|f| f.starts_with("outline vertex 0")), "failures: {:?}", c.failures);
     }
 
     #[test]

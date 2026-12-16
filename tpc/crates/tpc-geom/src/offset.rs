@@ -191,6 +191,14 @@ mod tests {
     }
 
     #[test]
+    fn a_nan_zero_or_negative_stepover_is_refused() {
+        for step in [f64::NAN, 0.0, -2.4] {
+            let err = pocket_levels(&f1_outer(), &[f1_island()], 3.0, step, 10).unwrap_err();
+            assert!(err.contains("stepover must be positive"), "{step}: {err}");
+        }
+    }
+
+    #[test]
     fn f1_level0_is_outer_rect_and_island_circle() {
         let levels = pocket_levels(&f1_outer(), &[f1_island()], 3.0, 2.4, 10).unwrap();
         let l0 = &levels[0];

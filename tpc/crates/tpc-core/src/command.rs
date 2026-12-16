@@ -7,7 +7,7 @@
 use crate::container::{sha256_hex, STEP_ENTRY};
 use crate::project::{settings_for, Document, Geometry, Loop, ModelCheck, Operation, Project, Source};
 use crate::strategy::{self, Params};
-use crate::update::{check_model_update, read_solids};
+use crate::update::{check_model_update, check_operation_model, read_solids};
 use serde_json::Value;
 
 /// One undoable edit. `apply` makes the change and records the state it replaced. `revert`
@@ -417,7 +417,9 @@ impl Command for ApplyModelUpdate {
 }
 
 /// Replace an operation's picked geometry (spec 4.5): loops for a milling strategy, points for a
-/// drill cycle. The operation's `modelCheck` is cleared in the same command, so undo restores both.
+/// drill cycle. The new geometry is checked against the embedded model (spec 4.6 checks 2 to 5,
+/// D-57), and the operation's `modelCheck` holds the failed checks, or is cleared when it passed.
+/// Geometry and check change in the same command, so undo restores both.
 #[derive(Debug)]
 pub struct SetGeometry {
     op_id: String,
@@ -432,8 +434,8 @@ impl SetGeometry {
 }
 
 /// A drill cycle takes points only. A milling strategy takes an outline loop and optional
-/// island loops, and each loop needs at least three vertices. The check does not look at the
-/// model; a model update does that (spec 4.6).
+/// island loops, and each loop needs at least three vertices. This only checks the kind of
+/// geometry. The model check is done in `apply`.
 fn check_geometry_kind(op: &Operation, g: &Geometry) -> Result<(), String> {
     let loop_ok = |l: &Loop| l.vertices.len() >= 3;
     if op.strategy.id == "drill.cycle" {
@@ -467,10 +469,18 @@ impl Command for SetGeometry {
         let p = &mut doc.project;
         let i = op_index(p, &self.op_id)?;
         check_geometry_kind(&p.operations[i], &self.geometry)?;
+        // Every fallible step runs before the document changes.
+        let mut candidate = p.operations[i].clone();
+        candidate.geometry = self.geometry.clone();
+        let result = check_operation_model(p, &candidate, &read_solids(&doc.step)?)?;
         let op = &mut p.operations[i];
         self.saved = Some((op.geometry.clone(), op.model_check.clone()));
-        op.geometry = self.geometry.clone();
-        op.model_check = None;
+        op.geometry = candidate.geometry;
+        op.model_check = if result.is_valid() {
+            None
+        } else {
+            Some(ModelCheck { valid: false, failed_checks: result.failures, extra: Default::default() })
+        };
         Ok(())
     }
 
@@ -741,16 +751,37 @@ mod tests {
         outline(&[[-20.0, -10.0, 0.0], [20.0, -10.0, 0.0], [20.0, 10.0, 0.0], [-20.0, 10.0, 0.0]])
     }
 
+    /// The pocket rim of the F1 model, at the top face: every vertex is on a model edge.
+    fn rim_outline() -> Geometry {
+        outline(&[[15.0, -10.0, 0.0], [15.0, 10.0, 0.0], [-15.0, 10.0, 0.0], [-15.0, -10.0, 0.0]])
+    }
+
     #[test]
-    fn set_geometry_replaces_the_points_and_clears_only_that_operations_model_check() {
+    fn set_geometry_that_matches_the_embedded_model_clears_that_operations_check_only() {
         let mut d = f1();
         let mut st = CommandStack::new();
         st.execute(&mut d, Box::new(ApplyModelUpdate::new(step_bytes("f4/f4-c-shifted.step")))).unwrap();
         assert!(stored_check(&d, "OP03").is_some());
-        st.execute(&mut d, Box::new(SetGeometry::new("OP03", points(&[(-25.0, 1.0)])))).unwrap();
-        assert_eq!(d.project.operations[2].geometry.points[0].x, -25.0);
+        // The shifted model has its holes at Y + 3.
+        st.execute(&mut d, Box::new(SetGeometry::new("OP03", points(&[(-26.0, 3.0)])))).unwrap();
+        assert_eq!(d.project.operations[2].geometry.points[0].y, 3.0);
         assert_eq!(stored_check(&d, "OP03"), None);
         assert!(stored_check(&d, "OP04").is_some(), "other operations keep their checks");
+    }
+
+    #[test]
+    fn set_geometry_that_misses_the_embedded_model_stores_the_failed_check() {
+        let mut d = f1();
+        let mut st = CommandStack::new();
+        assert_eq!(stored_check(&d, "OP03"), None);
+        st.execute(&mut d, Box::new(SetGeometry::new("OP03", points(&[(-25.0, 1.0)])))).unwrap();
+        let check = stored_check(&d, "OP03").expect("the edit is checked against the model");
+        assert!(!check.valid);
+        assert_eq!(check.failed_checks.len(), 1, "{:?}", check.failed_checks);
+        assert!(check.failed_checks[0].starts_with("drill point 0"), "{:?}", check.failed_checks);
+        assert_eq!(stored_check(&d, "OP04"), None, "other operations are not checked");
+        st.undo(&mut d);
+        assert_eq!(stored_check(&d, "OP03"), None, "undo restores the earlier check");
     }
 
     #[test]
@@ -758,12 +789,24 @@ mod tests {
         let mut d = f1();
         let mut st = CommandStack::new();
         st.execute(&mut d, Box::new(ApplyModelUpdate::new(step_bytes("f4/f4-d-shallow-bottom.step")))).unwrap();
+        assert_eq!(stored_check(&d, "OP02"), None, "F4 (d) leaves the contour valid");
         let before = bytes(&d);
-        st.execute(&mut d, Box::new(SetGeometry::new("OP02", box_outline()))).unwrap();
+        st.execute(&mut d, Box::new(SetGeometry::new("OP02", rim_outline()))).unwrap();
         assert_eq!(stored_check(&d, "OP02"), None);
         assert_eq!(st.undo_label(), Some("Edit geometry".to_string()));
         st.undo(&mut d);
         assert_eq!(bytes(&d), before);
+    }
+
+    #[test]
+    fn set_geometry_with_an_outline_off_the_model_stores_the_failed_check() {
+        let mut d = f1();
+        let mut st = CommandStack::new();
+        // (7, 7) is inside the pocket and on no model edge at Z 0.
+        let off_model = outline(&[[7.0, 7.0, 0.0], [8.0, 7.0, 0.0], [8.0, 8.0, 0.0]]);
+        st.execute(&mut d, Box::new(SetGeometry::new("OP02", off_model))).unwrap();
+        let check = stored_check(&d, "OP02").expect("the edit is checked against the model");
+        assert!(check.failed_checks.iter().any(|f| f.starts_with("outline vertex")), "{:?}", check.failed_checks);
     }
 
     #[test]

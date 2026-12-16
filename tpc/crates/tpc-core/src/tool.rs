@@ -111,3 +111,24 @@ impl ToolLibrary {
         self.tools.iter().find(|t| t.id == id)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn library(diameter: f64) -> ToolLibrary {
+        let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/f1/tool-library.json")).unwrap();
+        let mut lib: ToolLibrary = serde_json::from_str(&text).unwrap();
+        lib.tools[0].diameter = diameter;
+        lib
+    }
+
+    #[test]
+    fn a_nan_zero_or_negative_diameter_is_refused() {
+        for d in [f64::NAN, 0.0, -3.0] {
+            let err = library(d).validated_mm().unwrap_err();
+            assert!(err.contains("non-positive diameter"), "{d}: {err}");
+        }
+        assert!(library(6.0).validated_mm().is_ok());
+    }
+}

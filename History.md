@@ -9,6 +9,42 @@
 
 ---
 
+## Entry 45 — 2026-12-15
+
+**Summary:** Fixed the four review findings left open in Entry 44. A geometry edit is now checked against the embedded model, an operation whose stored check says invalid is shown invalid, NaN distances are rejected explicitly, and the NaN guards in `tool.rs` and `offset.rs` have tests. Spec v4.28 records the geometry-edit rule as D-57, which changes the clearing rule D-54 set. The owner has not yet confirmed D-57. M1b has not started.
+
+**Work completed**
+1. `SetGeometry` runs the spec 4.6 checks for the edited operation against the embedded model, in the same command. `modelCheck` holds the failed checks, or is cleared when all pass. Undo restores geometry and check. New `check_operation_model` in `update.rs`, shared with the model-update path.
+   * Two old tests asserted the clearing and were rewritten. New tests cover a point or outline that misses the model.
+   * A setup with a non-identity WCS now refuses a geometry edit, because the checks take model-frame coordinates only.
+   * The edit re-reads the embedded STEP each time. This may be slow on a large model. Not measured.
+2. `update.rs`: distance checks use `d.is_nan() || d > TOLERANCE_MM`. This was not a live bug: a NaN vertex already failed, and removing the guard still passes the new test. The guard is defensive.
+3. `summarize` shows an operation as invalid when its stored `modelCheck` has `valid: false`, even with an empty `failedChecks`.
+4. New tests for the rewritten NaN guards: `tool.rs` (NaN, zero and negative diameter) and `pocket_levels` (NaN, zero and negative stepover). Removing either guard makes its test fail.
+* `Project Specification.md` v4.28: the 4.5 `modelCheck` rule, a revision note, and D-57.
+
+**Decisions**
+* D-57 is the architect's choice. A geometry edit re-runs the checks instead of clearing `modelCheck`. It replaces the clearing rule in D-54. The owner said to fix the finding but has not confirmed the new rule.
+
+**Corrections**
+* A test I wrote assumed the 40 × 20 box outline is off the F1 model. It is not: F1's contour is a 40 × 30 shape with vertices at X ±20. The test now uses vertices that are on no model edge.
+
+**Checks**
+* `cargo test --workspace`: tpc-core 116 unit, 5 F4 and 2 F5 integration; tpc-app 15; tpc-geom 31; tpc-post 2; F1 golden 2. All pass.
+* `cargo clippy --workspace --all-targets`: zero warnings.
+* The new SetGeometry and summary tests failed before the change. The `tool.rs`, `offset.rs` and NaN-vertex tests passed on first run, so they are regression tests. The `tool.rs` and `offset.rs` guards were mutation-checked. The `update.rs` guard was not caught, as noted above.
+
+**Commits**
+* `71d7821`: the four fixes, their tests, and spec v4.28.
+
+**Open items**
+* Owner: confirm or change D-56 and D-57.
+* Owner: the mockup backup, and whether to rewrite history.
+* M1b (the UI port) has not started. It needs your go-ahead. The UI must pass the preview's `sha256` to `update_model`, use `close_project`, and handle a refused geometry edit.
+* Carried from Entry 42: no frontend calls to the Tauri commands, no viewport re-picking, no native file dialogs, no undo entry for Save As, and the import's user-folder profile lookup is not tested.
+
+---
+
 ## Entry 44 — 2026-12-15
 
 **Summary:** Reviewed the day's code on request and fixed the first three findings: Update model no longer saves the user's other unsaved edits, an unsaved project can now be closed with an explicit discard, and the Update model apply is tied to the previewed file by a SHA-256. Spec v4.27 records the rules as D-56. The owner has not yet confirmed D-56. M1b has not started.

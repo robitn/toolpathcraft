@@ -9,6 +9,49 @@
 
 ---
 
+## Entry 42 — 2026-12-15
+
+**Summary:** Closed the M1a engine work. The owner's F5 fixture (the Fusion export of F1, as AP214 and AP242) is in `testdata/` and passes, the owner confirmed the import defaults, the picked-geometry rules and the no-real-projects assumption, and the ten workspace clippy lints are fixed without a behaviour change. The M1a gate is met on the engine side. M1b (the UI port) has not started.
+
+**Work completed**
+* `testdata/F_testblock-AP214.step` and `testdata/F_testblock-AP242.step`: the owner's Fusion export of F1. Both read with the F1 volume (40758.8327 mm³), the F1 bounds (60 × 40 × 20 mm), and the same 14 circular edges as the F1 model.
+* `tpc-core/tests/f5_owner_export.rs` (new): both exports read as F1, and every F1 operation passes the model-update checks against them. Two tests. The expected values come from the F1 closed form, so this checks the files against the spec, not against an earlier read.
+* Clippy: the ten lints in the workspace are fixed.
+  * Negated float comparisons (four, in `plan.rs`, `tool.rs`, `offset.rs`): written as explicit `is_nan()` checks. NaN is still rejected. A plain `<=` would have let NaN through.
+  * `map_or` (four, in `strategy.rs`, `plan.rs`, `tpc-post`): `is_some_and` and `is_none_or`.
+  * Index loops (two, in `plan.rs` and `tpc-post`): iterator loops that keep the NaN skip.
+  * `plan.rs`: a new test, `depth_levels_refuses_nan_and_non_increasing_depths`.
+* `Project Specification.md`: v4.25. F5 points to the owner's files. Section 5.1 records the import defaults. Section 4.5 records the picked-geometry rules and the confirmation that there are no real projects in the old form. D-55 records the confirmations.
+
+**Decisions**
+* The owner confirmed the import defaults (setup `S1` "Top", identity WCS at `G54`, stock box equal to the model's bounding box with no allowance), the picked-geometry rules (drills take points; milling takes loops of at least three vertices), and that no real projects exist in the old `project.tpc.json` form.
+* The clippy fixes keep the NaN rejection that the negated comparisons provided. Two of the rewritten checks, in `tool.rs` and `offset.rs`, have no direct test. They follow the same pattern as the tested `depth_levels` change.
+
+**Correction**
+* In an earlier message I said two of the ten clippy lints were negated comparisons. The breakdown is four negated comparisons, four `map_or` simplifications, and two index loops. Entries 40 and 41 are correct: they give ten in total and no breakdown.
+
+**Checks**
+* `cargo test --workspace`: tpc-core 111 unit and 5 F4 integration and 2 F5 integration, tpc-app 10, tpc-geom 30, tpc-post 2, F1 golden 2. All pass.
+* `cargo clippy --workspace --all-targets`: zero warnings.
+
+**Commits**
+* `452c093`: the clippy fixes and the NaN test.
+* `c8fb7f9`: the F5 fixtures, the F5 test and spec v4.25.
+
+**M1a gate (spec 12)**
+* F1 golden test: passes.
+* F4 fixtures (a) to (d): pass.
+* F5 fixtures: pass.
+* Command stack: passes its tests.
+
+**Open items**
+* M1b (the UI port) has not started. It needs your go-ahead.
+* Not built: a frontend that calls the Tauri commands, viewport re-picking, and native file dialogs.
+* Not built: an undo entry for Save As, which is not a command.
+* Not tested: the import's user-folder profile lookup. It runs only inside the app.
+* Scrapbook: 15 tracked files are deleted in the working tree (`Scrapbook/*.svg` and `*.svg.png`), and some untracked files are present (the dialog notes and two STEP files). These are kept out of the repository, as the owner asked, and nothing in `.gitignore` has changed for them.
+* Nothing else from this work is uncommitted. The only pending changes are the Scrapbook entries above.
+
 ## Entry 41 — 2026-12-15
 
 **Summary:** Added the geometry-edit command, so re-picking an operation's outline, islands or drill points clears that operation's `modelCheck` in the same undoable step (spec 4.5). Wired it through Tauri as `set_geometry`. The viewport re-picking itself is M1b work, and no frontend calls the commands yet.

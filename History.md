@@ -9,6 +9,40 @@
 
 ---
 
+## Entry 43 — 2026-12-15
+
+**Summary:** Took `Scrapbook/` out of the repository and recorded that in the spec as v4.26. The folder is git-ignored and no longer tracked, and its 2,139 files stay on disk on the owner's Mac. The UI mockup in `Scrapbook/ui-mockup/` is still the source for the M1b port. M1b has not started.
+
+**Work completed**
+* `181c165`: `.gitignore` ignores `Scrapbook/`. Files already tracked stay tracked.
+* `5736c5f`: removed the 89 tracked `Scrapbook/` files from the index. The files stay in the working folder. Earlier commits still contain them. History was not rewritten.
+* `4c7658c`: `Project Specification.md` v4.26.
+  * Revision note: `Scrapbook/` is local, not in the repository.
+  * Each `Scrapbook/` reference now says "local, not in the repository": D-52, the MPM and TLM drafts, the main window layout, Section 8, OD-11, and Section 15.2.
+  * The M1b archive item (after M1b exit) notes that the mockup is local.
+  * 11.5 (AP242 sample): the Motor Mount file is a Fusion export, not a SolidCraft export. The repo copy is `tpc/testdata/z_axis_motor_ap242.step`.
+* `CLAUDE.md` is unchanged. Line 13 still says `Scrapbook/` holds reference samples. It does not say the folder is local-only.
+
+**Decisions**
+* The owner's direction: `Scrapbook/` is used only for development on the Mac. The mockup files are worth keeping, and the rest will be useless once development is done.
+
+**Checks**
+* `git ls-files Scrapbook`: 0 files tracked.
+* `find Scrapbook -type f`: 2,139 files on disk.
+* `git status`: clean after the spec commit.
+
+**Corrections to Entry 42**
+* Entry 42 said 15 `Scrapbook/` files were deleted in the working tree and that nothing in `.gitignore` had changed for them. Both statements were true when written. Commits `181c165` and `5736c5f` have since resolved them.
+
+**Open items**
+* Owner decision: whether a backup of the mockup is kept outside the repository. It is not decided.
+* Owner decision: whether `CLAUDE.md` line 13 should say `Scrapbook/` is local-only. Not changed.
+* Owner decision: whether to rewrite history to remove the old `Scrapbook/` files from earlier commits. Not done, and not recommended without an explicit go-ahead.
+* M1b (the UI port) has not started. It needs your go-ahead.
+* Carried from Entry 42: no frontend calls to the Tauri commands, no viewport re-picking, no native file dialogs, no undo entry for Save As, and the import's user-folder profile lookup is not tested.
+
+---
+
 ## Entry 42 — 2026-12-15
 
 **Summary:** Closed the M1a engine work. The owner's F5 fixture (the Fusion export of F1, as AP214 and AP242) is in `testdata/` and passes, the owner confirmed the import defaults, the picked-geometry rules and the no-real-projects assumption, and the ten workspace clippy lints are fixed without a behaviour change. The M1a gate is met on the engine side. M1b (the UI port) has not started.

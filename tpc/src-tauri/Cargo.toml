@@ -8,6 +8,8 @@ tpc-geom = { version = "0.0.1", path = "../crates/tpc-geom" }
 tpc-core = { path = "../crates/tpc-core" }
 tpc-post = { path = "../crates/tpc-post" }
 tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

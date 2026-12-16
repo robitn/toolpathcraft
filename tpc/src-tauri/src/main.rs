@@ -4,6 +4,8 @@
 //! preview segments. The F1 project is read from the repo's testdata, which is
 //! a development path. A project picker comes later.
 
+mod project_commands;
+
 use std::path::{Path, PathBuf};
 use tauri::{Manager, PhysicalPosition, PhysicalSize, WebviewWindow, WindowEvent};
 use tpc_core::ir::Event;
@@ -120,7 +122,21 @@ fn main() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![get_test_mesh, get_f1_gcode, get_f1_toolpaths])
+        .manage(project_commands::SessionState::default())
+        .invoke_handler(tauri::generate_handler![
+            get_test_mesh,
+            get_f1_gcode,
+            get_f1_toolpaths,
+            project_commands::session_state,
+            project_commands::open_project,
+            project_commands::import_step,
+            project_commands::save_project,
+            project_commands::save_project_as,
+            project_commands::set_parameter,
+            project_commands::undo,
+            project_commands::redo,
+            project_commands::update_model,
+        ])
         .run(tauri::generate_context!())
         .expect("error while running ToolpathCraft");
 }

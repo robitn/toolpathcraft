@@ -13,7 +13,8 @@ use serde_json::Value;
 /// One undoable edit. `apply` makes the change and records the state it replaced. `revert`
 /// restores that state. `apply` runs again on redo, so it must overwrite what it recorded.
 /// When `apply` fails, the project is left unchanged.
-pub trait Command: std::fmt::Debug {
+/// `Send` because the open project is shared with the app's command handlers.
+pub trait Command: std::fmt::Debug + Send {
     /// Menu label, for example "Set stepover".
     fn label(&self) -> String;
     fn apply(&mut self, doc: &mut Document) -> Result<(), String>;

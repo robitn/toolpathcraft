@@ -133,6 +133,44 @@ mod fixture_tests {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/m0_block_v1.step")
     }
 
+    fn ap214_fixture_path() -> std::path::PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/z_axis_stepper_mount_ap214.step")
+    }
+
+    #[test]
+    fn independent_fusion_ap214_export_reads_and_tessellates() {
+        let solids = read_step_file(&ap214_fixture_path()).expect("read Z-Axis Stepper Mount AP214 export");
+        assert_eq!(solids.len(), 1, "expected one body");
+
+        let [min, max] = bounds(&solids);
+        for value in [min.x, min.y, min.z, max.x, max.y, max.z] {
+            assert!(value.is_finite(), "bounds contain a non-finite value");
+        }
+        assert!(max.x > min.x, "empty X extent");
+        assert!(max.y > min.y, "empty Y extent");
+        assert!(max.z > min.z, "empty Z extent");
+
+        let volume: f64 = solids.iter().map(|s| s.volume()).sum();
+        assert!(volume.is_finite() && volume > 0.0, "invalid volume {volume}");
+
+        let mesh = tessellate_display(&solids).expect("tessellate Z-Axis Stepper Mount");
+        assert!(!mesh.vertices.is_empty(), "no vertices");
+        assert_eq!(mesh.indices.len() % 3, 0, "index count is not a multiple of 3");
+        assert!(!mesh.indices.is_empty(), "no triangles");
+        let max_index = mesh.indices.iter().copied().max().unwrap_or(0);
+        assert!(max_index < mesh.vertices.len(), "index out of range");
+        println!(
+            "AP214 verification: solids={}, volume={:.6}, bounds=[{:?}, {:?}], vertices={}, triangles={}, indices={}",
+            solids.len(),
+            volume,
+            min,
+            max,
+            mesh.vertices.len(),
+            mesh.indices.len() / 3,
+            mesh.indices.len()
+        );
+    }
+
     #[test]
     fn solidcraft_ap242_export_reads_with_expected_volume_and_bounds() {
         let solids = read_step_file(&fixture_path()).expect("read SolidCraft export");

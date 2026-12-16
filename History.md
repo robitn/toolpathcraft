@@ -9,6 +9,183 @@
 
 ---
 
+## Entry 34 — 2026-12-14
+
+**Summary:** Rebuilt the mockup's View Cube as a chamfered 3D navigation widget with an arrow ring, taking the FreeCAD navigation cube as inspiration only (the design and code are my own).
+
+**Work completed**
+* `ViewCube.vue` is now a small Three.js scene: a chamfered cube with 26 facets (6 faces, 12 edges, 8 corners), face labels, an axis triad at the lower front-left corner, and hover highlight with a tooltip naming the view. The cube turns with the main camera. Clicking a facet rotates the view to it.
+* Arrow ring (SVG): four step arrows orbit by 15°, two curved arrows turn the view 90° about the vertical axis, Home returns to the isometric view. ISO | PER (orthographic or perspective) stays under the cube as asked earlier.
+* `scene.js`: added `orbitBy(dAz, dEl)`; `setViewDir` can keep the current pan target.
+* Checked in headless Chrome with real mouse events: facet hover and click, tilt, quarter turns both ways, Home, no console errors. Found and fixed unclickable curved-arrow hit areas.
+
+* Added drag-to-orbit on the cube (follow-up request): the model turns with the pointer at 0.6° per px, the viewport follows live, and a drag of more than 3 px does not count as a click. Left-drag in the viewport already orbits in Orbit mode, and the cube follows it. Verified with real mouse events.
+
+**Open items**
+* No roll arrows; FreeCAD's cube has roll arrows and a menu button, which were not copied.
+* Step size (15°), bevel width and colours are my choices.
+* The earlier DOM/CSS cube and its test selectors (`.zone`, `.face`) are gone.
+
+## Entry 33 — 2026-12-14
+
+**Summary:** Set the milestone for porting the UI mockup into `tpc/`: a second stage of M1 (M1b), gated on the engine stage (M1a). Recorded in the spec as v4.22 and D-52.
+
+**Decisions**
+* D-52 (my call, owner may move it): the port starts when F1 golden, F4 and F5, and the `tpc-core` command stack pass. The mockup is frozen at that point, mock state is not ported, and the frontend binds to Tauri commands shared with the MCP server.
+* Reasons: the mockup draws invented toolpaths and keeps its own JS undo stack, while the spec puts the command stack in `tpc-core` (D-35), so porting earlier would be thrown away. The M1 exit gates were all engine-side, and the UI items were listed in M1 without a gate.
+
+**Work completed**
+* Added the M1 staging block, port rules, port order and M1b exit to Section 12, a v4.22 revision note, and D-52.
+
+**Open items**
+* The owner confirms the gate and the split, or moves them.
+* After M1b, archive or remove `Scrapbook/ui-mockup/` (owner confirms).
+
+## Entry 32 — 2026-12-14
+
+**Summary:** Restructured the mockup's Browser so the root is the Setup, holding the stock, machine, origin and the Operations container, per the owner's last note in `1) Mockup-UI.md`.
+
+**Work completed**
+* `BrowserTree.vue`: root `Setup 1` (collapsible) containing Stock, Machine, Origin, a greyed Workholding placeholder, and a collapsible Operations container with the `BrowserItem`s and the Sequence / By tool toggle. Tool Library moved to a footer link outside the setup. Machine opens the Machine Profile Manager.
+* Added a 16 px origin icon. Checked in headless Chrome: rows, both collapse toggles and the Machine link work, with no console errors.
+
+**Open items**
+* The owner's "?tbd" item after Origin: the owner confirmed Work holding / Fixture library and Stock to part offset, and said more will follow. Both are greyed rows in the mockup with no behaviour.
+* The Origin row shows only "WCS G54 · Z+ up". It has no coordinates and no editing.
+
+## Entry 31 — 2026-12-14
+
+**Summary:** Worked through the new `Scrapbook/1) Mockup-UI.md` list in the UI mockup: ribbon, View Cube, playback and the Browser items. Tested the interactions in headless Chrome over the DevTools protocol.
+
+**Work completed**
+* Copied the ribbon icons into `ui-mockup/src/ribbon-icons/` and dropped the `@ribbon` alias. Seven 48 px placeholders (files 12 to 18: stock, contour, pocket, edit, delete, machine profile, workholding) and seven 16 px item icons (status, eye, menu, chevron) were drawn in the same style.
+* Ribbon: removed the tabs, the View tab and the `group-box` boxes. It is now one row of labelled, divided sections (Setup, 2D, 3D, Drill, Actions, Manage) with 48 px icons. Unbuilt commands are greyed with a reason.
+* View Cube: 3×3 click zones per face (26 views), hover highlight shared by zones with the same view, smooth camera animation, and an ISO | PER toggle (orthographic or perspective camera).
+* Playback: new `playback.js`. The cursor advances by elapsed time using each block's feed, so it glides along blocks. Fixed-width scrub bar (320 px). « and » go to the start or end of the operation; ‹ and › go to the previous or next block end. Fixed a negative-time bug on the first frame found in testing.
+* Browser: new `BrowserItem.vue` for every operation (expand to the tool, eye toggle, 16 px operation and status icons, menu with Edit, Rename, Duplicate, Show/Hide, Move up/down, Delete). All visible toolpaths are drawn; the selected one is bright. Added duplicate, rename, delete-by-id and visibility actions to `state.js`.
+* Verified by script: 26 distinct cube directions; cube angles for Top, Bottom and a corner; ISO | PER toggle; smooth playback samples; next/prev from a fractional position; menu actions; no console errors on the final run.
+
+**Open items**
+* Status icons: 'warning' appears only when an operation is flagged for regeneration after an edit; 'error' when validation fails. Other warning causes are not defined.
+* Placeholder icons (files 12 to 18) and the 24 px viewport-bar icons are mine and may be replaced.
+* "Simulate" only toggles playback. Facing, Engrave, 3D, Adaptive, Tap, Stock and Workholding are greyed placeholders.
+* The mockup has no automated tests; the interaction checks were a throwaway script that was not kept.
+
+## Entry 30 — 2026-12-14
+
+**Summary:** Did item 1 of `TTD.md` (`Scrapbook/1) Mockup-UI.md`) in the UI mockup: fixed the View Cube orientation and added the bottom viewport bar. Also cleared my temporary files from `/tmp`.
+
+**Work completed**
+* View Cube: the camera elevation had the wrong sign, so Top and Bottom were swapped. It now uses `rotateX(-el)`. Checked in headless Chrome at the ISO view: Top is up, Front and Right match the model. Other views (Bottom, Left, Back) were not checked.
+* Bottom panel: already removed from `App.vue`. The empty `DesignHistory.vue` stub and the unused `.history` CSS were deleted with owner confirmation.
+* New borderless viewport bar, centred at the bottom: Orbit, Pan, Zoom and Fit, then Grid, Axes, Stock outline, Part and Toolpath toggles. The left mouse button follows the chosen mode (`scene.js` `setMode`, `fit`, `setDisplay`).
+* `cam-ribbon-icons-48px` holds only operation icons, so nine new 48 px SVGs in the same style are in `Scrapbook/ui-mockup/src/icons/`.
+* Owner corrections: the viewport bar icons are 24 px (the nine SVGs now render at 24 px), and the top ribbon uses the icons in `cam-ribbon-icons-48px` (`01` for Add pocket and Add contour, `03` Add drill, `08` New setup, `09` Tool library, `11` Post). `04`, `05`, `06`, `07` and `10` have no ribbon button in the mockup yet. Added a `@ribbon` alias and `server.fs.allow` in `vite.config.js`.
+* Moved the "browser locked" note above the bar. README updated. The mockup builds.
+* Deleted `/tmp/mt-eval` and my other scratch files. Left the Autodesk socket, `cc-socks`, `claude-501` and the root-owned `powerlog`, which are not mine.
+
+**Open items**
+* The icons are my drawings; the owner may want to replace them.
+* Items 2 onward in `TTD.md` are not started.
+
+## Entry 29 — 2026-12-14
+
+**Summary:** The owner decided to keep `cadrum`/OCCT after the monstertruck test, so the spec was reverted to that kernel (v4.21, D-51) and OD-19 closed.
+
+**Work completed**
+* Updated Sections 5.1, 9.1, 11.5 and 13, and the `tpc-geom` crate comment, to say `cadrum`/OCCT is kept. Section 11.5 stays as a record of the monstertruck results.
+
+**Decisions**
+* D-51 supersedes D-50. The `cadrum` exception in D-44 is permanent. No migration is planned.
+
+**Open items**
+* None added. The scratch crate and fixtures in `/tmp/mt-eval` are not in the repo.
+
+## Entry 28 — 2026-12-14
+
+**Summary:** Per owner direction, replaced `cadrum`/OCCT with `monstertruck` 0.4.3 as the STEP kernel under test, tested it in a scratch crate outside the repo, and recorded the plan and results in the spec (v4.20, D-50). monstertruck passes the geometry checks but fails STEP length units, and one transitive crate has a licence that needs an owner ruling. No source code in `tpc/` was changed.
+
+**Work completed**
+* Built a scratch crate at `/tmp/mt-eval` (`monstertruck-io`, `-meshing`, `-topology`, `-modeling`, `-assembly`, all `=0.4.3`) that reads STEP, meshes, fits circles from edge curves, and runs the Section 4.6 update checks.
+* Ran it on the Fusion AP214 file (I1), the SolidCraft AP242 Motor Mount, the M0 control, and a feature part built in FreeCAD (I2, with three F4 variants). Checked reference values against OCCT through FreeCAD.
+* Results: all files read with nothing dropped; every face meshes; bounds exact; mesh volume within 0.006% at 0.002–0.007 mm tolerance; 46/46, 67/67 and 14/14 circles match OCCT; vertex-on-edge check accepts 0.009 mm and rejects 0.011 mm on a line and a circle; F4 (a), (c), (d) behave as specified, and (b) shows the known Section 4.6 limit.
+* **Failed:** STEP length units. An inch file reads 25.4 times small; OCCT reads it correctly.
+* Cost: clean release build 35 s, 314 MB; debug build 18 s, 0.45 s rebuild; no C compiled; `cargo check` passes for Windows MSVC and Linux (link and run not tested). Installed the `x86_64-pc-windows-msvc` and `x86_64-unknown-linux-gnu` rustup targets for this.
+* Licence audit: all 115 crates from crates.io; `xxhash-rust` 0.8.21 is BSL-1.0, outside the `CLAUDE.md` list.
+* Updated the spec: v4.20 revision note, Section 5.1, Section 11.5 rewritten as the monstertruck plan with results, OD-19 reopened, D-49 marked superseded, D-50 added.
+
+**Decisions**
+* D-50: owner direction to replace `cadrum`/OCCT with monstertruck. D-14 and the D-44 `cadrum` exception stay until `tpc-geom` is migrated.
+
+**Open items**
+* Rule on `xxhash-rust` (BSL-1.0).
+* Implement unit reading (or reject non-mm files) in `tpc-geom`.
+* Test a freeform-surface file (B-spline, torus, sphere) and a multi-solid file.
+* Windows link and run (OD-7).
+* Migrate `tpc-geom`: reader, display mesh and normals, test-part builder and STEP writer. Not started; waiting for owner go-ahead.
+* Fixtures for I2 variants and the inch file are in `/tmp/mt-eval/files` and are not yet in `tpc/testdata/`.
+
+## Entry 27 — 2026-12-14
+
+**Summary:** Verified the independent Fusion/AP214 `Z-Axis Stepper Mount.step` fixture through the existing `cadrum`/OCCT geometry path, and closed OD-19 without adopting SolidCore or truck.
+
+**Work completed**
+* Copied the owner-supplied fixture into `tpc/testdata/z_axis_stepper_mount_ap214.step`.
+* Added a focused `tpc-geom` regression test that reads every solid, validates finite non-zero bounds and volume, tessellates the display mesh, and checks triangle/index integrity.
+* The test passed: one solid, volume 271517.752121 mm³, bounds `-100.0000001/-0.0000001/-60.0000001` to `100.0000001/12.0000001/60.0000001`, 2486 vertices, 2496 triangles, and 7488 indices.
+
+**Decisions**
+* Closed OD-19 and recorded D-49.
+* Retained `cadrum` 0.9.3/OCCT under D-14; neither candidate replacement is adopted.
+
+**Open items**
+* None added by this verification.
+
+## Entry 26 — 2026-12-13
+
+**Summary:** Completed the focused truck-stepio AP214 ingest test. Truck passed a known-volume AP214 export, but the raw Fusion AP214 export failed during ruststep parsing, so independent Fusion AP214 support is not established.
+
+**Work completed**
+* Exported the M0 solid as AP214 and added it as `tpc/testdata/m0_block_ap214.step`.
+* Built a scratch `truck-stepio` 0.3.0 evaluation crate outside the repository.
+* The AP214 M0 export parsed as one shell with nine faces, every face tessellated, 380 triangles were produced, bounds matched exactly, and mesh volume was 48101.768921 mm³ against 48101.16 exact.
+* Tested a local Fusion AP214 export, `SHF12 v3.step`. Raw parsing failed at `DATA;` in ruststep 0.4.0 before geometry conversion.
+* Repeated the Fusion test after removing header comments and after normalizing the header and line endings; the parser still failed at `DATA;`.
+
+**Decisions**
+* Recorded D-48 and v4.18. Truck is not considered proven for independent Fusion AP214 support.
+* D-14 remains in force. OD-19 remains open.
+
+**Open items**
+* Continue OD-19 with SolidCore and truck on independent, complex, inch, model-update, and Windows cases.
+* The scratch truck evaluation crate remains outside the repository.
+
+## Entry 25 — 2026-12-13
+
+**Summary:** Dropped the Design History feature from the current design. The project will keep an ordered operations list and session-only Undo/Redo, without rollback markers or history traversal.
+
+**Decisions**
+* Added D-47 to supersede D-34 and remove Design History from the project schema, UI layout, posting rules, browser behavior, and model-update behavior.
+* Updated D-35 to remove marker-navigation rules. D-37, D-40, and D-43 are amended to describe the Design-History-free layout.
+
+**Work completed**
+* Updated the README and the engineering specification for the dropped feature.
+* Removed Design History requirements from M1 scope, project schema, frontend layout, and acceptance expectations.
+
+**Open items**
+* None.
+
+## Entry 24 — 2026-12-13
+
+**Summary:** Added a repository README describing the ToolpathCraft project, current M1 status, repository layout, prerequisites, development commands, fixture testing, and implementation milestones.
+
+**Work completed**
+* Created `README.md` from the current specification and verified workspace structure.
+* Documented the Tauri/Vue/Rust architecture, implemented foundations, in-progress M1 scope, and build/test commands.
+
+**Open items**
+* No implementation behavior was changed.
+
 ## Entry 23 — 2026-12-13
 
 **Summary:** The follow-up test plan for OD-19 is recorded, so SolidCore and truck can be compared on evidence that is independent of SolidCraft. Nothing in this plan has been run, no product code was changed, and the plan is not yet written into the spec.

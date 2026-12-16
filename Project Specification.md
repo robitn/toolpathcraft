@@ -1,4 +1,4 @@
-# ToolpathCraft — Technical Specification (v4.16)
+# ToolpathCraft — Technical Specification (v4.22)
 
 > **Status:** Active. Standalone CAM application for a single user. Replaces the Fusion-based design (archived in `archive/Project Specification - Fusion Archive (v2.2).md`).
 > **Project name:** `ToolpathCraft` (alias `tpc`)
@@ -6,6 +6,24 @@
 > **Target stack:** Tauri v2 + Rust + Vue 3 (TypeScript / Pinia) + Three.js
 > **Current focus:** milling. Lathe turning is deferred (OD-10).
 > **Decisions:** Section 13. Open items are listed in Section 13.1.
+
+**Revision notes (v4.22, 2026-12-14):**
+- **UI integration milestone set (M1b, D-52).** The UI mockup (`Scrapbook/ui-mockup/`) is ported into `tpc/` as a second stage of M1, after the engine stage (M1a) passes its exit gates. This is my call; the owner may move it. Section 12 has the staging, the gate, the port order, and the exit.
+
+**Revision notes (v4.21, 2026-12-14):**
+- **`cadrum`/OCCT is kept as the STEP kernel (D-51, OD-19 closed).** Owner decision after the monstertruck test. D-50 is superseded. The monstertruck results stay in Section 11.5 as a record, and no migration is planned. The `CLAUDE.md` Build Sources exception for `cadrum` and its prebuilt OCCT is now permanent, by owner decision.
+
+**Revision notes (v4.20, 2026-12-14):**
+- **monstertruck replaces `cadrum`/OCCT as the STEP kernel under test (D-50, OD-19 reopened).** Owner direction. SolidCore and truck are dropped as candidates. Section 11.5 is rewritten as the monstertruck test plan, and its results are recorded there. monstertruck 0.4.3 passed every geometry check on the Fusion AP214 file, the SolidCraft AP242 file, the M0 control, and a FreeCAD-built feature part. Two items block closing OD-19: it ignores the STEP length unit (an inch file reads 25.4 times too small), and one transitive crate (`xxhash-rust`, BSL-1.0) is outside the `CLAUDE.md` licence list. `cadrum` stays in the tree until `tpc-geom` is migrated; the migration has not started.
+
+**Revision notes (v4.18, 2026-12-13):**
+- **Truck AP214 testing completed (D-48).** Truck 0.3.0 passed `m0_block_ap214.step`: one shell, nine faces, correct `−30/−20/0` to `30/20/30` bounds, 380 triangles, and mesh volume 48101.77 mm³ versus 48101.16 exact. A raw local Fusion AP214 export was rejected by ruststep before geometry conversion. A header-normalized copy also reached no usable parse, so truck is not a pass for the independent Fusion AP214 check. OD-19 remains open.
+
+**Revision notes (v4.19, 2026-12-14):**
+- **OD-19 closed (D-49).** The independent Autodesk/Fusion `Z-Axis Stepper Mount.step` AP214 fixture reads and tessellates through `cadrum`/OCCT: one solid, 271517.752121 mm³ volume, bounds `-100.0000001/-0.0000001/-60.0000001` to `100.0000001/12.0000001/60.0000001`, 2486 vertices, and 2496 triangles. Neither SolidCore nor truck is adopted as an OCCT replacement. `cadrum` remains the pinned STEP binding under D-14.
+
+**Revision notes (v4.17, 2026-12-13):**
+- **Design History is dropped (D-47).** It no longer appears in the project schema, UI layout, browser tree behavior, posting rules, or model-update plan. The operation list remains program order. Undo/Redo remains session-only (D-35).
 
 **Revision notes (v4.16, 2026-12-13):**
 - **OD-19 kernel evaluation plan added (Section 11.5).** It lists the input files, the checks, and the cost measurements for SolidCore and truck. No decision changes. D-14 stays until the plan is run.
@@ -24,7 +42,7 @@
 
 **Revision notes (v4.12, owner direction 2026-12-12):**
 - **The operation card floats (D-43).** It is no longer docked on the right. It can be moved anywhere over the window, and its position is saved. OK commits and closes it. Cancel discards and closes it.
-- **While the card is open (D-43):** the viewport accepts orbit (tilt), pan, zoom, and View Cube input. The browser tree and the Design History strip are locked. Undo and Redo are disabled.
+- **While the card is open (D-43):** the viewport accepts orbit (tilt), pan, zoom, and View Cube input. The browser tree is locked. Undo and Redo are disabled.
 - Supersedes the right-docked placement in D-40 and in Sections 8.2, 8.4, and 8.9.
 
 **Revision notes (v4.11, owner direction 2026-12-12):**
@@ -39,8 +57,8 @@
 - **Tool library manager (D-41):** designed in Section 8.6.1. It is a dialog with a list on the left and an editor on the right. A draft is in `Scrapbook/ui-tool-library-v1.svg`.
 
 **Revision notes (v4.8, UI design, owner direction 2026-12-12):**
-- **Section 8 rewritten to the draft layout (D-40).** The layout is in `Scrapbook/ui-main-window-v1.svg`. Regions: menu bar, document tab bar with model status, ribbon, browser tree (left), viewport (centre) with the playback bar, View Cube and operation card (right), and the Design History strip (bottom).
-- The playback bar sits in the viewport column, above Design History (previously "placement set in the UI design task").
+- **Section 8 rewritten to the draft layout (D-40).** The layout is in `Scrapbook/ui-main-window-v1.svg`. Regions: menu bar, document tab bar with model status, ribbon, browser tree (left), viewport (centre) with the playback bar, View Cube and operation card over the window. Design History was removed by D-47.
+- The playback bar sits in the viewport column along the bottom edge.
 - Post settings are a dialog opened from the Post ribbon tab, not a docked drawer. *(v4.14: the original reason, that the right edge held the operation card, no longer applies since the card floats, D-43. A dialog is kept as the design.)*
 - Library managers open as dialogs. The title bar no longer holds App or Undo/Redo, which are in the menu bar.
 
@@ -48,10 +66,10 @@
 - **Operation dialog commits on OK (D-39).** Edits in the operation card are staged. OK commits them as one Undo/Redo command, and Cancel discards them (Section 8.4).
 
 **Revision notes (v4.6, owner direction 2026-12-12):**
-- **Two Operations views (D-38):** the browser tree's Operations branch has two views, Sequence (the default, program order) and By tool (grouped under each tool). A small toggle in the branch header switches between them. Sequence is the program order. By tool is display only. It never changes the program or the Design History (Section 8.2).
+- **Two Operations views (D-38):** the browser tree's Operations branch has two views, Sequence (the default, program order) and By tool (grouped under each tool). A small toggle in the branch header switches between them. Sequence is the program order. By tool is display only and never changes the program (Section 8.2).
 
 **Revision notes (v4.5, owner direction 2026-12-12):**
-- **Browser tree (D-37):** the operation tree is a browser panel docked to the left window edge (`BrowserTree.vue`). Its Operations branch lists operations in Design History order, so the tree and the Design History strip agree (Section 8.2). The earlier grouping by tool is dropped (architect's call).
+- **Browser tree (D-37):** the operation tree is a browser panel docked to the left window edge (`BrowserTree.vue`). Its Operations branch lists operations in program order (Section 8.2). The earlier grouping by tool is dropped (architect's call).
 
 **Revision notes (v4.4, owner direction 2026-12-12):**
 - **Material-removal display is wanted (D-36).** A simulation run shows the stock being cut. This supersedes D-6, which limited the stock model to collision checks. The display is built on the S2 stock model (Section 5.5), so it lands in S2. It is not in S1.
@@ -59,12 +77,9 @@
 - OD-18 is closed by the owner's answer (Section 13.2).
 
 **Revision notes (v4.3, owner direction 2026-12-12):**
-- Undo/Redo and Design History are separate (D-35 and D-34). They replace the v4.2 wording of D-32.
+- Undo/Redo is session-only (D-35). Design History was later dropped (D-47).
 - **Undo/Redo (D-35):** a session-only command stack over every edit to the project (for example SetStepover, ChangeTool, DeleteOperation, ReorderOperation). Undo reverses the most recent command, whatever object it touched. It is not saved in the file (Section 8.7).
-- **Design History (D-34):** the persisted, ordered list of operations in `project.json`, with a rollback marker. It is a record of the features added to the document. Moving the marker suspends later operations without deleting them. Edits mark only the affected operation and those after it as dirty (Section 8.8).
-- Design History is a linear sequence, not a graph. Each operation depends on the one before it.
-- Posting requires the marker on the last operation (Section 8.8). This is an architect's call.
-- OD-18 is opened. A stock view for each marker position conflicts with D-6 and needs a decision.
+- The former rollback-marker behavior is removed by D-47.
 
 **Revision notes (v4.2, owner direction 2026-12-12):**
 - The edit-history timeline is named **Design History** (D-32). It runs along the bottom of the document window and is traversable: click an entry to move to that state, and undo and redo move along it. Section 8.7 replaces the v4.1 wording.
@@ -180,7 +195,7 @@
 
 | Stage | Scope | Exit gate |
 |---|---|---|
-| **S1** | 3-axis milling. Operations: contour, pocket (contour-parallel offsets), drill. Native tool library. Rhai post engine with the Centroid CNC12 dialect script (OD-2). G-code emitter with arcs. Viewport with toolpaths, shown when an operation is selected (D-36). STEP import (AP214, AP242). `.tpc` project container (D-25). Model update with invalidation (Section 4.6, D-26). Full-circle and up-to-360° arcs in one command (D-29). Tool and machine managers (D-30). Preferences, user defaults with restore (D-31). Window and dialog persistence. Menu bar (macOS system menu; Windows in-window) and ribbon shell (D-33). Undo and redo over every edit (D-35). Design History with rollback marker (D-34). | Golden test F1 passes (Section 11.2). Model-update fixtures F4 pass (Section 11.1). |
+| **S1** | 3-axis milling. Operations: contour, pocket (contour-parallel offsets), drill. Native tool library. Rhai post engine with the Centroid CNC12 dialect script (OD-2). G-code emitter with arcs. Viewport with toolpaths, shown when an operation is selected (D-36). STEP import (AP214, AP242). `.tpc` project container (D-25). Model update with invalidation (Section 4.6, D-26). Full-circle and up-to-360° arcs in one command (D-29). Tool and machine managers (D-30). Preferences, user defaults with restore (D-31). Window and dialog persistence. Menu bar (macOS system menu; Windows in-window) and ribbon shell (D-33). Undo and redo over every edit (D-35). | Golden test F1 passes (Section 11.2). Model-update fixtures F4 pass (Section 11.1). |
 | **S2** | Stock model (voxel heightfield, OD-4). Collision and holder checks. Cycle-time estimate. Full ingest validation. Retract and flute checks. Workholding library and manager, with the fixture-bounds check (D-30). Material-removal display in the simulation run (D-36). Adaptive and trochoidal clearing (D-20). | F1 passes. Collision fixture passes. |
 | **S3** | 3+1 milling for setups rotated about machine X. Transition retracts. A-index emission. | F2 passes, and the 3+1 cases of F3 pass, as unit and fixture tests. Machine dry run passes (Section 11.4). |
 | **S4** | 4th-axis cylindrical wrapping (milling). | Per-feature fixture tests. |
@@ -206,7 +221,7 @@ tpc/
 ├── crates/
 │   ├── tpc-core/          # ClPoint IR, Setups, native tool library, operation and project schemas, WCS,
 │   │                           #   `.tpc` container read and write (D-25), command stack for Undo/Redo (D-35)
-│   ├── tpc-geom/          # OCCT STEP ingest and display meshing, picked-geometry checks (Section 4.6),
+│   ├── tpc-geom/          # OCCT STEP ingest and display meshing (D-51), picked-geometry checks (Section 4.6),
 │   │                           #   2D offsets (cavalier_contours), pocket generation
 │   ├── tpc-bridge/        # PartSource trait: STEP file source (S1)
 │   ├── tpc-sim/           # Stock heightfield, collision and holder checks (S2, parry3d)
@@ -222,7 +237,6 @@ tpc/
     │   ├── OperationPanel.vue  # Floating operation card, movable; generated from strategy declarations (Sections 8.4, D-43)
     │   ├── Viewport3D.vue      # Three.js canvas: B-rep faces/edges, stock, toolpaths, View Cube
     │   ├── PlaybackBar.vue     # Playback and DRO bar in the viewport column: play, speed, stepping, scrubber, G-code line sync (Section 8.2)
-    │   ├── DesignHistory.vue   # Design History strip along the bottom, with rollback marker (Section 8.8)
     │   ├── MenuBar.vue         # In-window menu bar on Windows only; macOS uses the system menu bar (Section 8.5)
     │   ├── Managers/           # Tool library, machine, and workholding managers (Section 8.6)
     │   └── PreferencesDialog.vue  # General preferences (Section 8.5)
@@ -507,8 +521,7 @@ Rules:
 * Each tool's `id` is the `toolId` that operations use.
 * **Migration:** the `project.tpc.json` form is retired. The S1 test fixtures are converted to the container (Section 11.1). The app does not read the old form. Assumed, not checked: the owner has no real projects in the old form. Confirm before M1 closes.
 * **`defaults`** (optional): values by strategy id. This is the project layer of the defaults in Section 4.4. Absent means no project defaults.
-* **`operations`:** list order is program order. The list is the Design History (Section 8.8, D-34).
-* **`designHistory`** (optional): `{ "marker": "<operation id>" }` sets the rollback marker. Absent or `null` means the marker is on the last operation. An id that matches no operation is a reject (Section 6.1).
+* **`operations`:** list order is program order. There is no separate history or rollback marker (D-47).
 * **Unknown keys and versions:** Section 4.4.
 * The example's stock top is 10 mm, so the retract of 15 mm is at or above it (D-3).
 
@@ -517,7 +530,7 @@ Rules:
 ### 4.6 Model update and invalidation (S1, D-26)
 The owner re-exports a part from a CAD application and imports the new STEP file into the open project.
 
-**Command:** `Update model…` takes a STEP file and runs the checks below. It shows a report first. Nothing changes until the user applies it. On apply, the new STEP replaces `model/part.step`, and the container is saved (Section 4.5). Applying a model update is one Undo/Redo command (Section 8.7). It is not a Design History entry (Section 8.8).
+**Command:** `Update model…` takes a STEP file and runs the checks below. It shows a report first. Nothing changes until the user applies it. On apply, the new STEP replaces `model/part.step`, and the container is saved (Section 4.5). Applying a model update is one Undo/Redo command (Section 8.7).
 
 **Checks, per operation:**
 1. **Frame.** The report names any change in the bounding-box position larger than 0.01 mm. The loop and point checks use the stored coordinates unchanged, so a moved frame normally fails them.
@@ -541,8 +554,9 @@ The owner re-exports a part from a CAD application and imports the new STEP file
 ## 5. Geometry, Toolpaths & Motion (`tpc-geom`, `tpc-sim`)
 
 ### 5.1 Ingest and display [S1]
-* STEP is read through an OCCT binding. **`truck-stepio` is not used**: its docs state that STEP input is not yet available (checked 2026-12-11).
-* **Under evaluation (v4.13, D-44, OD-19):** SolidCore from tangency-labs, as a possible replacement for the OCCT binding. Until the test decides, the binding below stays.
+* STEP is read through an OCCT binding today. **`truck-stepio` is not used**: its ruststep parser rejected the Fusion AP214 export (D-48). monstertruck, a fork of it, parses that file (Section 11.5).
+* **Kernel decision (v4.21, D-51, OD-19):** `cadrum`/OCCT is kept. `monstertruck` 0.4.3 was tested as a replacement and is not adopted; results are in Section 11.5.
+* **Truck AP214 result (v4.18, D-48):** `truck-stepio` 0.3.0 passed the known-volume AP214 M0 export in `tpc/testdata/m0_block_ap214.step`. It read one shell and nine faces, tessellated 380 triangles, returned the exact M0 bounds, and gave 48101.77 mm³ versus 48101.16 exact. A local raw Fusion AP214 export was rejected by ruststep 0.4.0 at `DATA;` during parsing; header normalization did not make it importable. This does not establish Fusion AP214 support.
 * Binding: `cadrum` 0.9.3 (chosen in M0, D-14). `cargo build` downloads a prebuilt OCCT 8.0.2 for the target (macOS arm64 verified; Windows and Linux listed by the crate). Pin the crate version and record the OCCT version. `opencascade-rs` was not evaluated.
 * STEP input (v4.0): the targets are AP214 and AP242, from any CAD application. The reader accepts an AP242 file exported by SolidCraft, and the M0 fixture reads with the expected volume and bounds. AP214 is not yet tested. S1 adds an AP214 fixture exported from Fusion (Section 11.1). AP203 is not a target.
 * Geometry is selected by explicit picks in the viewport: edge loops (outline and islands) and drill points, stored as coordinates (D-8, D-24). Automatic feature recognition is out of scope for S1 (OD-6). Face names from a CAD file are not used.
@@ -589,7 +603,7 @@ Not in scope for S1–S4. When lathe is reopened, its rules are specified then. 
 
 ### 5.5 Stock model and collision [S2]
 * **Stock model:** a top-down voxel heightfield per setup, updated after each operation (OD-4). Grid resolution is a profile setting, default 0.1 mm.
-* **Material-removal display (S2, D-36):** a simulation run cuts the stock as the playback advances. The removal follows the same tool sweeps as the collision check, and the display and the check read the same heightfield. Playback from the start of the sequence to the marker shows the stock state at the marker (Section 8.8).
+* **Material-removal display (S2, D-36):** a simulation run cuts the stock as the playback advances. The removal follows the same tool sweeps as the collision check, and the display and the check read the same heightfield.
 * **Cross-setup stock (S3, gap, OD-20):** the heightfield above is top-down in one setup's frame. In S3 (3+1), material removed in one setup must still be absent in the next setup, which has a different orientation, and one heightfield per setup does not carry it. Options, not decided: (a) a tri-dexel grid in the stock frame, which is exact for A indexes of 0, 90, 180, and 270 degrees because they line up with the machine axes, and approximate at any other angle; (b) a voxel grid; (c) resampling the heightfield into each setup's frame, which loses undercut and side-wall detail. S4 wrapping may suit a polar or cylindrical grid. S1 and S2 are not affected. The choice is made when S3 starts, and no tri-dexel code is built before then.
 * **Accuracy:** exact for the S1 tool types (flat, ball, drill) cutting from the top, to the grid resolution. A tool that undercuts (T-slot, dovetail) is outside S1 and would need a different model.
 * **Performance:** frame-rate and update-cost targets are not yet measured. They are set at S2 exit.
@@ -620,7 +634,6 @@ Not in scope for S1–S4. When lathe is reopened, its rules are specified then. 
 * A stock box with zero or negative extent.
 * A rotated setup in a project with `a_axis.enabled = false`.
 * A `.tpc` container without a readable `project.json` or `model/part.step`, or whose STEP entry does not read as a solid (D-25).
-* A `designHistory.marker` that names no operation in the list (Section 4.5).
 
 ### 6.2 Warnings (the project loads and emits)
 * Engaged length (`stockTop − min cut Z`) exceeds `flute_length − flute_margin_mm`. Default margin 1.0 mm.
@@ -708,14 +721,14 @@ Checked against the local Centroid documentation in `~/Developer/CentroidDocumen
 ```
 
 ### 8.2 Frontend panels
-* **Browser tree (left, D-37; `BrowserTree.vue`):** a tree docked to the left window edge with four branches: Setups, Stock, Operations, and Tool Library. The Operations branch lists operations in Design History order (Section 8.8). Each row shows its number, name, tool number, and estimated cycle time, and has a visibility toggle. The Tool Library branch opens the tool library manager (Section 8.6). A-angle badges appear only in 3+1 mode (S3).
-  * **Docking (S1, v4.5):** the panel docks to the left edge. Its width is set by dragging and saved in `ui-state.json` (Section 8.5). The browser tree and the Design History strip are the docked panels. The operation card is a floating panel (D-43, Section 8.4). Undocking the tree is not in S1.
+* **Browser tree (left, D-37; `BrowserTree.vue`):** a tree docked to the left window edge with four branches: Setups, Stock, Operations, and Tool Library. The Operations branch lists operations in program order (D-47). Each row shows its number, name, tool number, and estimated cycle time, and has a visibility toggle. The Tool Library branch opens the tool library manager (Section 8.6). A-angle badges appear only in 3+1 mode (S3).
+  * **Docking (S1, v4.5):** the panel docks to the left edge. Its width is set by dragging and saved in `ui-state.json` (Section 8.5). The operation card is a floating panel (D-43, Section 8.4). Undocking the tree is not in S1.
   * **Two views (D-38, S1):** a small toggle in the Operations branch header switches between two views.
-    * **Sequence (default):** the Design History order (program order). Drag-to-reorder is available here, and each reorder is an undoable command (Section 8.7).
-    * **By tool:** operations grouped under each tool (tool number and name as the group heading). Display only: the program order and the Design History do not change. Reordering is disabled here, and the branch header shows "View only". Each group lists its operations in Design History order.
-    * The view choice is saved in `ui-state.json` (Section 8.5), not in the project. Selection (D-36), the marker, and the Design History strip work the same in both views.
-  * **Selection (S1, D-36):** selecting an operation in the tree or on the Design History strip shows its toolpath in the viewport. The visibility toggles add other toolpaths. Selecting an operation does not move the marker. An operation after the marker shows no toolpath, and its entry says why.
-* **Playback & DRO bar (S1):** in the viewport column, above the Design History strip (Section 8.8), spanning the viewport width only. Play/pause, speed multiplier, single-block stepping, live X/Y/Z readout. An A readout appears only in 3+1 mode (S3). The layout is set in Section 8.9.
+    * **Sequence (default):** operations in program order. Drag-to-reorder is available here, and each reorder is an undoable command (Section 8.7).
+    * **By tool:** operations grouped under each tool (tool number and name as the group heading). Display only: the program order does not change. Reordering is disabled here, and the branch header shows "View only". Each group lists operations in program order.
+    * The view choice is saved in `ui-state.json` (Section 8.5), not in the project. Selection (D-36) works the same in both views.
+  * **Selection (S1, D-36):** selecting an operation in the tree shows its toolpath in the viewport. The visibility toggles add other toolpaths.
+* **Playback & DRO bar (S1):** in the viewport column along the bottom of the viewport width. Play/pause, speed multiplier, single-block stepping, live X/Y/Z readout. An A readout appears only in 3+1 mode (S3). The layout is set in Section 8.9.
 * **Playback linkage:** each G-code line maps to a segment with a line index and operation ID. Scrubbing highlights the G-code line, and selecting a line moves the scrubber.
 * **Cycle time:** labelled "estimate." Computed by ToolpathCraft from move lengths and feeds, plus rapids at `rapid_feed`, plus tool-change time (D-10).
 * **Post settings (S1, D-40):** dialect, retract style, arc format, `g0_interpolation`, and export of the `.nc` file. They open as a dialog from the Post ribbon tab (Section 8.5), not as a docked panel. Dialect, retract style, arc format (`IJK` or `R`, D-45), and `g0_interpolation` are the active machine profile's values (Section 7.2).
@@ -731,7 +744,6 @@ Checked against the local Centroid documentation in `~/Developer/CentroidDocumen
 * **While the card is open (D-43):**
   * The viewport accepts orbit (tilt), pan, zoom, and View Cube input. A drag orbits and does not pick. A click on geometry picks for the Geometry tab. Picking is needed for D-8, so it is included; it is not in the owner's list.
   * The browser tree is locked: no selection, reordering, or view change. The operation shown in the card cannot change.
-  * The Design History strip is locked: no selection and no marker move.
   * Undo and Redo are disabled. Staged edits are based on the current state, so an undo would conflict with them.
   * Commands that would change the project are disabled. Others, such as preferences and the managers, stay available. Architect's call.
   * A lock notice names the operation being edited, so the reason for the lock is visible.
@@ -796,32 +808,21 @@ Opens as a dialog from the Library ribbon tab (Section 8.5) or the Post settings
 * **Scope:** every edit to the project is a command. Commands include setting a parameter (for example, stepover), changing a tool, adding, deleting, reordering, or inserting an operation, editing an operation's geometry, renaming, changing a setup, and applying a model update (Section 4.6). Undo reverses the most recent command, whichever object it touched. Undoing an edit to Operation 1 that was made after Operation 5 was added works the same way.
 * **Reversal:** each command stores what it needs to reverse itself. The stack lives in `tpc-core` (Command pattern). Undo then redo gives the same project bytes.
 * **Redo:** a new command after an undo clears the redo stack.
-* **Not commands:** moving the Design History marker (Section 8.8), selecting, scrolling, and changing preferences or user defaults. They are not undoable and do not clear the redo stack.
+* **Not commands:** selecting, scrolling, and changing preferences or user defaults. They are not undoable and do not clear the redo stack.
 * **Session only:** the stack is held in memory and is not written to `.tpc`. It survives a save. It is cleared when the project is closed.
 * **Access:** Edit menu items Undo and Redo, with the platform shortcuts (Section 8.5). The menu item names the command, for example "Undo Set Stepover". There is no timeline strip for it.
 
-### 8.8 Design History [S1; D-34]
-* **What it is:** the ordered list of operations in `project.json` (Section 4.5), saved with the project. It is a record of the features added to the document. It is not the undo stack (Section 8.7). Each entry shows its number, name, and tool.
-* **Linear, not a graph:** each operation depends on the stock state the previous one leaves. That state is in S2. The sequence is therefore a chain, not a DAG. A graph would be needed only if an operation could depend on a non-adjacent one, which is not in scope.
-* **Placement:** a strip along the bottom of the document window. The playback bar sits above it (Section 8.2).
-* **Rollback marker:** the marker sits on an entry. Operations after it are suspended. They stay in the list, are drawn greyed, and are neither regenerated nor emitted. The default is the last entry. Moving the marker is navigation, not an edit, and it is not an undo command. The marker is saved as `designHistory.marker` (Section 4.5).
-* **Simulate to an operation (S1 toolpaths, S2 stock):** with the marker on an operation, the viewport shows the toolpaths and the program up to and including it. From S2, the stock display (Section 5.5) also shows the material removed up to the marker. Playback runs from the start of the sequence to the marker, and selecting an operation moves the playback position to its start (architect's call; the owner may override).
-* **Insert and edit an earlier entry:** an operation can be inserted before or after any entry, or an entry's parameters, tool, or geometry can be edited. The change marks that entry and every later entry as dirty. Dirty entries are regenerated. No later entry is deleted, moved, or changed. The marker does not move on an edit.
-* **Dirty rule (S1):** the first affected entry and every entry after it are dirty. In S2, the stock state can narrow this to the entries whose input changed. That is a refinement of the same rule.
-* **Dirty is runtime only.** Toolpaths are derived, so no dirty flag is stored (Section 4.6).
-* **Posting:** a program is posted only when the marker is on the last entry and no entry is invalid (Section 4.6). Otherwise the post is refused and the message names the reason. Architect's call; the owner may override.
-* **Deleting an entry** is an undoable command (Section 8.7). If the marker is on the deleted entry, it moves to the entry before it.
-* Applying a model update is not a Design History entry. Invalid operations (Section 4.6) stay in the list.
+### 8.8 Design History [removed; D-47]
+Design History, rollback markers, dirty-entry state, and a bottom history strip are not part of ToolpathCraft. The operations list is the ordered program. Undo/Redo is the session-only mechanism for reversing project edits (Section 8.7).
 
 ### 8.9 Window layout and viewport [S1; D-40]
 The layout is the draft in `Scrapbook/ui-main-window-v1.svg`. Its regions, top to bottom and left to right:
 * **Menu bar:** the macOS system menu bar, or the in-window menu bar on Windows (Section 8.5).
-* **Document tab bar:** the document tab (file name) and the model status. The status reads "Model current" and names the marker position. After a model update it names the number of invalid operations (Section 4.6).
+* **Document tab bar:** the document tab (file name) and the model status. The status reads "Model current". After a model update it names the number of invalid operations (Section 4.6).
 * **Ribbon:** the tabs and the active tab's groups (Section 8.5).
 * **Left:** the browser tree (Section 8.2).
 * **Centre:** the viewport, with the playback bar along its bottom edge (Section 8.2).
 * **Viewport top-right:** the View Cube (Section 8.9). The operation card floats over the window (Section 8.4).
-* **Bottom:** the Design History strip, across the full width (Section 8.8).
 
 **Viewport (S1):** a Three.js canvas. It shows the stock box outline for each setup, the selected operation's toolpath (D-36), any other toolpaths turned on with the visibility toggles, and an axis indicator. An overlay names the selected operation. From S2, the stock is shown with the material removed during a run (D-36).
 
@@ -837,7 +838,7 @@ The layout is the draft in `Scrapbook/ui-main-window-v1.svg`. Its regions, top t
 * **User data (D-22):** the tool library, machine profiles, `userDefaults`, UI settings, and the workholding library live in the OS user folder named in Section 4.3. A `.tpc` container holds only project data.
 * **User folder layout** (`tpc-core::userdir`): `tool-library.json`, `profiles/<id>.json`, `settings.json`, `ui-state.json`, `userDefaults.json` (D-31), and `workholding-library.json` (S2, D-30). The `presets/` folder of v3.10 is replaced by `userDefaults.json`. `TPC_USER_DIR` overrides the folder. Missing defaults are seeded (the CNC12 profile and an empty library). Existing files are never overwritten. Writes go to a temp file and are then renamed.
 * **Startup:** a bad settings file, profile, or tool library stops the app with a message. A bad UI state file is logged and ignored. A window position is restored only when its top-left corner is on a connected monitor.
-* **Build:** the chosen OCCT binding must build on both targets before M1 closes.
+* **Build:** the chosen OCCT binding (`cadrum`, D-51) must build on both targets before M1 closes.
 
 ### 9.2 `PartSource` trait (`tpc-bridge`)
 * **`StepFile` (S1, the only source).** Reads a STEP file on import and on model update (Section 4.6). The STEP file is copied into the container, so the project does not depend on the original file's location after import.
@@ -881,8 +882,8 @@ The layout is the draft in `Scrapbook/ui-main-window-v1.svg`. Its regions, top t
   * (c) the body moved in the model frame: all operations invalid, with the frame shift reported;
   * (d) the model made shallower below `depthBottom`: that operation invalid.
 * **F5 — AP214 (S1, v4.0):** a STEP file exported from Fusion as AP214. It reads with the expected volume and bounds, and F1's pocket loops match its edges. The fixture is the owner's Fusion export, to be added to `tpc/testdata/`. Not yet present.
-* **F6 — Design History (S1, v4.3):** F1 (OP01 contour, OP02 pocket, OP03 G81 drill, OP04 G83 drill). Move the marker to OP02: OP03 and OP04 are suspended, and the program has only OP01 and OP02. Edit OP01: OP01 to OP04 are all dirty, and no entry is deleted. Undo the edit: OP01 is restored and the marker is unchanged. Post with the marker on OP02 is refused.
-* **F7 — Material-removal display (S2, D-36):** F1's sequence run. The stock volume removed after each operation matches the expected volume for that operation to the grid resolution. The stock state at the marker matches the state after the last operation up to it. Playback of one operation removes material only within its tool sweeps.
+* **F6 — Design History (removed; D-47):** no fixture or acceptance test. The operations list remains program order; Undo/Redo covers project edits (D-35).
+* **F7 — Material-removal display (S2, D-36):** F1's sequence run. The stock volume removed after each operation matches the expected volume for that operation to the grid resolution. Playback of one operation removes material only within its tool sweeps.
 
 ### 11.2 Golden test (F1)
 * **Reference:** a hand-written `.nc` for F1 at `tpc/testdata/f1/F1-golden.nc`, with the fixture definition in `F1.md`. Checked against the Centroid CNC12 mill manual. Arc radii and sweeps were checked mechanically (12 arcs, no failures).
@@ -917,12 +918,11 @@ The layout is the draft in `Scrapbook/ui-main-window-v1.svg`. Its regions, top t
 * **Model update (D-26):** each check in Section 4.6 has a pass and a fail case. The 0.01 mm tolerance is tested at 0.009 mm and 0.011 mm. A drill point is checked against a circular edge centre in X and Y only.
 * **Complete output (D-27):** every operation's G0 rapids and `T<n> M6` changes appear in the emitted program. None is removed by the post.
 * **Full circles (D-29, D-45):** under `IJK`, a full circle emits one G2 or G3 with I/J/K and no split. Under `R`, it emits two arcs. A 270° arc emits one command. A non-circle arc with start equal to end is rejected.
-* **Undo and redo (D-35):** undo reverses the last command on any object, including an edit to Operation 1 made after Operation 5 was added. Undo then redo gives the same project bytes. A new command after an undo clears the redo stack. A marker move does not clear it. Undoing a model update restores the previous model.
-* **Toolpath display on selection (D-36, S1):** selecting an operation shows its toolpath. An operation after the marker shows none.
-* **Browser tree (D-37, S1):** the Sequence view matches the Design History order after an insert, delete, reorder, and marker move. Each Tool Library row opens the manager.
-* **Two views (D-38, S1):** the By tool view groups every operation under its tool, and each group keeps Design History order. Reordering in By tool is refused. Switching views does not change the program, the marker, or the Design History. The view choice survives a restart.
+* **Undo and redo (D-35):** undo reverses the last command on any object, including an edit to Operation 1 made after Operation 5 was added. Undo then redo gives the same project bytes. A new command after an undo clears the redo stack. Undoing a model update restores the previous model.
+* **Toolpath display on selection (D-36, S1):** selecting an operation shows its toolpath.
+* **Browser tree (D-37, S1):** the Sequence view matches program order after an insert, delete, or reorder. Each Tool Library row opens the manager.
+* **Two views (D-38, S1):** the By tool view groups every operation under its tool, and each group keeps program order. Reordering in By tool is refused. Switching views does not change the program. The view choice survives a restart.
 * **Material-removal display (D-36, S2):** the display and the collision check read the same heightfield. The removed volume per operation matches F7.
-* **Design History (D-34):** a marker suspends later entries, which stay in the list. An edit at entry N marks N and every later entry dirty, and changes no earlier entry. Inserting keeps the later entries. A post with the marker before the last entry is refused. The list and the marker round-trip through `project.json`.
 * **Managers (D-30):** a tool with a duplicate `number` is refused on save. A profile id cannot leave `profiles/`. A workholding entry with a zero extent is rejected (S2).
 * **User defaults (D-31):** set and restore apply to one field and to a whole strategy. A saved operation keeps its values after either.
 * **Window and dialog persistence:** a saved size and position is restored. A position off every connected monitor is not restored.
@@ -930,37 +930,52 @@ The layout is the draft in `Scrapbook/ui-main-window-v1.svg`. Its regions, top t
 ### 11.4 Machine dry run (S3)
 Every 3+1 program is dry-run on the machine (air cut, spindle off, or stock removed) before any cutting. The dry run verifies retract heights, A-index direction, and clearance of the spindle head, table, and chuck. The last of these is not covered by the stock-based transition rule (Section 5.3).
 
-### 11.5 OD-19 kernel evaluation plan (SolidCore and truck)
-Purpose: decide whether SolidCore (tangency-labs) or truck can replace the OCCT binding (OD-19, D-44). The first runs (Section 13.1) used one file exported by SolidCraft, so they are not independent. This plan is not yet run. Each candidate runs the same checks on the same files, in a scratch folder outside the repo.
+### 11.5 OD-19 kernel evaluation: monstertruck (D-50, D-51)
+**Status: closed. Not adopted (D-51); kept as a record.** Purpose: decide whether `monstertruck` 0.4.3 can replace the OCCT binding (`cadrum` 0.9.3). It runs in a scratch crate outside the repo (`monstertruck-io`, `-meshing`, `-topology`, `-modeling`, `-assembly`, all `=0.4.3`). Reference values come from OCCT through FreeCAD, which is independent of monstertruck. SolidCore and truck are no longer candidates; their earlier results stay in D-48.
 
 **Input files**
-* **I1 — AP214 from Fusion:** fixture F5 (Section 11.1). The owner supplies it.
-* **I2 — a feature part:** through holes, blind holes, a pocket with an island, and fillets, ideally exported from a CAD application other than SolidCraft. The owner supplies it, or it is built in a CAD application and exported.
-* **I3 — an inch file:** a small part modelled in inches, to check unit handling. Both candidates have only read a millimetre file.
-* **M0 fixture:** kept as the control, with its known exact volume (Section 12, M0).
+* **I1 — Fusion AP214:** `tpc/testdata/z_axis_stepper_mount_ap214.step` (Autodesk Translation Framework, ST-Developer). Reference: FreeCAD/OCCT, 1 solid, 37 faces, 271517.752121 mm³, bounds `-100/0/-60` to `100/12/60`, 46 circle edges.
+* **I2 — feature part:** built in FreeCAD and exported as AP214: 100 × 60 × 20 block, a pocket with a round island, a through hole, a blind hole, and four filleted corners. Reference: 95860.451169 mm³, 14 circle edges. Variants for F4 (Section 11.1): `i2_b_wall_moved`, `i2_c_body_moved`, `i2_d_shallower`. Not independent of OCCT as a writer.
+* **I3 — inch file:** a 2 × 1 × 0.5 in block with a 0.25 in hole, declared with `CONVERSION_BASED_UNIT('INCH')`. FreeCAD would not write inches, so the file is the FreeCAD mm export with coordinates scaled by 1/25.4 and the unit rewritten. FreeCAD/OCCT reads it as 50.8 × 25.4 × 12.7 mm, 15984.8649 mm³.
+* **AP242:** `Scrapbook/Z-Axis Motor Mount.step` (SolidCraft export), 65 faces, 137780.942798 mm³ (OCCT). Cone and cylinder faces.
+* **M0 control:** `tpc/testdata/m0_block_ap214.step`, 48101.16 mm³ exact.
 
-**Checks, per candidate and per file**
-1. **Read:** the file reads with no refusal, and the body count and closed-solid flag are as expected.
-2. **Volume and bounds:** they match the CAD application's own figures. The tolerance is stated before the run: 0.01% for an exact volume, and the mesh tolerance for a mesh volume.
-3. **Every face meshes.** For truck, the per-face `Option` result of `CompressedShell::triangulation` is checked, because a face can come back empty. A mesh volume is checked against the exact one.
-4. **Circles:** centre and radius can be read for every drilled hole and boss, including full circles with a single vertex. Radii are within 0.001 mm and centres within 0.01 mm (Section 4.6 check 3).
-5. **Edges and loops:** the vertex-on-edge test of Section 4.6 check 2 can be built from the candidate's edge queries, and gives the right answer at 0.009 mm and 0.011 mm (Section 11.3).
-6. **Model update:** F4 cases (a) to (d) (Section 11.1) can be built from the file.
-7. **Units:** the inch file reads as the correct size in mm.
+**Checks, with results (monstertruck 0.4.3)**
 
-**Cost measurements, per candidate**
-* Clean release build time and `target` size (first runs: SolidCore about 12 min and 753 MB, truck 39 s and 332 MB, one machine).
-* Debug build time, and the time to rebuild after a one-line change in `tpc-geom`. Daily work uses these.
-* SolidCore: the size of the Cargo Git checkout as a Git dependency, and how many of its crates a trimmed feature set avoids.
-* A Windows build (OD-7), for both.
-* The crate and licence audit of the full tree against the Build Sources rules in `CLAUDE.md`.
+| # | Check | Result |
+|---|---|---|
+| 1 | Read, body count, closed solid | **Pass** on all five files: 1 solid, 1 shell each. `ShellLoadReport` listed = kept for every face, wire, edge-use, edge and vertex. I1 is the file truck's ruststep rejected. |
+| 2 | Volume and bounds | **Pass.** Mesh volume at the finest tolerance run (0.002 to 0.007 mm): I1 271532.60 (+0.0055%), I2 95859.83 (−0.0006%), AP242 137787.51 (+0.0048%), M0 48101.18 (+0.00004%). The mesh error falls as the tolerance tightens (I1: 0.12% at 0.23 mm, 0.019% at 0.023 mm). Bounds are exact: I1 `-100/0/-60` to `100/12/60` (OCCT gave ±1e-7 fuzz). Mesh volume is not an exact volume; monstertruck's exact-volume API was not tested. |
+| 3 | Every face meshes | **Pass.** `robust_triangulation` returned a mesh for every face: 9/9, 37/37, 20/20, 65/65. Time: 5 ms (I1), 84 ms (AP242 at 0.004 mm tolerance). |
+| 4 | Circles: centre and radius | **Pass.** Fitted from sampled edge curves, since monstertruck stores a circle as `Curve3D::Conic`. Against OCCT: I1 46 of 46, I2 14 of 14, AP242 67 of 67, none missing, none extra. Worst centre error 4.2e-4 mm and worst radius error 1e-4 mm, both within the 4-decimal rounding of the reference dump. Full circles with one vertex are found. |
+| 5 | Edges and loops (Section 4.6 check 2) | **Pass.** Built from the library's `SearchNearestParameter`, clamped to the edge range. A point 0.009 mm off an edge is accepted and one 0.011 mm off is rejected, on a line edge and on a circle edge. |
+| 6 | Model update, F4 (a) to (d) | **Pass.** (a) all checks pass. (c) frame shift 3.000 mm reported, outline, island and drill points all fail. (d) frame shift 6.000 mm, outline and island fail, top-below-`depthTop` flag raised. (b) the island fails; the outline corners still pass, because they land on the longer wall edge. That is the "not checked" limit of Section 4.6, not a kernel fault. |
+| 7 | Units | **Fail.** The reader has no unit handling. The inch file reads as 2 × 1 × 0.5 with mesh volume 0.9755, not 50.8 × 25.4 × 12.7 mm and 15984.86 mm³. OCCT reads it correctly. `tpc-geom` has to read `LENGTH_UNIT` / `CONVERSION_BASED_UNIT` itself and scale, or reject non-mm files. Not yet built. |
 
-**Decision inputs after the run**
-* Correctness on I1, I2, and I3, then build cost, API stability, and maintenance risk (truck's last release is September 2024; SolidCore is 0.0.x and changes daily).
-* Whether a thin interface in `tpc-geom` (STEP in, edge and circle queries, bounds, mesh) keeps the swap cheap. It is recommended whichever candidate is chosen.
-* If SolidCore is chosen, the commit is pinned. If neither passes, the owner is asked again about the `cadrum` exception (D-44).
+**Cost measurements (scratch crate, macOS arm64, one machine)**
 
-**Exit:** both candidates have a result for every check on every file, and OD-19 is answered in Section 13.2 with a D-entry.
+| Item | monstertruck | Current `cadrum`/OCCT |
+|---|---|---|
+| Clean release build | 35 s | not re-measured here |
+| `target` size, release / debug | 314 MB / 538 MB | `tpc/target` 1.3 GB (whole workspace, includes the prebuilt `occt-8_0_2_rev0-aarch64_apple_darwin` download) |
+| Debug build / one-line rebuild | 18 s / 0.45 s | not measured |
+| Crates in the tree | 115 | not counted |
+| C or C++ compiled | None on macOS arm64 (`cc` is not in the tree for this target) | Prebuilt OCCT binary downloaded by `cadrum` |
+| Windows, Linux | `cargo check` passes for `x86_64-pc-windows-msvc` and `x86_64-unknown-linux-gnu`. Link and run **not tested** | Windows not verified (OD-7) |
+
+**Licence audit against `CLAUDE.md` Build Sources**
+* Every crate is from crates.io. No Git, path, or prebuilt-binary dependencies. All `monstertruck-*` crates are Apache-2.0.
+* All 115 crates carry an allowed licence, or an allowed option of a dual licence. **Exceptions to rule on:** `xxhash-rust` 0.8.21 (pulled by `monstertruck-core`) is **BSL-1.0**, which is not on the allowed list. `aho-corasick` and `memchr` are `Unlicense OR MIT`, so MIT applies. `r-efi` is `MIT OR Apache-2.0 OR LGPL-2.1-or-later`, so MIT or Apache applies.
+* The `cadrum` prebuilt OCCT download is itself outside the "pulled from source" rule (D-44). Replacing it is the reason this test exists.
+
+**Risks that stay open**
+* **Maintenance:** monstertruck is a fork of truck by a small group, version 0.4.x, with `edition = "2024"`. API churn and bus-factor are not measured here. Pin `=0.4.3`.
+* **Coverage:** the test files use planes, cylinders, and cones. Tori, spheres, B-spline faces, and large assemblies were not tested; a Fusion file with freeform surfaces is the next check. Multi-solid and assembly files were not tested.
+* **Writing STEP:** `m0_test_part()` and the round-trip tests in `tpc-geom` use `cadrum` to build and write solids. monstertruck can write STEP (`step::save`) and build solids (`monstertruck-modeling`), but those tests are not ported.
+* **Display meshes:** `tessellate_display` and `pack_mesh_for_ipc` use OCCT meshes. monstertruck gives per-face `PolygonMesh`; vertex normals and the packing code need a port.
+* **Failure mode:** a malformed number (`1e-16` instead of `1.E-16`) fails the whole file at `DATA;` with no line detail. The same message appeared for the Fusion file under truck. Fixture files written by hand must use STEP real syntax.
+
+**Outcome:** the owner kept `cadrum`/OCCT (D-51). The open items above (units, freeform surfaces, Windows link and run) apply only if monstertruck is reconsidered.
 
 ---
 
@@ -977,11 +992,20 @@ Purpose: decide whether SolidCore (tangency-labs) or truck can replace the OCCT 
 * Tool library, project file, contour, pocket (offsets), drill, G-code emitter with the Rhai post engine and the Centroid dialect script, viewport with toolpaths.
 * **v4.0 additions:** the `.tpc` container (Section 4.5, D-25), STEP import of AP214 and AP242 (Section 5.1), and `Update model…` with invalidation (Section 4.6, D-26). They are part of M1, not a new milestone. They are not yet built: the code still reads `project.tpc.json` (`tpc-core/src/project.rs`), keeps the reserved `face_name` field that v4.0 removes, and has no model-update command.
 * Operation dialogs generated from parameter declarations (Section 8.4), with built-in defaults and per-operation edits. User defaults and project defaults are read and written (Section 4.4, D-19, D-31).
-* **v4.1 additions (not yet built):** the arc change (Section 4.2), the tool library manager (4.3), the machine manager (7.2), `userDefaults` set and restore (8.4), the preferences UI, window and dialog persistence, the menu bar and ribbon shell, undo and redo (8.7), the Design History (8.8), toolpath display on selection (8.2, D-36), and the left browser tree (8.2, D-37).
+* **v4.1 additions (not yet built):** the arc change (Section 4.2), the tool library manager (4.3), the machine manager (7.2), `userDefaults` set and restore (8.4), the preferences UI, window and dialog persistence, the menu bar and ribbon shell, undo and redo (8.7), toolpath display on selection (8.2, D-36), and the left browser tree (8.2, D-37).
 * **Status (v3.10, M1 rework to 4.4):** not committed. Done: the user folder, profile and tool-library snapshots, settings and UI state (D-22). Done: strategy declarations and four-layer defaults (`strategy.rs`), load-time fill and validation, unknown keys kept at every level, the typed view the planner reads, and `new_operation`. F1 is split into one G81 and one G83 operation (OP03, OP04). No migrations exist yet: a lower `schemaVersion` is refused, not migrated. Presets are read by `load_preset` but the app does not call it yet. Not done: the operation dialog (8.4), and writing presets (S2). The golden is regenerated (11.2). The golden test passes after the two planner defects in 11.2 were fixed. Startup errors show only in the terminal, not in a dialog.
 * **Code check (v4.14, 2026-12-13, by grep, not by running tests):** `tpc/crates/` holds `tpc-core`, `tpc-geom`, and `tpc-post` only. `tpc-bridge` and `tpc-sim` do not exist yet, which matches the staging. The code still reads `project.tpc.json`, still has `face_name` (`project.rs`, `plan.rs`), and has no `arc_format` setting (D-45). The v4.2 to v4.14 UI items (Sections 8.2 to 8.9) are not built. `src/` holds only `App.vue` and the mesh and toolpath codecs.
-* Exit: F1 golden test passes (Section 11.2). F4 model-update fixtures pass (Section 11.1). F5 AP214 fixture reads (Section 11.1).
-* Windows build check at M1 exit (OD-7).
+* Exit: F1 golden test passes (Section 11.2). F4 model-update fixtures pass (Section 11.1). F5 AP214 fixture reads (Section 11.1). The UI exit is the M1b exit below.
+* Windows build check at M1 exit (OD-7), which is the M1b exit.
+* **M1 staging (v4.22, D-52).** M1 runs in two stages. The UI mockup is ported in M1b, not before.
+  * **M1a — engine.** Everything in the M1 list above except the real UI: the `.tpc` container, STEP import, `Update model…` checks, strategy declarations and defaults, the contour, pocket and drill planners, the Rhai post engine with the Centroid dialect, and the undo/redo command stack in `tpc-core` (D-35). The Tauri commands for these exist and are callable from the frontend. **Gate to start M1b:** the F1 golden test passes (Section 11.2), the F4 and F5 fixtures pass (Section 11.1), and the command stack passes its unit tests. Reason: porting the mockup onto invented toolpaths and a JS-only state would be thrown away. With the gate passed, the port binds to real data.
+  * **M1b — UI port (the "meld").** The mockup is a design reference and is frozen at the gate: no new mockup features, and design changes go to the spec. Port rules:
+    * Each mockup component is converted to TypeScript in `tpc/src/`. Mock state (`state.js`, `paths.js`, `localStorage`) is not ported. The frontend becomes a thin view over `tpc-core` through Tauri commands, and the same command layer is the one the MCP server will use (D-28, Section 9.4).
+    * The mockup's JavaScript undo stack is replaced by the `tpc-core` command stack. Operation cards are generated from the parameter declarations (Section 8.4), not from the mockup's field table.
+    * Order: (1) shell, layout, ribbon, icons and CSS; (2) viewport, View Cube and viewport bar on the real mesh IPC; (3) browser tree and `BrowserItem` on real operations; (4) operation card; (5) playback bar on the real toolpath IPC (`toolpathCodec.ts`); (6) tool library and machine profile managers; (7) undo/redo and Update model report.
+    * The icons, CSS, `ViewCube.vue`, `ViewportBar.vue` and `BrowserItem.vue` are expected to carry over with little change. Playback timing in `playback.js` is reused with real block feeds.
+    * After the M1b exit, `Scrapbook/ui-mockup/` is archived or removed. The owner confirms which.
+  * **M1b exit:** the UI drives F1 end to end: open a STEP, add contour, pocket and drill operations, edit them through cards, see the toolpaths, post, and the output matches the golden `.nc`. Undo/Redo and the Update model report work in the UI. The Windows build check (OD-7) is at the M1b exit.
 
 **M1.5 — MCP server (v4.0, Section 9.4)**
 * Local MCP server in the app: open a STEP, create setups and operations, run model-update checks, generate and post a program.
@@ -1013,7 +1037,6 @@ Purpose: decide whether SolidCore (tangency-labs) or truck can replace the OCCT 
 | **G18 arc sense** | Direction of G2/G3 in the ZX plane | Open. The Centroid manual notes that G2 in G18 runs counter-clockwise in XZ. Test before any non-XY arc is emitted (Section 14.3). |
 | **OD-16** | Workholding library scope: which fixture types it holds, and which fields it records for each | Open. To be decided at the start of S2 (Section 5.5, D-30). Location is fixed by D-22. |
 | **OD-17** | MCP server shape: separate server or part of the app, and which operations it exposes | Part of the app (D-28). The operation list is open and is decided when M1.5 starts (Section 9.4). |
-| **OD-19** | Can SolidCore (tangency-labs) replace the OCCT binding (`cadrum`)? | Open. First test run 2026-12-13 (SolidCraft commit `9798044`, crate `solidcraft-kernel-solidcore`, built outside the repo and since deleted). **Passed on `m0_block_v1.step`:** read in 23 ms as one closed body with no refusals. Volume 48101.1593 mm³ matched the closed-form 48101.16. Bounds were correct. All 18 edges were queryable as exact lines or circles, with correct circle centres and radii (the Section 4.6 drill-point check). A display mesh was produced in 2.5 ms. **Cost:** a clean build took about 12 minutes and a 753 MB `target` folder. The tree is 118 crates, all permissive, with no UI crates and no copyleft. One is `Unicode-3.0`, now allowed in `CLAUDE.md`. `solidcore-step` has `publish = false`, so the dependency would be a Git dependency. The API is the SolidCraft application kernel adapter, and the project calls it experimental (0.0.x). **Not tested:** the fixture was exported by SolidCraft, so the read is not independent. A Fusion AP214 file (F5, not yet present), a larger or messier part, the display mesh contents against viewport needs, the Section 4.6 model-update checks, and a Windows build. **truck (second candidate, 2026-12-13):** `truck-stepio` 0.3.0, `truck-meshalgo` 0.4.0, `truck-modeling` 0.6.0, all Apache-2.0 from crates.io (test crate built outside the repo and since deleted). **Passed on the same fixture:** parsed in 4 ms to 1 shell, 9 faces, 18 edges, 12 vertices (same topology as SolidCore). Lines exact. Circles come as a transformed unit circle, and the four centres and radii decode correctly. Mesh of 380 triangles in 1.3 ms at tolerance 0.01. Bounds correct. Mesh volume 48101.77 mm³ against 48101.16 exact, about 0.001% high from chord error. **Cost:** a clean release build took 39 s, with a 332 MB `target` folder and 109 crates, all permissive. **Problems:** `Shell::extract` fails with `SameVertex` on closed circular edges, because `truck-topology` forbids an edge whose start and end vertex are the same (`Edge::try_new`). The compressed-shell path, `CompressedShell::triangulation`, works and is a designed route in `truck-meshalgo`, but its per-face result is an `Option`, so a face can fail to mesh and the test did not check that every face on harder parts meshes. The last release is September 2024 and the docs still say STEP input is not finished. Not tested: the same items as SolidCore (independent AP214 file, larger part, units other than mm, Windows), plus part holes and fillets. **Next:** run the plan in Section 11.5 on both candidates, then decide. Until then D-14 stays. |
 | **OD-20** | Stock structure for S3: how removed material carries between setups with different orientations | Open. To be decided at the start of S3 (Section 5.5). S1 and S2 use one top-down heightfield per setup. |
 | **OD-11** | Tool-setup sync with controller tool tables | Parked. Not scheduled. Evaluate after the S1 golden test. Samples in `Scrapbook/`; see Section 15. |
 
@@ -1034,7 +1057,7 @@ Purpose: decide whether SolidCore (tangency-labs) or truck can replace the OCCT 
 | **OD-13** | Pocketing and clearing strategies by stage | S1 contour-parallel only. Adaptive and trochoidal in S2. | D-20. |
 | **OD-14** | F1 pocket crescent loops | Kept and cut. | D-21. |
 | **OD-15** | Rapid path and M9 before M6 | `per_axis` rapids for CNC12. No M9 before M6. | D-17, D-18, D-23. |
-| **OD-18** | Stock state in the Design History traversal | Answered by the owner, 2026-12-12: material-removal display is wanted. | D-36. Stock display in S2 (Section 5.5). |
+| **OD-19** | STEP kernel replacement | No replacement. `cadrum`/OCCT is kept. monstertruck passed the geometry checks but ignores STEP length units. | D-51 (D-50 superseded). Section 11.5. |
 
 ### 13.3 Decided
 
@@ -1073,19 +1096,25 @@ Purpose: decide whether SolidCore (tangency-labs) or truck can replace the OCCT 
 | **D-31** | Owner direction, 2026-12-12. Dialog defaults are stored in `userDefaults.json` in the user folder, keyed by strategy id. They are written from the operation dialog ("Set as default") and restored to factory defaults ("Restore factory default") in S1. Replaces the `presets/` folder. Architect's call: a JSON file in the user folder rather than the macOS preferences system, so it behaves the same on Windows (D-22). |
 | **D-32** | *Superseded in v4.3 by D-34 and D-35.* Owner direction, 2026-12-12: edits are shown in a timeline along the bottom of the document window, with undo, redo, and traversal. |
 | **D-33** | Owner direction, 2026-12-12. The main window uses the ribbon and menu convention. On macOS, the system menu bar is minimal: App, File, Edit, Window, Help. On Windows, an in-window menu bar carries the same five menus. The ribbon carries the rest. Supersedes the "minimal OS menus" wish of v3.9. Windows App-menu mapping is an architect's call. |
-| **D-34** | Owner direction, 2026-12-12. Design History is the persisted, ordered operation list in `project.json`, with a rollback marker (`designHistory.marker`). It records the features added to the document. The marker suspends later operations without deleting them. Edits mark the affected entry and every later entry dirty. The sequence is linear, not a graph, because each operation depends on the one before it. Posting requires the marker on the last entry (architect's call; the owner may override). |
-| **D-35** | Owner direction, 2026-12-12. Undo and Redo is a session-only command stack over every edit to the project, including model updates. It is not stored in the file. Undo reverses the last command on whatever object it touched. Moving the Design History marker is navigation and is not undoable. |
+| **D-34** | *Superseded by D-47.* Owner direction, 2026-12-12. Design History was the persisted, ordered operation list in `project.json`, with a rollback marker (`designHistory.marker`). |
+| **D-35** | Owner direction, 2026-12-12. Undo and Redo is a session-only command stack over every edit to the project, including model updates. It is not stored in the file. Undo reverses the last command on whatever object it touched. |
 | **D-36** | Owner direction, 2026-12-12. Material-removal display is wanted: a simulation run shows the stock being cut. It is built on the S2 stock model (Section 5.5), so it lands in S2. Selecting an operation shows its toolpath in the viewport (S1, Section 8.2). Supersedes D-6. |
-| **D-37** | Owner direction, 2026-12-12. The operation tree is a browser panel docked to the left window edge (`BrowserTree.vue`). Its Operations branch lists operations in Design History order, and each row shows its number, name, tool number, and cycle time. Grouping by tool (Section 8.2, v4.4) is dropped. Architect's call on the order; the owner may override. |
+| **D-37** | Owner direction, 2026-12-12. The operation tree is a browser panel docked to the left window edge (`BrowserTree.vue`). Its Operations branch lists operations in program order, and each row shows its number, name, tool number, and cycle time. Grouping by tool (Section 8.2, v4.4) is dropped. Architect's call on the order; the owner may override. |
 | **D-38** | Owner direction, 2026-12-12. The Operations branch of the browser tree has two views: Sequence (default, program order, drag-to-reorder as undoable commands) and By tool (grouped under each tool, display only, reordering disabled). A small toggle in the branch header switches views. The choice is saved in `ui-state.json`, not in the project. |
 | **D-39** | Owner direction, 2026-12-12. Operation dialog edits are staged and committed on OK as one Undo/Redo command. Cancel discards them. Set as default and Restore factory act at once on `userDefaults` and are not project edits. |
-| **D-40** | Owner direction, 2026-12-12 (layout from the draft mockup; owner review pending). *The operation card placement is superseded by D-43 (v4.12).* Section 8 layout: menu bar per D-33; document tab bar with model status; ribbon with per-operation tabs; browser tree left; viewport centre with playback bar; View Cube and operation card right; Design History strip bottom. Post settings open as a dialog from the Post tab. Library managers open as dialogs. Architect's calls on ribbon contents and View Cube behaviour; the owner may override. |
+| **D-40** | Owner direction, 2026-12-12 (layout from the draft mockup; owner review pending). *The operation card placement is superseded by D-43 (v4.12).* Section 8 layout: menu bar per D-33; document tab bar with model status; ribbon with per-operation tabs; browser tree left; viewport centre with playback bar; View Cube and operation card over the window. Post settings open as a dialog from the Post tab. Library managers open as dialogs. Design History is dropped by D-47. Architect's calls on ribbon contents and View Cube behaviour; the owner may override. |
 | **D-41** | Owner direction, 2026-12-12 (draft; owner review pending). Tool library manager (TLM): a dialog with a list (left) and a tabbed editor (right). The header always shows the tool. Tabs: Cutter and Holder, plus Speeds (fields TBD), with further tabs TBD by the owner. Checks run on Save. Changes are not project edits and are not undoable. Architect's calls on unsaved-edit prompts and Duplicate naming; the owner may override. |
 | **D-42** | Owner direction, 2026-12-12 (draft; owner review pending). Machine Profile Manager (MPM): the TLM's look and feel. Tabs are a proposal: Controller, Travel, Spindle, Rotary, Margins, Strategies. Rotary is greyed in S1. `arc_format` is `IJK` or `R` (D-45; was IJK only in D-29). `native_units` is added (Section 7.3). Architect's call on the tab grouping; the owner may override. |
-| **D-43** | Owner direction, 2026-12-12. The operation card floats and can be moved; its position is saved. While it is open, the viewport accepts orbit, pan, zoom, and View Cube input, and clicks pick geometry for the Geometry tab. The browser tree and the Design History strip are locked, and Undo and Redo are disabled. OK commits and closes; Cancel discards and closes. Supersedes the right-docked placement in D-40. Architect's calls on the View Cube position and the commands that stay enabled. |
+| **D-43** | Owner direction, 2026-12-12. The operation card floats and can be moved; its position is saved. While it is open, the viewport accepts orbit, pan, zoom, and View Cube input, and clicks pick geometry for the Geometry tab. The browser tree is locked, and Undo and Redo are disabled. OK commits and closes; Cancel discards and closes. Supersedes the right-docked placement in D-40. Architect's calls on the View Cube position and the commands that stay enabled. |
 | **D-44** | Owner direction, 2026-12-13. The `CLAUDE.md` Build Sources rules (permissive licences, source-built dependencies, tangency-labs and storytold/craft-libs preferred, SolidCraft UI crates excluded) override earlier decisions where they conflict. SolidCore (tangency-labs) is tested as a possible OCCT replacement (OD-19). D-14 stays until the test decides. D-24 is relaxed for geometry and STEP crates only. **Interim exception:** `cadrum` and its prebuilt OCCT download stay allowed only until OD-19 decides. They are removed if SolidCore passes. If it fails, the owner is asked again. Remaining conflicts are resolved with the owner one at a time. |
 | **D-45** | Owner direction, 2026-12-13. The R word stays as a user-selectable arc format, because some controllers use it. The machine profile field `arc_format` is `IJK` (default) or `R`. Under `R`, a sweep over 180° uses a negative R, and a full circle or a 180° arc is split in two. Under `IJK`, D-29 is unchanged. Amends D-29 and D-12. Architect's call: the split rule for R and the 0.1° tolerance at 180°; the owner may override. The R sign rule is checked only against the CNC12 manual. |
 | **D-46** | Owner direction, 2026-12-13. (1) A tool carries an optional `hOffset`, the H number the post emits with `G43`. It defaults to the tool number. This replaces the H = T assumption, because on the CNC12 the H number is set per tool in the control's Tool Library (Section 15.3). (2) S1 supports canned cycles G81 and G83 only, as in `drill.cycle` and the F1 golden. G82, G84, and G85 move to a later stage. The F3 rejection for an unsupported cycle applies to them. The range 1 to 200 is from Section 15.3 and is unchecked against the manual here. |
+| **D-47** | Owner direction, 2026-12-13. Design History is dropped. Remove its rollback marker, dirty-entry state, bottom strip, `designHistory` project key, traversal rules, and marker-based posting/simulation behavior. Operations remain a linear program-ordered list, and the browser tree's Sequence view is that list. Undo/Redo remains session-only (D-35). Supersedes D-34 and amends D-37, D-40, and D-43. |
+| **D-48** | Truck `truck-stepio` 0.3.0 AP214 result, 2026-12-13. A known-volume M0 solid exported by FreeCAD as AP214 passes: one shell, nine faces, every face meshes, exact bounds `−30/−20/0` to `30/20/30`, 380 triangles, and 48101.77 mm³ mesh volume against 48101.16 exact. The local raw Fusion AP214 export `SHF12 v3.step` is rejected by ruststep 0.4.0 at `DATA;` before geometry conversion. Comment removal, header normalization, and LF normalization do not make it parse. Therefore truck is not established as independent Fusion AP214 support. D-14 remains until OD-19 is resolved. |
+| **D-49** | OD-19 closed, 2026-12-14. The independent Fusion/AP214 `Z-Axis Stepper Mount.step` fixture reads and tessellates through the pinned `cadrum` 0.9.3/OCCT binding. The result is one solid, volume 271517.752121 mm³, bounds `-100.0000001/-0.0000001/-60.0000001` to `100.0000001/12.0000001/60.0000001`, 2486 vertices, and 2496 triangles. Neither SolidCore nor truck is adopted as a replacement. D-14 remains, and D-44's interim exception is resolved. **Superseded by D-50 (2026-12-14):** the owner directed a replacement by monstertruck, and OD-19 is open again. |
+| **D-50** | Owner direction, 2026-12-14. `cadrum`/OCCT is to be replaced by `monstertruck` 0.4.3 (`monstertruck-io`, `-meshing`, `-topology`). SolidCore and truck are dropped as candidates. The spec is updated to test it (Section 11.5). Result: it passes read, volume and bounds, per-face meshing, circle and edge queries, and F4 (a) to (d) on a Fusion AP214 file, an AP242 file, the M0 control, and a feature part; it fails STEP length units (an inch file reads 25.4 times small). One transitive crate, `xxhash-rust`, is BSL-1.0 and needs an owner ruling against the `CLAUDE.md` licence list. **Superseded by D-51 (2026-12-14).** |
+| **D-51** | Owner decision, 2026-12-14. `cadrum` 0.9.3 with its prebuilt OCCT stays as the STEP kernel (D-14). monstertruck is not adopted; its test results stay in Section 11.5. The D-44 interim exception for `cadrum` is made permanent by the owner. OD-19 is closed. No migration work is planned. |
+| **D-52** | My call, 2026-12-14; the owner may move it. The UI mockup is ported into `tpc/` in a second stage of M1 (M1b), after the engine stage (M1a) passes its gates: F1 golden, F4 and F5 fixtures, and the `tpc-core` command stack. The mockup is frozen at the gate and is a design reference; mock state is not ported; the frontend becomes a view over Tauri commands shared with the MCP server. Staging, port order, and exit are in Section 12. |
 
 ---
 

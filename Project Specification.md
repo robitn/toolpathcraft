@@ -1,4 +1,4 @@
-# ToolpathCraft — Technical Specification (v4.28)
+# ToolpathCraft — Technical Specification (v4.29)
 
 > **Status:** Active. Standalone CAM application for a single user. Replaces the Fusion-based design (archived in `archive/Project Specification - Fusion Archive (v2.2).md`).
 > **Project name:** `ToolpathCraft` (alias `tpc`)
@@ -6,6 +6,9 @@
 > **Target stack:** Tauri v2 + Rust + Vue 3 (TypeScript / Pinia) + Three.js
 > **Current focus:** milling. Lathe turning is deferred (OD-10).
 > **Decisions:** Section 13. Open items are listed in Section 13.1.
+
+**Revision notes (v4.29, 2026-12-15):**
+- **D-56 and D-57 confirmed by the owner (4.5, 4.6).** The Update model rules (refused while a project with a file has unsaved edits, apply tied to the previewed file by SHA-256, close with unsaved edits needs an explicit discard) and the geometry-edit rule (an edit re-runs the 4.6 checks for that operation and stores the result) are decided. The v4.27 and v4.28 notes below say "owner confirmation pending", which was true when they were written. D-57 replaces the clearing rule in D-54.
 
 **Revision notes (v4.28, 2026-12-15):**
 - **A geometry edit is checked against the model (4.5, D-57).** Before, editing an operation's geometry cleared its `modelCheck`, so an edit that missed the model looked valid. Now the edit runs the 4.6 checks for that operation against the embedded model, in the same command, and stores the failed checks or clears the result. This changes the last sentence of the `modelCheck` entry in 4.5, which D-54 set. It is the architect's choice and the owner has not confirmed it. It needs the setup WCS to be the model frame, so a setup with another WCS refuses the edit.
@@ -1148,8 +1151,8 @@ Every 3+1 program is dry-run on the machine (air cut, spindle off, or stock remo
 | **D-53** | Owner decision, 2026-12-15. Two readings of Section 4.6 and 11.1 are fixed. (1) Check 4 depth: `depthBottom` (or `zBottom`) must not be below the new model's bottom, within 0.01 mm. The v4.22 wording was inverted and failed F4 (a). (2) F4 (b) moves the pocket wall 2 mm inward. An outward move passes check 2 and is recorded as a limit of the coordinate check. F4 (d) invalidates OP03 and OP04, which share depth −8; the single-operation reading is dropped (architect's call, see v4.23). |
 | **D-54** | Owner direction, 2026-12-15, on the architect's recommendation. An invalid operation is stored in the container. Its `modelCheck` key holds the failed check messages (Section 4.5). Load shows the stored state and does not re-run the checks. Flags are reported and not stored. The key is optional and `schemaVersion` stays 1. Records the failed checks so a reopened project shows them without the old model. |
 | **D-55** | Owner confirmation, 2026-12-15, of the architect's choices. (1) A STEP import starts with one setup, `S1` "Top", at the identity WCS, and a stock box equal to the model's bounding box (Section 5.1). (2) Picked geometry: a drill cycle takes points, and a milling strategy takes loops of at least three vertices (Section 4.5). (3) No real projects exist in the old `project.tpc.json` form (Section 4.5). (4) F5 is the owner's Fusion export of F1, `F_testblock-AP214.step` and `F_testblock-AP242.step` (Section 11.1). |
-| **D-56** | Update model rules (Section 4.6), architect's choices, owner confirmation pending. (1) Refused while a project that has a file has unsaved edits. (2) The report and the apply are tied by the SHA-256 of the STEP bytes. (3) Close with unsaved edits needs an explicit discard. |
-| **D-57** | Architect's choice, 2026-12-15, owner confirmation pending. A geometry edit re-runs the 4.6 checks for that operation against the embedded model and stores the result, instead of clearing `modelCheck` (Section 4.5). It replaces the clearing rule that D-54 set. |
+| **D-56** | Owner confirmation, 2026-12-15, of the architect's choices. Update model rules (Section 4.6). (1) Refused while a project that has a file has unsaved edits. (2) The report and the apply are tied by the SHA-256 of the STEP bytes. (3) Close with unsaved edits needs an explicit discard. |
+| **D-57** | Owner confirmation, 2026-12-15, of the architect's choice. A geometry edit re-runs the 4.6 checks for that operation against the embedded model and stores the result, instead of clearing `modelCheck` (Section 4.5). It replaces the clearing rule that D-54 set. |
 
 ---
 

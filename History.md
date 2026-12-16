@@ -9,6 +9,47 @@
 
 ---
 
+## Entry 47 — 2026-12-15
+
+**Summary:** Fixed the two important findings from the `/code-review high` run: the planner planned operations that the model had invalidated, and parameter edits and inserts were not checked against the model. Also corrected the NaN handling that Entry 45 described wrongly, and allowed MIT-0 as a dependency licence. Spec v4.30 records the planner and edit rules as D-58, which is pending owner confirmation. M1b has not started.
+
+**Corrections to Entry 45**
+* Entry 45 said NaN distances were "rejected explicitly" and that the `is_nan()` guards were defensive. The guards never fired: `distance_to_edges` folds with `f64::min`, which drops NaN, so a NaN coordinate produced `inf` and the message read "inf mm". The `update.rs` test passed only because it checked a message prefix. Fixed in this entry: a non-finite loop vertex or drill coordinate is now reported as "is not a finite number", and the dead guards are removed.
+* The `tool.rs` and `offset.rs` NaN guards are real. Those values are compared directly, and their tests in Entry 45 are valid.
+
+**Work completed**
+1. **Planner (spec 4.6, D-58).** `plan()` refuses the whole program while any operation's stored `modelCheck` is invalid, and names the operations. It does not skip them, so a program cannot be missing a step without an error. `ModelCheck::is_invalid` is the one rule for "invalid", and the session summary uses it.
+2. **Parameter edits and inserts (spec 4.5, D-58).** `SetParameter` and `InsertOperation` now run the 4.6 checks, through the helper that `SetGeometry` uses (`stored_check_for`). A failed check is stored and the edit is kept, as with D-57. `SetParameter`'s undo also restores the stored check.
+3. **Finite coordinates.** See the correction above.
+4. **CLAUDE.md.** `MIT-0` is in the allowed dependency licences, as the owner accepted. `constant_time_eq` 0.6.2, pulled in by `zip` 9.9.0, is `CC0-1.0 OR MIT-0 OR Apache-2.0` (checked in the local registry copy, not on crates.io), and it is elected under MIT-0. It is not Apache-2.0-only.
+
+**Decisions**
+* D-58 holds the architect's choices (refuse the program while any operation is invalid; re-check parameter edits and inserts). The owner has not confirmed them.
+
+**Checks**
+* `cargo test --workspace`: tpc-core 122 unit, 5 F4 and 2 F5 integration; tpc-app 15; tpc-geom 31; tpc-post 2; F1 golden 2. All pass.
+* `cargo clippy --workspace --all-targets`: zero warnings.
+* Red first: the five planner and command tests and the two NaN message tests failed before the change.
+
+**Limits, not checked**
+* Parameter edits now require a readable STEP and an identity WCS. A project with another WCS would refuse a parameter edit. No test covers it, and I have not confirmed whether M1 can produce such a project.
+* Re-running the checks on each parameter edit reads the embedded STEP every time. Not measured.
+
+**Commits**
+* `66e4a2f`: planner refusal, parameter and insert checks, finite-coordinate checks, and their tests.
+* `8d7a412`: spec v4.30 and D-58.
+* `d58db32`: CLAUDE.md, MIT-0.
+
+**Open items**
+* Owner: confirm or change D-58, and confirm D-56 and D-57 are as recorded in Entry 46.
+* Code-review nits not yet done: the `Source.sha256` and `Operation.model_check` doc comments; the `F1Fixture` doc paragraph in `tpc-geom/src/lib.rs`; `README.md` still lists `Scrapbook/` as repository content.
+* Code-review item not yet done: `container.rs` reads each zip entry without a size limit, and `open_project` reads the whole file. A crafted `.tpc` could exhaust memory on open. The reviewer rated it a nit. I would rate it higher, since a user opens these files.
+* Owner: the mockup backup, and whether to rewrite history.
+* M1b (the UI port) has not started. It needs your go-ahead.
+* Carried from Entry 42: no frontend calls to the Tauri commands, no viewport re-picking, no native file dialogs, no undo entry for Save As, and the import's user-folder profile lookup is not tested.
+
+---
+
 ## Entry 46 — 2026-12-15
 
 **Summary:** The owner confirmed D-56 (the Update model rules) and D-57 (a geometry edit re-runs the 4.6 checks). The spec is v4.29. No code changed. M1b has not started.

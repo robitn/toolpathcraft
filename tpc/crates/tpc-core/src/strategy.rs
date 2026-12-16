@@ -27,13 +27,66 @@ pub enum Rule {
     ToolDiameter,
     /// A fraction of the tool diameter, for example `0.4 * toolDiameter`.
     ToolDiameterTimes(f64),
+    /// Bottom of the setup's stock box (Z).
+    StockBottom,
+    /// The machine's clearance height when the profile sets one, else stock top + 25 mm.
+    Clearance,
+    /// Spindle speed from the built-in surface speed, capped by the machine (linked, spec 8.4).
+    SpindleRpm,
+    /// Cutting feed from the built-in chip load, the flutes and the spindle speed (linked).
+    FeedXY,
+    /// One third of the cutting feed, the plunge feed.
+    FeedZ,
 }
 
-/// Context for evaluating rules.
+/// Machine profile values that the built-in values depend on (spec 7.2). `None` means the
+/// profile does not set the value.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Machine {
+    pub clearance_z: Option<f64>,
+    pub max_spindle_rpm: Option<f64>,
+    pub max_feed: Option<f64>,
+}
+
+impl Machine {
+    pub const NONE: Machine = Machine { clearance_z: None, max_spindle_rpm: None, max_feed: None };
+}
+
+/// Context for evaluating rules: the setup's stock, the tool and the machine.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Ctx {
     pub stock_top: f64,
+    pub stock_bottom: f64,
     pub tool_diameter: f64,
+    pub flutes: u32,
+    /// A drill, which uses its own cutting data.
+    pub drill: bool,
+    pub machine: Machine,
+}
+
+// Built-in cutting data (placeholders until the tool library holds cutting-data presets).
+// Surface speed in m/min, chip load in mm per tooth. Z feed is one third of the XY feed.
+const MILL_SURFACE_SPEED: f64 = 200.0;
+const MILL_CHIP_LOAD: f64 = 0.05;
+const DRILL_SURFACE_SPEED: f64 = 30.0;
+const DRILL_CHIP_LOAD: f64 = 0.05;
+const Z_FEED_FRACTION: f64 = 1.0 / 3.0;
+const CLEARANCE_ABOVE_STOCK: f64 = 25.0;
+
+/// Spindle speed in rpm: the built-in surface speed over the tool diameter, rounded to a whole
+/// rpm, then capped by the machine.
+fn spindle_rpm(c: Ctx) -> f64 {
+    let vc = if c.drill { DRILL_SURFACE_SPEED } else { MILL_SURFACE_SPEED };
+    let rpm = (vc * 1000.0 / (std::f64::consts::PI * c.tool_diameter)).round();
+    c.machine.max_spindle_rpm.map_or(rpm, |m| rpm.min(m))
+}
+
+/// Cutting feed in mm/min: chip load x flutes x spindle speed, rounded to a whole mm/min,
+/// then capped by the machine.
+fn feed_xy(c: Ctx) -> f64 {
+    let fz = if c.drill { DRILL_CHIP_LOAD } else { MILL_CHIP_LOAD };
+    let feed = (fz * f64::from(c.flutes) * spindle_rpm(c)).round();
+    c.machine.max_feed.map_or(feed, |m| feed.min(m))
 }
 
 impl Rule {
@@ -45,6 +98,11 @@ impl Rule {
             Rule::StockTopPlus(d) => c.stock_top + d,
             Rule::ToolDiameter => c.tool_diameter,
             Rule::ToolDiameterTimes(f) => f * c.tool_diameter,
+            Rule::StockBottom => c.stock_bottom,
+            Rule::Clearance => c.machine.clearance_z.unwrap_or(c.stock_top + CLEARANCE_ABOVE_STOCK),
+            Rule::SpindleRpm => spindle_rpm(c),
+            Rule::FeedXY => feed_xy(c),
+            Rule::FeedZ => (feed_xy(c) * Z_FEED_FRACTION).round(),
         }
     }
 }
@@ -136,24 +194,24 @@ const LEAD_IN_VALUES: &[&str] = &["none", "arc", "line"];
 // Common groups (spec 4.4, "Common groups").
 
 const TOOL_SPEEDS: &[Decl] = &[
-    Decl { key: "feedXY", group: "Tool & Speeds", ty: Ty::Feed, unit: "mm/min", default: None,
+    Decl { key: "feedXY", group: "Tool & Speeds", ty: Ty::Feed, unit: "mm/min", default: Some(Dflt::Num(Rule::FeedXY)),
         min: Some(ABOVE_ZERO), max: None, visible: None, help: "Cutting feed in XY." },
-    Decl { key: "feedZ", group: "Tool & Speeds", ty: Ty::Feed, unit: "mm/min", default: None,
+    Decl { key: "feedZ", group: "Tool & Speeds", ty: Ty::Feed, unit: "mm/min", default: Some(Dflt::Num(Rule::FeedZ)),
         min: Some(ABOVE_ZERO), max: None, visible: None, help: "Plunge feed in Z. Drill feed for cycles." },
-    Decl { key: "spindleRpm", group: "Tool & Speeds", ty: Ty::Speed, unit: "rpm", default: None,
+    Decl { key: "spindleRpm", group: "Tool & Speeds", ty: Ty::Speed, unit: "rpm", default: Some(Dflt::Num(Rule::SpindleRpm)),
         min: Some(ABOVE_ZERO), max: None, visible: None, help: "Spindle speed." },
-    Decl { key: "coolant", group: "Tool & Speeds", ty: Ty::Enum(COOLANT_VALUES), unit: "", default: None,
+    Decl { key: "coolant", group: "Tool & Speeds", ty: Ty::Enum(COOLANT_VALUES), unit: "", default: Some(Dflt::Str("flood")),
         min: None, max: None, visible: None, help: "Coolant for the operation. Values as the dialect defines them (Section 7.3)." },
 ];
 
 const HEIGHTS: &[Decl] = &[
-    Decl { key: "heights.clearance", group: "Heights", ty: Ty::Length, unit: "mm", default: None,
+    Decl { key: "heights.clearance", group: "Heights", ty: Ty::Length, unit: "mm", default: Some(Dflt::Num(Rule::Clearance)),
         min: None, max: None, visible: None, help: "Height used for rapids between operations and tool changes." },
     Decl { key: "heights.retract", group: "Heights", ty: Ty::Length, unit: "mm",
         default: Some(Dflt::Num(Rule::StockTopPlus(5.0))),
         min: Some(NOT_BELOW_STOCK_TOP), max: None, visible: None,
         help: "Height between passes. Must be at or above the stock top (D-3)." },
-    Decl { key: "heights.feed", group: "Heights", ty: Ty::Length, unit: "mm", default: None,
+    Decl { key: "heights.feed", group: "Heights", ty: Ty::Length, unit: "mm", default: Some(Dflt::Num(Rule::StockTopPlus(2.0))),
         min: None, max: None, visible: None, help: "Height where the feed rate starts for plunges." },
 ];
 
@@ -161,12 +219,12 @@ const GEOMETRY_DEPTHS: &[Decl] = &[
     Decl { key: "depthTop", group: "Geometry", ty: Ty::Length, unit: "mm",
         default: Some(Dflt::Num(Rule::StockTop)), min: None, max: None, visible: None,
         help: "Top of the cut. Defaults to the stock top." },
-    Decl { key: "depthBottom", group: "Geometry", ty: Ty::Length, unit: "mm", default: None,
+    Decl { key: "depthBottom", group: "Geometry", ty: Ty::Length, unit: "mm", default: Some(Dflt::Num(Rule::StockBottom)),
         min: None, max: None, visible: None, help: "Bottom of the cut." },
 ];
 
 const CONTOUR_PASSES: &[Decl] = &[
-    Decl { key: "stepdown", group: "Passes", ty: Ty::Length, unit: "mm", default: None,
+    Decl { key: "stepdown", group: "Passes", ty: Ty::Length, unit: "mm", default: Some(Dflt::Num(Rule::ToolDiameterTimes(1.0 / 3.0))),
         min: Some(ABOVE_ZERO), max: None, visible: None, help: "Depth per level." },
     Decl { key: "stockToLeave", group: "Passes", ty: Ty::Length, unit: "mm",
         default: Some(Dflt::Num(Rule::Lit(0.0))), min: Some(NOT_BELOW_ZERO), max: None, visible: None,
@@ -174,7 +232,7 @@ const CONTOUR_PASSES: &[Decl] = &[
 ];
 
 const POCKET_PASSES: &[Decl] = &[
-    Decl { key: "stepdown", group: "Passes", ty: Ty::Length, unit: "mm", default: None,
+    Decl { key: "stepdown", group: "Passes", ty: Ty::Length, unit: "mm", default: Some(Dflt::Num(Rule::ToolDiameterTimes(1.0 / 3.0))),
         min: Some(ABOVE_ZERO), max: None, visible: None, help: "Depth per level." },
     Decl { key: "stepover", group: "Passes", ty: Ty::Length, unit: "mm",
         default: Some(Dflt::Num(Rule::ToolDiameterTimes(0.4))),
@@ -189,20 +247,20 @@ const LINKING: &[Decl] = &[
     Decl { key: "leadIn", group: "Linking", ty: Ty::Enum(LEAD_IN_VALUES), unit: "",
         default: Some(Dflt::Str("none")), min: None, max: None, visible: None,
         help: "Lead-in type. Not in M1: only none is accepted." },
-    Decl { key: "leadInLength", group: "Linking", ty: Ty::Length, unit: "mm", default: None,
+    Decl { key: "leadInLength", group: "Linking", ty: Ty::Length, unit: "mm", default: Some(Dflt::Num(Rule::ToolDiameterTimes(0.5))),
         min: Some(ABOVE_ZERO), max: None, visible: Some(Vis::NotEquals("leadIn", "none")),
         help: "Length of the lead-in. Shown when a lead-in is used." },
 ];
 
 const CYCLE: &[Decl] = &[
-    Decl { key: "cycle", group: "Cycle", ty: Ty::Enum(CYCLE_VALUES), unit: "", default: None,
+    Decl { key: "cycle", group: "Cycle", ty: Ty::Enum(CYCLE_VALUES), unit: "", default: Some(Dflt::Str("G81")),
         min: None, max: None, visible: None, help: "Canned cycle: G81 (drill) or G83 (peck drill)." },
-    Decl { key: "peck", group: "Cycle", ty: Ty::Length, unit: "mm", default: None,
+    Decl { key: "peck", group: "Cycle", ty: Ty::Length, unit: "mm", default: Some(Dflt::Num(Rule::ToolDiameterTimes(0.5))),
         min: Some(ABOVE_ZERO), max: None, visible: Some(Vis::Equals("cycle", "G83")),
         help: "Peck depth for G83." },
     Decl { key: "dwell", group: "Cycle", ty: Ty::Number, unit: "s", default: Some(Dflt::Num(Rule::Lit(0.0))),
         min: Some(NOT_BELOW_ZERO), max: None, visible: None, help: "Dwell at the bottom of the hole." },
-    Decl { key: "zBottom", group: "Cycle", ty: Ty::Length, unit: "mm", default: None,
+    Decl { key: "zBottom", group: "Cycle", ty: Ty::Length, unit: "mm", default: Some(Dflt::Num(Rule::StockBottom)),
         min: None, max: None, visible: None, help: "Bottom of the hole." },
 ];
 
@@ -264,7 +322,7 @@ pub fn set_path(p: &mut Params, path: &str, v: Value) -> Result<(), String> {
 
 // --- Visibility, types, ranges ------------------------------------------------
 
-fn visible(vis: Option<Vis>, p: &Params) -> bool {
+pub fn visible(vis: Option<Vis>, p: &Params) -> bool {
     let text = |k: &str| get_path(p, k).and_then(Value::as_str);
     match vis {
         None => true,
@@ -319,6 +377,16 @@ fn check_range(d: &Decl, x: f64, c: Ctx) -> Result<(), String> {
 
 // --- Layers -------------------------------------------------------------------
 
+/// The built-in default of a declaration for this context, if it has one (the last layer).
+/// A computed number is rounded to a micrometre-scale grid, so `0.4 x 6` is `2.4` and not
+/// `2.4000000000000004`, which would show as an edit of its own.
+pub fn built_in_value(d: &Decl, c: Ctx) -> Option<Value> {
+    d.default.map(|dv| match dv {
+        Dflt::Num(r) => Value::from((r.value_in(c) * 1e6).round() / 1e6),
+        Dflt::Str(t) => Value::from(t),
+    })
+}
+
 /// Fill missing values from the project defaults (layer 3), then the user preset (layer 2),
 /// then the built-in default (layer 1). Explicit values (layer 4) are never changed.
 /// Returns one entry per filled key, naming the layer it came from.
@@ -340,11 +408,7 @@ pub fn fill(
             ("project defaults", v)
         } else if let Some(v) = from(preset) {
             ("user preset", v)
-        } else if let Some(dv) = d.default {
-            let v = match dv {
-                Dflt::Num(r) => Value::from(r.value_in(c)),
-                Dflt::Str(t) => Value::from(t),
-            };
+        } else if let Some(v) = built_in_value(d, c) {
             ("built-in", v)
         } else {
             continue;
@@ -474,7 +538,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    const CTX: Ctx = Ctx { stock_top: 0.0, tool_diameter: 6.0 };
+    const CTX: Ctx = Ctx { stock_top: 0.0, stock_bottom: -10.0, tool_diameter: 6.0, flutes: 2, drill: false, machine: Machine::NONE };
 
     fn params(v: Value) -> Params {
         v.as_object().unwrap().clone()

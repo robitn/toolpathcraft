@@ -160,6 +160,73 @@ impl Command for SetParameter {
     }
 }
 
+/// Edit several parameters of one operation as one undo step (spec 8.4, D-39). A `None` value
+/// resets that field to its resolved default (project defaults, then built-in). Every change
+/// is checked before anything is written, so a refused change writes nothing. The edit is kept
+/// when the model check fails, as with `SetParameter` (D-57, D-58).
+#[derive(Debug)]
+pub struct EditParameters {
+    op_id: String,
+    changes: Vec<(String, Option<Value>)>,
+    old: Option<(Params, Option<ModelCheck>)>,
+}
+
+impl EditParameters {
+    pub fn new(op_id: &str, changes: Vec<(String, Option<Value>)>) -> Self {
+        Self { op_id: op_id.into(), changes, old: None }
+    }
+}
+
+impl Command for EditParameters {
+    fn label(&self) -> String {
+        format!("Edit {}", self.op_id)
+    }
+
+    fn apply(&mut self, doc: &mut Document) -> Result<(), String> {
+        let p = &mut doc.project;
+        let i = op_index(p, &self.op_id)?;
+        if self.changes.is_empty() {
+            return Err(format!("operation '{}': no parameters to edit", self.op_id));
+        }
+        let op = p.operations[i].clone();
+        let mut next = op.strategy.parameters.clone();
+        for (key, value) in &self.changes {
+            let (_, d, _) = p.field_context(&op, key)?;
+            let v = match value {
+                Some(v) => v.clone(),
+                None => p
+                    .resolved_default(&op, key)?
+                    .ok_or_else(|| format!("'{key}' has no default to reset to"))?,
+            };
+            strategy::check_value(d, &v).map_err(|e| format!("'{key}': {e}"))?;
+            strategy::set_path(&mut next, key, v)?;
+        }
+        let before_check = op.model_check.clone();
+        p.operations[i].strategy.parameters = next;
+        let outcome = check_operation(p, &p.operations[i])
+            .and_then(|()| stored_check_for(p, &p.operations[i], &doc.step));
+        match outcome {
+            Err(e) => {
+                p.operations[i].strategy.parameters = op.strategy.parameters;
+                Err(e)
+            }
+            Ok(check) => {
+                self.old = Some((op.strategy.parameters, before_check));
+                p.operations[i].model_check = check;
+                Ok(())
+            }
+        }
+    }
+
+    fn revert(&mut self, doc: &mut Document) {
+        let p = &mut doc.project;
+        if let (Ok(i), Some((old, check))) = (op_index(p, &self.op_id), self.old.take()) {
+            p.operations[i].strategy.parameters = old;
+            p.operations[i].model_check = check;
+        }
+    }
+}
+
 /// Change an operation's tool. The tool must be in the project's tool copies.
 #[derive(Debug)]
 pub struct ChangeTool {
@@ -616,6 +683,63 @@ mod tests {
         assert!(st.execute(&mut p, Box::new(SetParameter::new("OP01", "noSuchKey", json!(1)))).is_err());
         assert_eq!(bytes(&p), before);
         assert_eq!(st.undo_label(), None);
+    }
+
+    #[test]
+    fn edit_parameters_is_one_undo_step_and_undo_restores_exactly() {
+        let mut p = f1();
+        let before = bytes(&p);
+        let mut st = CommandStack::new();
+        let changes = vec![("feedXY".to_string(), Some(json!(900.0))), ("stepover".to_string(), Some(json!(2.0)))];
+        st.execute(&mut p, Box::new(EditParameters::new("OP01", changes))).unwrap();
+        assert_eq!(p.project.operations[0].strategy.parameters["feedXY"], 900.0);
+        assert_eq!(p.project.operations[0].strategy.parameters["stepover"], 2.0);
+        assert_eq!(st.undo_label(), Some("Edit OP01".to_string()));
+        assert_eq!(st.undo(&mut p).as_deref(), Some("Edit OP01"));
+        assert_eq!(bytes(&p), before);
+    }
+
+    #[test]
+    fn edit_parameters_refuses_a_bad_value_and_writes_nothing() {
+        let mut p = f1();
+        let before = bytes(&p);
+        let mut st = CommandStack::new();
+        let changes = vec![("stepover".to_string(), Some(json!(2.0))), ("feedXY".to_string(), Some(json!("fast")))];
+        let err = st.execute(&mut p, Box::new(EditParameters::new("OP01", changes))).unwrap_err();
+        assert!(err.contains("feedXY"), "the failing field is named: {err}");
+        assert_eq!(bytes(&p), before, "the valid change in the same batch is not written either");
+        assert_eq!(st.undo_label(), None);
+    }
+
+    #[test]
+    fn edit_parameters_refuses_an_empty_batch_and_an_undeclared_key() {
+        let mut p = f1();
+        let mut st = CommandStack::new();
+        assert!(st.execute(&mut p, Box::new(EditParameters::new("OP01", vec![]))).is_err());
+        let changes = vec![("noSuchKey".to_string(), Some(json!(1)))];
+        assert!(st.execute(&mut p, Box::new(EditParameters::new("OP01", changes))).is_err());
+        assert_eq!(st.undo_label(), None);
+    }
+
+    #[test]
+    fn resetting_a_field_resolves_its_default_again() {
+        let mut p = f1();
+        let default = p.project.resolved_default(&p.project.operations[0], "stepover").unwrap().unwrap();
+        let mut st = CommandStack::new();
+        st.execute(&mut p, Box::new(EditParameters::new("OP01", vec![("stepover".into(), Some(json!(2.0)))]))).unwrap();
+        st.execute(&mut p, Box::new(EditParameters::new("OP01", vec![("stepover".into(), None)]))).unwrap();
+        assert_eq!(p.project.operations[0].strategy.parameters["stepover"], default);
+        assert_eq!(st.undo_label(), Some("Edit OP01".to_string()));
+    }
+
+    #[test]
+    fn resetting_an_undeclared_field_is_refused() {
+        let mut p = f1();
+        let before = bytes(&p);
+        let mut st = CommandStack::new();
+        let reset = vec![("noSuchKey".to_string(), None)];
+        assert!(st.execute(&mut p, Box::new(EditParameters::new("OP01", reset))).is_err());
+        assert_eq!(bytes(&p), before);
     }
 
     #[test]

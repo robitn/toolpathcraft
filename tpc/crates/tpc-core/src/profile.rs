@@ -25,6 +25,12 @@ pub struct MachineProfile {
     pub z_max_mm: Option<f64>,
     #[serde(default)]
     pub rapid_feed: Option<f64>,
+    /// Spindle speed limit. The built-in spindle speed is capped at it (spec 7.2, 8.4).
+    #[serde(default)]
+    pub max_spindle_rpm: Option<f64>,
+    /// Feed limit in mm/min. The built-in feeds are capped at it (spec 7.2, 8.4).
+    #[serde(default)]
+    pub max_feed_mm_min: Option<f64>,
     #[serde(default = "default_units")]
     pub units: String,
     /// Strategy ids this machine accepts (spec 7.2). Defaults to the S1 set.

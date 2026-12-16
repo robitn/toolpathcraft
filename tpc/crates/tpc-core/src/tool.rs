@@ -28,6 +28,10 @@ pub struct Holder {
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
+fn default_flutes() -> u32 {
+    2
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Tool {
@@ -39,6 +43,9 @@ pub struct Tool {
     #[serde(rename = "type")]
     pub kind: ToolKind,
     pub diameter: f64,
+    /// Number of teeth. The linked speed and feed values use it (spec 8.4). Defaults to 2.
+    #[serde(default = "default_flutes")]
+    pub flutes: u32,
     #[serde(default)]
     pub corner_radius: f64,
     #[serde(default)]

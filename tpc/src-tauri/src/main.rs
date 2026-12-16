@@ -122,17 +122,21 @@ fn main() {
             }
             Ok(())
         })
+        .plugin(tauri_plugin_dialog::init())
         .manage(project_commands::SessionState::default())
         .invoke_handler(tauri::generate_handler![
             get_test_mesh,
             get_f1_gcode,
             get_f1_toolpaths,
             project_commands::session_state,
+            project_commands::get_model_mesh,
             project_commands::open_project,
             project_commands::import_step,
             project_commands::save_project,
             project_commands::save_project_as,
             project_commands::set_parameter,
+            project_commands::operation_fields,
+            project_commands::edit_parameters,
             project_commands::set_geometry,
             project_commands::undo,
             project_commands::redo,

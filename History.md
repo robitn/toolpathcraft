@@ -9,6 +9,81 @@
 
 ---
 
+## Entry 49 — 2026-12-15
+
+**Summary:** M1b (the UI port) advanced through steps 1 to 4. The shell, viewport and browser tree were built in the earlier part of the session, and the operation card (step 4) was built and tested in the running app. The owner set the rules for the card: every field has a built-in value, speed and feed are linked, the machine profile sets some values, and material presets in the tool library override them for one operation. The spec moved to v4.36. Nothing is committed.
+
+**Work completed**
+1. **Shell and title bar (M1b step 1).** `App.vue`, `TitleBar.vue`, `Ribbon.vue`, and `styles.css` port the mockup. Open, Import STEP, Save, Save As, Close (two clicks when dirty), Undo, and Redo are in the title bar. Ctrl/Cmd+O, S, Shift+S, Z, and Y are bound. The ribbon is one row of sections (D-60).
+2. **Viewport (step 2).** `viewport/scene.ts`, `Viewport.vue`, `ViewCube.vue`, and `ViewportBar.vue` show the real model mesh from `get_model_mesh`. The stock box and toolpaths are not drawn yet.
+3. **Browser tree (step 3).** `BrowserTree.vue` and `BrowserItem.vue` are rooted at the Setup (spec 8.2). Rows are selectable, the view switches between sequence and by tool, and each row has a visibility toggle. Edit, Rename, Duplicate, Move, and Delete are greyed with reasons, except Edit (step 4).
+4. **Operation card (step 4, spec 8.4, D-43).** `OperationPanel.vue` floats over the window. It is generated from the strategy declarations, with one tab per group in spec order. Edits are staged. OK commits them as one undo step, and Cancel discards them. Escape cancels. While the card is open the tree is locked and Undo and Redo are refused. Ctrl/Cmd+Z and Y are passed through while the card is open, so text undo can work in its boxes (not tested in the app).
+5. **Backend for the card.** `EditParameters` in `tpc-core/command.rs` is a batch edit with one undo label, "Edit OP01". Every change is checked before anything is written, so a refused change writes nothing. The refusal names the field. A `null` value resets a field to its resolved value. Tauri commands `operation_fields` and `edit_parameters` are registered.
+6. **Built-in values for every field (D-61).** Every declared field now has a built-in value. Spindle speed comes from a 200 m/min surface speed over the tool diameter, rounded to a whole rpm. Feed XY is 0.05 mm per tooth × flutes × spindle speed, rounded to a whole mm/min. Feed Z is one third of Feed XY. Depths and Z bottom use the stock bottom. Clearance uses the profile's `clearance_z` when set, else stock top + 25 mm. A drill uses 30 m/min. Coolant is flood, and the cycle is G81.
+7. **Linked speed and feed.** The card shows Surface speed and Chip load as derived rows beside Spindle and Feed XY. A change to the spindle or surface speed keeps the chip load, so the feed follows. A change to the feed or chip load keeps the spindle speed. Feed Z is not linked. The linked values are staged together and committed as one step.
+8. **Machine profile.** `MachineProfile` gained `max_spindle_rpm` and `max_feed_mm_min`. They cap the built-in spindle speed and feed. `clearance_z` sets the clearance default. The `Tool` struct gained `flutes`, which defaults to 2.
+9. **Reset.** A reset button shows only when a field's value differs from its built-in value. The "default" and "edited" tags were removed. Both the backend and the card drop the tag.
+10. **Spec.** v4.33 to v4.36. Revision notes cover the ribbon (D-60), the browser tree root (v4.34), built-in values and linked speed and feed (D-61, v4.35), and material presets (D-62, v4.36). Section 4.4 gives the layer order: a material preset overrides the built-in data, the user defaults, and the project defaults, for one operation.
+
+**Decisions**
+* D-60 (ribbon in one row, Entry 31): recorded in the spec in v4.33.
+* D-61 (owner, this session): every field opens with a built-in value, and the speed and feed are linked. The profile caps are read as caps, not overrides, for speed and feed. The profile's clearance does override the built-in clearance. The cutting data is a placeholder for aluminium and needs the owner's confirmation.
+* D-62 (owner, this session): material presets in the tool library override the built-in cutting data, the user defaults, and the project defaults, for one operation. The library panel is M1b step 6 and is not built.
+
+**Bugs found and fixed**
+* A built-in default computed as `0.4 × 6` came out as `2.4000000000000004`, so a stored `2.4` showed as edited. Built-in numbers are now rounded to 1e-6.
+
+**Tests**
+* `tpc-core`: 134 unit tests. New tests cover the batch edit (one undo step, exact undo, refusal naming the field, empty and undeclared batches), reset to built-in, the field view, the built-in value of every field, the linked values, and the profile clearance, cap, and fallback.
+* `tpc-app`: 19 unit tests. One covers the field view and the batch edit, including the cutter in the response.
+* `tpc-geom`: 31. `tpc-post`: 2. F1 golden: 2. F4: 5. F5: 2.
+* `cargo test --workspace` passes. `cargo clippy --workspace --all-targets` has zero warnings. `npm run build` passes, with `vue-tsc`.
+
+**In the running app (F1 fixture, read-only)**
+* OP01 opens with its tabs in spec order. A stepover of −1 is refused, the message names `stepover`, and the card stays open.
+* OK on a valid change adds one undo step, labelled "Edit OP01". Reset works.
+* While the card is open, the tree is locked and Undo is disabled. Cancel closes the card and unlocks the tree.
+* Surface speed 200 gives 10610 rpm and 1061 mm/min. Chip load 0.1 gives 2122 mm/min. A typed spindle of 8000 gives 1600 mm/min. Reset returns 10610 and 2122.
+* The fixture was not saved. Its values are hand-set, so the card shows reset buttons on them.
+
+**Checks not done**
+* Save As, Save with a path, Ctrl/Cmd+S, and Ctrl/Cmd+Shift+S were not tested in the app. Only the build covers them.
+* The profile caps were tested by unit test only, not in the app.
+* Escape, double-clicking a row, and Ctrl+Z with the card open were not tested in the app.
+* The bottom half of the card was covered by the devtools panel during the screenshots.
+* The Windows build check (OD-7) has not been run.
+
+**Process note**
+* AppleScript clicks reached the app only when it was frontmost, and sometimes not even then. Clicks on the devtools panel returned errors. Keyboard shortcuts and the devtools console worked reliably, so the console was used for most of the in-app checks.
+* A Rust rebuild restarted the dev app and dropped the open project, so the project was reopened by hand.
+* Earlier in the session, a background automation step wrote `tpc/testdata/Z-Axis Test.tpc` and may have typed into another app. It is still untracked and awaits the owner's decision. Nothing was deleted.
+* `tpc/testdata/f1/f1.tpc` was rewritten by a Save, and the git copy was restored. It matches HEAD.
+
+**Commits**
+* None. Everything in this entry is uncommitted: the spec (v4.33 to v4.36), `History.md`, the Rust crates and Tauri host, and the `tpc/src` changes.
+
+**Limits**
+* The built-in cutting data is a placeholder. Material presets (D-62) will replace it through the library.
+* Feed Z is not linked to the speed, and the card does not yet have Fusion's ramp, lead-in, lead-out, transition, or plunge feeds.
+* The chosen preset is not stored on the operation, so a reset cannot yet return to a preset's value.
+* The card position is in memory only. Spec 8.5 wants it in `ui-state.json`.
+* The tool picker and the Set as default and Restore factory actions are not in the card.
+* The Add operation actions (Contour, Pocket, Drill) are still greyed.
+* The stock outline is not drawn.
+
+**Open items**
+* Owner: confirm the cutting placeholders (200 m/min and 0.05 mm per tooth for a mill; 30 m/min for a drill) and the profile caps read as caps.
+* Owner: the zip timestamp fix (the entries are dated 1980-01-01 because `container.rs` uses the default options). Yes or no.
+* Owner: keep or delete `tpc/testdata/Z-Axis Test.tpc`. It is not deleted until the owner confirms.
+* Owner: the stock outline in the viewport. Omit until S2, or draw a box from the part's bounds.
+* Owner: whether to commit this session's work. Nothing has been committed.
+* M1b step 5: the playback bar and toolpath drawing on selection and visibility.
+* M1b step 6: the tool library manager, with the material presets panel (D-62), and the machine manager.
+* M1b step 7: undo and redo and the Update model report in the UI, and the Windows build check (OD-7).
+* Carried from Entry 48: no UI calls `post_project` or `update_model` yet. The native File and Edit menus (D-33) are not built.
+
+---
+
 ## Entry 48 — 2026-12-15
 
 **Summary:** Post now checks every operation against the embedded model before it plans the G-code, so a stale stored result cannot let an invalid program through. The owner confirmed D-58 (the planner refuses the whole program while any operation is invalid) and D-59 (Post re-runs the checks first). Spec v4.32 records both as confirmed. M1b has not started.

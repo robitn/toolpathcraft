@@ -518,6 +518,7 @@ mod tests {
                 name: "a".into(),
                 kind: ToolKind::FlatEndmill,
                 diameter: 0.25,
+                flutes: 2,
                 corner_radius: 0.0,
                 flute_length: 0.0,
                 shoulder_length: 0.0,

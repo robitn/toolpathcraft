@@ -1,4 +1,4 @@
-# ToolpathCraft — Technical Specification (v4.32)
+# ToolpathCraft — Technical Specification (v4.36)
 
 > **Status:** Active. Standalone CAM application for a single user. Replaces the Fusion-based design (archived in `archive/Project Specification - Fusion Archive (v2.2).md`).
 > **Project name:** `ToolpathCraft` (alias `tpc`)
@@ -6,6 +6,16 @@
 > **Target stack:** Tauri v2 + Rust + Vue 3 (TypeScript / Pinia) + Three.js
 > **Current focus:** milling. Lathe turning is deferred (OD-10).
 > **Decisions:** Section 13. Open items are listed in Section 13.1.
+
+**Revision notes (v4.36, 2026-12-15):**
+- **Material presets in the tool library override the built-in cutting data, the user defaults, and the project defaults, for one operation (4.3, 4.4, 8.4, D-62).** Owner direction, 2026-12-15. The tool library holds material presets, such as aluminium, mild steel, and alloy steel. A preset gives the surface speed and the chip load per tooth for a tool kind and a material. The operation card has a Preset choice at the top of Tool & Speeds, as Fusion's Tool tab does. "Default preset" is the built-in cutting data (D-61). A chosen preset sets the spindle speed and the feeds through the same links, and it applies to that one operation only. It overrides the user defaults (`userDefaults`) and the project defaults for that operation. The machine profile caps (D-61) still apply last. Presets are not the `userDefaults` of D-31, which keeps its meaning; a preset overrides them for its operation. The v3.10 `presets/` folder stays replaced (D-22). Fusion's other feeds (ramp, lead-in and lead-out, transition, plunge, and plunge feed per revolution) are not in S1 and are not added by this note. The layering (a preset overrides the defaults, for one operation) is the owner's direction, 2026-12-15 (D-62).
+**Revision notes (v4.35, 2026-12-15):**
+- **Every field has a built-in value; speed and feed are linked; the machine profile sets some built-in values (4.3, 4.4, 7.2, 8.4, D-61).** Owner direction, 2026-12-15. Spindle speed, feed, Z feed, depths, heights, cycle, and coolant all open with a built-in value. Nothing is "required with no default" any more. Built-in cutting data is a placeholder (200 m/min and 0.05 mm per tooth for a mill; 30 m/min and 0.05 mm for a drill; Z feed one third of XY), until the tool library holds cutting-data presets. A tool has a `flutes` count (default 2), used by the linked values. The machine profile sets `clearance_z` (the built-in clearance) and caps the built-in spindle speed and feed with `max_spindle_rpm` and `max_feed_mm_min`. The dialog's "default" and "edited" tags are removed (8.4). The spec is a roadmap, not a binding contract, so these rules change it directly.
+**Revision notes (v4.34, 2026-12-15):**
+- **The browser tree is rooted at the Setup (8.2, Entry 32).** The root is the Setup, which holds the stock, machine, origin, and the operations. The Tool Library is a link at the foot of the tree, outside the setup. The four-branch wording is replaced. Stock, work holding, and stock offset stay greyed (S2 or undecided). The cycle time column is shown as a dash until an estimate exists (8.2).
+
+**Revision notes (v4.33, 2026-12-15):**
+- **The ribbon is one row, not tabs (D-60, replaces the tabs in D-40).** The owner's direction, recorded in History Entry 31, is the mockup's ribbon: one row of labelled, divided sections with 48 px icons, Setup, 2D, 3D, Drill, Actions, and Manage. Unbuilt or out-of-scope commands are greyed with a reason. Section 8.5, Section 8.9, Section 3, and the Post and Library references in Sections 8.2 and 8.6 now say so. The v4.32 and earlier notes that mention ribbon tabs are history.
 
 **Revision notes (v4.32, 2026-12-15):**
 - **D-58 and D-59 confirmed by the owner (4.6).** The planner refuses the whole program while any operation is invalid, and Post re-runs the checks for every operation before planning. Both rules are decided. The v4.30 and v4.31 notes say "owner confirmation pending", which was true when they were written.
@@ -269,7 +279,7 @@ tpc/
     │   └── theme-dark.css      # Dark theme tokens (#2e3440 / #242933, 1px hairline borders). Palette to be revisited in the UI design task
     ├── components/
     │   ├── TitleBar.vue        # Document tabs and model status (App menu and Undo/Redo are in the menu bar, Section 8.5)
-    │   ├── RibbonBar.vue       # Operation tabs (labelled/compact); Milling mode only (Turning deferred, OD-10)
+    │   ├── Ribbon.vue          # One row of labelled sections (D-60); Milling mode only (Turning deferred, OD-10)
     │   ├── BrowserTree.vue     # Left browser tree, docked to the left window edge (Setups, Stock, Operations, Tool Library; Section 8.2)
     │   ├── OperationPanel.vue  # Floating operation card, movable; generated from strategy declarations (Sections 8.4, D-43)
     │   ├── Viewport3D.vue      # Three.js canvas: B-rep faces/edges, stock, toolpaths, View Cube
@@ -346,6 +356,10 @@ Owned by ToolpathCraft. No Fusion field names (D-2).
 
 The folder name is set explicitly. Tauri's default app data folder is named after the bundle identifier (`app.tpc.desktop`), so the code must set the path itself. This was checked in the Tauri 2.13 source, not tested on a machine.
 A project does not reference the library by path. It keeps a snapshot of each tool it uses (Section 4.5).
+
+**Material presets (D-62):** the tool library holds presets, each for one material and one tool kind, with a surface speed (m/min) and a chip load (mm per tooth). The library manager (M1b step 6) edits them. The preset choice is made on the operation card (Section 8.4). The chosen preset is stored on the operation as its preset id, and the resolved values are stored with it, as every value is (D-19). A reset (Section 8.4) returns a field to the chosen preset's value, or to the built-in value when the operation has no preset.
+
+**Flutes (D-61):** `flutes` is the number of teeth, an integer, default 2 when absent. The linked speed and feed values in the operation dialog use it (Section 8.4).
 
 ```json
 {
@@ -438,9 +452,9 @@ The `geometry` block stores the picked points as coordinates in the model frame 
 
 | Group | Parameters | Rule |
 |---|---|---|
-| Tool & Speeds | `feedXY`, `feedZ` (mm/min), `spindleRpm`, `coolant` (values as defined by the dialect, Section 7.3) | No built-in default. Required. |
-| Heights | `heights.clearance`, `heights.retract`, `heights.feed` | `retract` defaults to stock top + 5 mm and must stay at or above stock top (D-3). `clearance` and `feed` have no default. |
-| Geometry (contour, pocket) | `depthTop`, `depthBottom` | `depthTop` defaults to stock top. `depthBottom` is required. |
+| Tool & Speeds | `feedXY`, `feedZ` (mm/min), `spindleRpm`, `coolant` (values as defined by the dialect, Section 7.3) | Built-in values, linked (D-61): spindle speed from the surface speed (200 m/min mill, 30 m/min drill) over the tool diameter, rounded to a whole rpm and capped by `max_spindle_rpm`. Feed XY is 0.05 mm per tooth × flutes × spindle speed, capped by `max_feed_mm_min`. Feed Z is one third of Feed XY. Coolant is `flood`. |
+| Heights | `heights.clearance`, `heights.retract`, `heights.feed` | `clearance` is the profile's `clearance_z` when set, else stock top + 25 mm. `retract` is stock top + 5 mm and must stay at or above stock top (D-3). `feed` is stock top + 2 mm. |
+| Geometry (contour, pocket) | `depthTop`, `depthBottom` | `depthTop` is stock top. `depthBottom` is stock bottom. |
 
 **Parameter declarations**
 
@@ -459,19 +473,20 @@ Each strategy and common group declares its parameters in `tpc-core`. A declarat
 ```
 
 * **Types:** `length` (mm), `feed` (mm/min), `speed` (rpm), `integer`, `number`, `enum` (allowed values listed), `boolean`, `text`, `geometry` (picked loops or points, Section 4.6).
-* **Named rules (S1):** `stockTop`, `toolDiameter`, `stockTop + 5`, and `0.4 * toolDiameter` (default `stepover`).
+* **Named rules (S1):** `stockTop`, `stockBottom`, `toolDiameter`, `stockTop + 5`, `0.4 * toolDiameter` (default `stepover`), and the linked speed and feed rules of D-61. The rules are evaluated in `tpc-core` and have no free-form code.
 * **Visibility:** `visibleWhen` hides a field when its condition is false (for example, `peck` only when `cycle` is `G83`). Hidden fields keep their values.
 * **Ranges** are initial values for review (for example, `stepover` above 0 and at most the tool diameter). They are initial values (D-19), open to revision on review.
 
 #### Defaults layers
 A value resolves from four layers, lowest first:
 
-1. **Built-in:** the declarations in `tpc-core`.
+1. **Built-in:** the declarations in `tpc-core`. The machine profile (Section 7.2) sets some of them: `clearance_z` is the clearance default, and `max_spindle_rpm` and `max_feed_mm_min` cap the spindle speed and feeds (D-61).
 2. **User defaults:** the `userDefaults` store in the user folder (`userDefaults.json`, D-22, D-31), keyed by strategy id. Values only. Not part of any project. Written from the operation dialog and restored to factory defaults in S1.
 3. **Project defaults:** the optional `defaults` block in the container's `project.json` (Section 4.5). Values only.
 4. **Operation:** `strategy.parameters`. This is the value the program uses.
 
-When an operation is created, or a field is reset, its value is resolved from layers 1 to 3 at that moment and written to layer 4. The file therefore holds every value the program uses, and the program can be regenerated from the file alone. Changing a preset or the project defaults later does not change existing operations. The dialog marks each field as "default" (equal to the value resolved from layers 1 to 3 now) or "edited".
+A material preset chosen for an operation (D-62) overrides layers 1 to 3 for that operation: the built-in cutting data (spindle speed, chip load, and the feeds that follow them), the user defaults, and the project defaults. It applies to that one operation only. An explicit value in layer 4 is still never changed by a preset.
+When an operation is created, or a field is reset, its value is resolved from layers 1 to 3 at that moment and written to layer 4. The file therefore holds every value the program uses, and the program can be regenerated from the file alone. Changing a preset or the project defaults later does not change existing operations. The dialog shows no tag. A field offers a reset when its value differs from the built-in value (Section 8.4).
 
 #### Unknown keys, versions and validation
 * **Unknown keys** are kept in place and written back unchanged on save. This applies to the project, setups, operations, the strategy block, parameters, tool library entries, and the `userDefaults` store. The app never drops a key on save.
@@ -708,7 +723,9 @@ Not in scope for S1–S4. When lathe is reopened, its rules are specified then. 
 | `dialect` | Name of the Rhai dialect script (OD-2) | — |
 | `rapid_feed` | Machine max rapid, for cycle-time estimates | — |
 | `g0_interpolation` | `linear` \| `per_axis` (Section 7.1) | `per_axis` (conservative) |
-| `clearance_z` | Z used for `per_axis` rapids and rapid-plane checks | — |
+| `clearance_z` | Z used for `per_axis` rapids and rapid-plane checks. Also the built-in clearance height (Section 4.4, D-61) | — |
+| `max_spindle_rpm` | Spindle speed limit. Caps the built-in spindle speed (D-61) | — |
+| `max_feed_mm_min` | Feed limit in mm/min. Caps the built-in feeds (D-61) | — |
 | `z_max_mm` | Machine Z travel top, for transition checks | — |
 | `travel_mm` | Linear travel per axis, `{x, y, z}: [min, max]` in machine coordinates (v4.1). Used for travel checks | — |
 | `home_mm` | Machine position for the tool-change and retract moves (v4.1). Used by `G53_G0_Z0` | — |
@@ -763,7 +780,7 @@ Checked against the local Centroid documentation in `~/Developer/CentroidDocumen
 ```
 
 ### 8.2 Frontend panels
-* **Browser tree (left, D-37; `BrowserTree.vue`):** a tree docked to the left window edge with four branches: Setups, Stock, Operations, and Tool Library. The Operations branch lists operations in program order (D-47). Each row shows its number, name, tool number, and estimated cycle time, and has a visibility toggle. The Tool Library branch opens the tool library manager (Section 8.6). A-angle badges appear only in 3+1 mode (S3).
+* **Browser tree (left, D-37; `BrowserTree.vue`):** a tree docked to the left window edge. The root is the Setup, which holds Stock, Machine, Origin, and the Operations branch. The Tool Library is a link at the foot of the tree, outside the setup. The Operations branch lists operations in program order (D-47). Each row shows its number, name, tool number, and estimated cycle time, and has a visibility toggle. The Tool Library branch opens the tool library manager (Section 8.6). A-angle badges appear only in 3+1 mode (S3).
   * **Docking (S1, v4.5):** the panel docks to the left edge. Its width is set by dragging and saved in `ui-state.json` (Section 8.5). The operation card is a floating panel (D-43, Section 8.4). Undocking the tree is not in S1.
   * **Two views (D-38, S1):** a small toggle in the Operations branch header switches between two views.
     * **Sequence (default):** operations in program order. Drag-to-reorder is available here, and each reorder is an undoable command (Section 8.7).
@@ -773,7 +790,7 @@ Checked against the local Centroid documentation in `~/Developer/CentroidDocumen
 * **Playback & DRO bar (S1):** in the viewport column along the bottom of the viewport width. Play/pause, speed multiplier, single-block stepping, live X/Y/Z readout. An A readout appears only in 3+1 mode (S3). The layout is set in Section 8.9.
 * **Playback linkage:** each G-code line maps to a segment with a line index and operation ID. Scrubbing highlights the G-code line, and selecting a line moves the scrubber.
 * **Cycle time:** labelled "estimate." Computed by ToolpathCraft from move lengths and feeds, plus rapids at `rapid_feed`, plus tool-change time (D-10).
-* **Post settings (S1, D-40):** dialect, retract style, arc format, `g0_interpolation`, and export of the `.nc` file. They open as a dialog from the Post ribbon tab (Section 8.5), not as a docked panel. Dialect, retract style, arc format (`IJK` or `R`, D-45), and `g0_interpolation` are the active machine profile's values (Section 7.2).
+* **Post settings (S1, D-40):** dialect, retract style, arc format, `g0_interpolation`, and export of the `.nc` file. They open as a dialog from the Post command in the Actions section of the ribbon (Section 8.5), not as a docked panel. Dialect, retract style, arc format (`IJK` or `R`, D-45), and `g0_interpolation` are the active machine profile's values (Section 7.2).
 
 ### 8.3 Binary streaming
 * Tessellated meshes go to Vue as Float32Array vertex and normal buffers. Toolpath vertices use the same binary response format.
@@ -791,7 +808,9 @@ Checked against the local Centroid documentation in `~/Developer/CentroidDocumen
   * A lock notice names the operation being edited, so the reason for the lock is visible.
 * Generated from the strategy's parameter declarations (Section 4.4). No form is written by hand for each strategy.
 * One tab per parameter group (Tool & Speeds, Geometry, Heights, Passes, Linking, Cycle).
-* Each field shows its value and whether it is "default" or "edited". A reset action resolves that field again from the built-in, user defaults, and project layers.
+* **Preset (D-62):** the first choice on Tool & Speeds, as Fusion's Preset. "Default preset" is the built-in cutting data. Each material preset in the tool library follows. Choosing one sets the spindle speed and the feeds from its surface speed and chip load, through the links below. The choice applies to this operation only and overrides the user and project defaults for it (D-62).
+* Every field opens with its built-in value (Section 4.4), after any machine profile limit and project default. There is no "default" or "edited" tag (D-61). A reset button appears on a field whose value differs from its built-in value; it resolves that field again from the layers.
+* **Linked speed and feed (S1, D-61; the owner's dialog cues).** Spindle speed, surface speed, chip load per tooth, and Feed XY are linked. Surface speed and chip load are shown, not stored, and are worked out from the spindle speed, the feed, the cutter diameter, and its flutes. A change to the spindle speed or the surface speed keeps the chip load, so the feed follows. A change to the feed or the chip load keeps the spindle speed. Feed Z is not linked. Each change is staged with the others and committed as one undo step.
 * **Commit on OK (D-39):** edits in the operation card are staged. Nothing is written to the project until OK. OK checks every staged value against type, range, and allowed values. If any check fails, OK does nothing and the failing field is named. If all pass, the staged changes are committed as one Undo/Redo command (Section 8.7), and the card closes. Cancel discards the staged changes and closes the card.
 * **Not staged:** Set as default and Restore factory write `userDefaults` at once. They are not project edits and are not undoable (Section 8.7). Architect's call; the owner may override.
 * **Set as default (S1, D-31):** the dialog can write the current value of a field, or of a whole strategy, to `userDefaults`. A confirmation names the strategy and the fields that change.
@@ -803,12 +822,12 @@ Checked against the local Centroid documentation in `~/Developer/CentroidDocumen
   * **macOS:** the system menu bar carries App, File, Edit, Window, and Help only. The App menu holds the standard items that Tauri supplies (About, Hide, Hide Others, Show All, Quit) and Preferences. ToolpathCraft does not hand-build the standard items. Every other command (View, Tools, and so on) is on the tool ribbon (Section 3).
   * **Windows:** an in-window menu bar carries the same five menus, with Preferences and Exit under File. The ribbon is the same as on macOS. Mapping the App menu to Windows is an architect's call; the owner may override.
   * The tool ribbon is the same on both platforms (Section 3).
-* **Ribbon (S1, D-40):** tabs are Setup, Contour, Pocket, Drill, Post, View, and Library. Each operation tab shows that strategy's commands. Setup: new setup and WCS. Post: Post .nc and Dialect (Section 8.2). View: stock on or off, fit, and standard views. Library: the tool, machine, and workholding managers (Section 8.6). Only the active tab's groups are shown. The contents are an architect's call; the owner may override.
+* **Ribbon (S1, D-60; replaces the tabs of D-40):** one row of labelled sections, divided by rules, with 48 px icons. The sections are Setup, 2D, 3D, Drill, Actions, and Manage. Setup: new setup, and Stock (S2). 2D: Contour, Pocket, Facing, and Engrave (Facing and Engrave are later stages). 3D: 3D operations and Adaptive (not in S1). Drill: Drill and Tap (Tap is not in S1). Actions: Edit, Delete, Simulate, and Post, which needs a selection for Edit, Delete, and Simulate. Manage: Tools, Machine, and Workholding (S2). A command that is not built or is outside S1 is greyed, and its tooltip gives the reason. Undo and Redo are in the title bar (Section 8.9). The viewport controls (fit, display settings, and standard views) are on the viewport bar and the View Cube (Section 8.9). Post output goes through the Post settings dialog (Section 8.2). The contents are the mockup's (History Entry 31); the owner may override.
 * **Preferences (S1):** general preferences are edited in one dialog. Stored in `settings.json` in the user folder (D-22). The list of preferences is set in the UI design task.
 * **Window and dialog geometry (S1):** the main window, each dialog, each docked panel, and the floating operation card persist their size and position between sessions, and the browser tree's view choice (D-38) persists, in `ui-state.json` in the user folder (D-22). They are not in the project. The four-layer defaults (Section 4.4) do not apply to UI state. A window position is restored only when its top-left corner is on a connected monitor (Section 9.1).
 
 ### 8.6 Library managers [S1; workholding S2] (D-30)
-* The tool library (Section 4.3), machine profiles (Section 7.2), and the workholding library (Section 5.5, S2) each have a manager. All three share one layout: a list on the left, an editor on the right, and Save, Duplicate, and Delete actions. Each manager opens as a dialog, from the Library ribbon tab or from the browser tree (Section 8.2).
+* The tool library (Section 4.3), machine profiles (Section 7.2), and the workholding library (Section 5.5, S2) each have a manager. All three share one layout: a list on the left, an editor on the right, and Save, Duplicate, and Delete actions. Each manager opens as a dialog, from the Manage section of the ribbon or from the browser tree (Section 8.2).
 * A save is atomic (Section 9.1). A failed check names the field and the allowed range.
 * Managers edit user-folder data only. A project is unaffected until its snapshot is refreshed (Section 4.5).
 
@@ -861,7 +880,7 @@ Design History, rollback markers, dirty-entry state, and a bottom history strip 
 The layout is the draft in `Scrapbook/ui-main-window-v1.svg` (local, not in the repository). Its regions, top to bottom and left to right:
 * **Menu bar:** the macOS system menu bar, or the in-window menu bar on Windows (Section 8.5).
 * **Document tab bar:** the document tab (file name) and the model status. The status reads "Model current". After a model update it names the number of invalid operations (Section 4.6).
-* **Ribbon:** the tabs and the active tab's groups (Section 8.5).
+* **Ribbon:** one row of labelled sections (Section 8.5, D-60).
 * **Left:** the browser tree (Section 8.2).
 * **Centre:** the viewport, with the playback bar along its bottom edge (Section 8.2).
 * **Viewport top-right:** the View Cube (Section 8.9). The operation card floats over the window (Section 8.4).
@@ -1144,7 +1163,7 @@ Every 3+1 program is dry-run on the machine (air cut, spindle off, or stock remo
 | **D-37** | Owner direction, 2026-12-12. The operation tree is a browser panel docked to the left window edge (`BrowserTree.vue`). Its Operations branch lists operations in program order, and each row shows its number, name, tool number, and cycle time. Grouping by tool (Section 8.2, v4.4) is dropped. Architect's call on the order; the owner may override. |
 | **D-38** | Owner direction, 2026-12-12. The Operations branch of the browser tree has two views: Sequence (default, program order, drag-to-reorder as undoable commands) and By tool (grouped under each tool, display only, reordering disabled). A small toggle in the branch header switches views. The choice is saved in `ui-state.json`, not in the project. |
 | **D-39** | Owner direction, 2026-12-12. Operation dialog edits are staged and committed on OK as one Undo/Redo command. Cancel discards them. Set as default and Restore factory act at once on `userDefaults` and are not project edits. |
-| **D-40** | Owner direction, 2026-12-12 (layout from the draft mockup; owner review pending). *The operation card placement is superseded by D-43 (v4.12).* Section 8 layout: menu bar per D-33; document tab bar with model status; ribbon with per-operation tabs; browser tree left; viewport centre with playback bar; View Cube and operation card over the window. Post settings open as a dialog from the Post tab. Library managers open as dialogs. Design History is dropped by D-47. Architect's calls on ribbon contents and View Cube behaviour; the owner may override. |
+| **D-40** | Owner direction, 2026-12-12 (layout from the draft mockup; owner review pending). *The operation card placement is superseded by D-43 (v4.12).* *The ribbon tabs are superseded by D-60 (v4.33).* Section 8 layout: menu bar per D-33; document tab bar with model status; ribbon; browser tree left; viewport centre with playback bar; View Cube and operation card over the window. Post settings open as a dialog from the Post tab. Library managers open as dialogs. Design History is dropped by D-47. Architect's calls on ribbon contents and View Cube behaviour; the owner may override. |
 | **D-41** | Owner direction, 2026-12-12 (draft; owner review pending). Tool library manager (TLM): a dialog with a list (left) and a tabbed editor (right). The header always shows the tool. Tabs: Cutter and Holder, plus Speeds (fields TBD), with further tabs TBD by the owner. Checks run on Save. Changes are not project edits and are not undoable. Architect's calls on unsaved-edit prompts and Duplicate naming; the owner may override. |
 | **D-42** | Owner direction, 2026-12-12 (draft; owner review pending). Machine Profile Manager (MPM): the TLM's look and feel. Tabs are a proposal: Controller, Travel, Spindle, Rotary, Margins, Strategies. Rotary is greyed in S1. `arc_format` is `IJK` or `R` (D-45; was IJK only in D-29). `native_units` is added (Section 7.3). Architect's call on the tab grouping; the owner may override. |
 | **D-43** | Owner direction, 2026-12-12. The operation card floats and can be moved; its position is saved. While it is open, the viewport accepts orbit, pan, zoom, and View Cube input, and clicks pick geometry for the Geometry tab. The browser tree is locked, and Undo and Redo are disabled. OK commits and closes; Cancel discards and closes. Supersedes the right-docked placement in D-40. Architect's calls on the View Cube position and the commands that stay enabled. |
@@ -1164,6 +1183,9 @@ Every 3+1 program is dry-run on the machine (air cut, spindle off, or stock remo
 | **D-57** | Owner confirmation, 2026-12-15, of the architect's choice. A geometry edit re-runs the 4.6 checks for that operation against the embedded model and stores the result, instead of clearing `modelCheck` (Section 4.5). It replaces the clearing rule that D-54 set. |
 | **D-58** | Owner confirmation, 2026-12-15, of the architect's choices. (1) The planner refuses the program while any operation has an invalid `modelCheck` (Section 4.6). (2) Setting a parameter and inserting an operation run the 4.6 checks, as a geometry edit does (Section 4.5). |
 | **D-59** | Owner confirmation, 2026-12-15, of the architect's choice. Post re-runs the 4.6 checks for every operation against the embedded model, stores any changed results as one undoable step, and refuses with the failed checks listed before planning (Section 4.6). Load still shows the stored state. |
+| **D-60** | Owner direction, 2026-12-15 (History Entry 31). The ribbon is one row of labelled, divided sections with 48 px icons: Setup, 2D, 3D, Drill, Actions, and Manage. It replaces the per-operation tabs in D-40, which are withdrawn. Unbuilt or out-of-scope commands are greyed with a reason (Section 8.5). |
+| **D-61** | Owner direction, 2026-12-15 (this session). Every operation field opens with a built-in value, and no field is "required with no default". Spindle speed, surface speed, chip load, and Feed XY are linked, following the owner's dialog cues (Sections 4.4, 8.4). The built-in cutting data is a placeholder until the tool library has cutting-data presets. A tool has a `flutes` count, default 2 (Section 4.3). The machine profile sets the clearance default and caps the spindle speed and feed (Section 7.2). The "default" and "edited" tags are removed. The reset button shows when a value differs from its built-in value. The values are the architect's choices; the owner may override. |
+| **D-62** | Owner direction, 2026-12-15 (screenshot of Fusion's Tool tab, Feed & Speed section). The tool library holds material presets (aluminium, mild steel, alloy steel, and others), each with a surface speed and a chip load per tooth for a tool kind. A chosen preset overrides the built-in cutting data, the user defaults, and the project defaults, for that one operation (D-61, Section 4.4). The operation card has a Preset choice at the top of Tool & Speeds; "Default preset" is the built-in data. Presets are not `userDefaults` (D-31). The owner confirmed the layering: a preset overrides the user defaults and applies to one operation. The owner confirmed that a preset also overrides the project defaults. Not built (library manager, M1b step 6). |
 
 ---
 

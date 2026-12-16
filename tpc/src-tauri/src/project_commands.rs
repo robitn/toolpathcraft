@@ -10,25 +10,51 @@ use std::path::Path;
 use std::sync::Mutex;
 use tauri::State;
 use tpc_core::container::sha256_hex;
-use tpc_core::command::{SetGeometry, SetParameter};
+use tpc_core::command::{EditParameters, SetGeometry, SetParameter};
 use tpc_core::import::new_project_from_step;
 use tpc_core::profile::MachineProfile;
 use tpc_core::project::Geometry;
 use tpc_core::session::Session;
+use tpc_core::tool::ToolKind;
+use tpc_core::update::read_solids;
 use tpc_core::userdir::{load_profile, user_dir, DEFAULT_PROFILE_ID};
+use tpc_geom::{pack_mesh_for_ipc, tessellate_display};
 
 /// The open project, if any. Held by Tauri, so each command sees the same session.
 #[derive(Default)]
 pub struct SessionState(pub Mutex<Option<Session>>);
 
 /// One operation as the frontend shows it. `failedChecks` is empty when `valid` is true.
+/// `tool` is the project's copy of the tool the operation uses, or `None` if it has none.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OperationStatus {
     pub id: String,
     pub name: String,
+    pub setup_id: String,
+    pub strategy: String,
+    pub tool: Option<ToolStatus>,
     pub valid: bool,
     pub failed_checks: Vec<String>,
+}
+
+/// The tool an operation uses, as the project holds it (spec 4.5).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolStatus {
+    pub number: u32,
+    pub name: String,
+    pub kind: ToolKind,
+    pub diameter: f64,
+}
+
+/// One setup as the browser shows it: its name and work coordinate system slot.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetupStatus {
+    pub id: String,
+    pub name: String,
+    pub wcs_slot: String,
 }
 
 /// One operation's checks in a preview. `failedChecks` is empty when `valid` is true.
@@ -55,6 +81,10 @@ pub struct UpdatePreview {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionSummary {
+    /// The machine profile id the project was built for (spec 7.2).
+    pub machine_profile: String,
+    /// The project's setups, in order.
+    pub setups: Vec<SetupStatus>,
     /// The `.tpc` file, or `None` for a project that has not been saved yet.
     pub path: Option<String>,
     pub dirty: bool,
@@ -65,19 +95,39 @@ pub struct SessionSummary {
 }
 
 fn summarize(s: &Session) -> SessionSummary {
-    let operations = s
-        .document()
-        .project
+    let project = &s.document().project;
+    let operations = project
         .operations
         .iter()
         .map(|op| {
             let failed_checks = op.model_check.as_ref().map(|c| c.failed_checks.clone()).unwrap_or_default();
             // A stored check that says `valid: false` is invalid even with no messages.
             let valid = !op.model_check.as_ref().is_some_and(|c| c.is_invalid());
-            OperationStatus { id: op.id.clone(), name: op.name.clone(), valid, failed_checks }
+            let tool = project.tools.iter().find(|t| t.id == op.tool_id).map(|t| ToolStatus {
+                number: t.number,
+                name: t.name.clone(),
+                kind: t.kind,
+                diameter: t.diameter,
+            });
+            OperationStatus {
+                id: op.id.clone(),
+                name: op.name.clone(),
+                setup_id: op.setup_id.clone(),
+                strategy: op.strategy.id.clone(),
+                tool,
+                valid,
+                failed_checks,
+            }
         })
         .collect();
+    let setups = project
+        .setups
+        .iter()
+        .map(|st| SetupStatus { id: st.id.clone(), name: st.name.clone(), wcs_slot: st.wcs_slot.clone() })
+        .collect();
     SessionSummary {
+        machine_profile: project.machine.profile_id.clone(),
+        setups,
         path: s.path().map(|p| p.to_string_lossy().into_owned()),
         dirty: s.is_dirty(),
         undo_label: s.undo_label(),
@@ -159,6 +209,138 @@ pub fn set_parameter_in(
     Ok(summarize(s))
 }
 
+/// One declared field of an operation, as the operation card shows it (spec 8.4).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FieldStatus {
+    pub key: String,
+    pub group: String,
+    /// length, feed, speed, integer, number, enum, boolean or text.
+    pub ty: &'static str,
+    pub unit: String,
+    pub help: String,
+    pub value: Option<Value>,
+    /// The built-in value, after any machine profile or project default (spec 4.4, 8.4).
+    pub default: Option<Value>,
+    /// Allowed values, for an enum.
+    pub allowed: Vec<String>,
+    pub min: Option<f64>,
+    pub min_exclusive: bool,
+    pub max: Option<f64>,
+    pub max_exclusive: bool,
+    /// The condition under which the field is shown. The card re-evaluates it as values are staged.
+    pub visible_if: Option<VisibleIf>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VisibleIf {
+    pub key: String,
+    /// True: shown when `key` equals `value`. False: shown when it does not.
+    pub equal: bool,
+    pub value: String,
+}
+
+/// One change in an operation edit. A `null` value resets the field to its resolved default.
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ParamChange {
+    pub key: String,
+    pub value: Option<Value>,
+}
+
+/// The cutter that the linked speed and feed values use (spec 8.4).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CutterStatus {
+    pub diameter: f64,
+    pub flutes: u32,
+    pub drill: bool,
+}
+
+/// The fields of one operation, and the cutter they are linked to.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OperationFields {
+    pub fields: Vec<FieldStatus>,
+    pub cutter: CutterStatus,
+}
+
+fn field_type(ty: &tpc_core::strategy::Ty) -> (&'static str, Vec<String>) {
+    use tpc_core::strategy::Ty;
+    match ty {
+        Ty::Length => ("length", vec![]),
+        Ty::Feed => ("feed", vec![]),
+        Ty::Speed => ("speed", vec![]),
+        Ty::Integer => ("integer", vec![]),
+        Ty::Number => ("number", vec![]),
+        Ty::Enum(values) => ("enum", values.iter().map(|v| v.to_string()).collect()),
+        Ty::Boolean => ("boolean", vec![]),
+        Ty::Text => ("text", vec![]),
+    }
+}
+
+pub fn operation_fields_in(slot: &Option<Session>, op_id: &str) -> Result<OperationFields, String> {
+    use tpc_core::strategy::Vis;
+    let s = slot.as_ref().ok_or_else(|| "no project is open".to_string())?;
+    let project = &s.document().project;
+    let op = project
+        .operations
+        .iter()
+        .find(|o| o.id == op_id)
+        .ok_or_else(|| format!("no operation '{op_id}'"))?;
+    let tool = project
+        .tools
+        .iter()
+        .find(|t| t.id == op.tool_id)
+        .ok_or_else(|| format!("operation '{op_id}' references unknown toolId '{}'", op.tool_id))?;
+    let cutter = CutterStatus {
+        diameter: tool.diameter,
+        flutes: tool.flutes,
+        drill: matches!(tool.kind, ToolKind::Drill),
+    };
+    let fields = project.operation_fields(op)?;
+    let fields = fields
+        .into_iter()
+        .map(|f| {
+            let d = f.decl;
+            let (ty, allowed) = field_type(&d.ty);
+            let visible_if = d.visible.map(|v| match v {
+                Vis::Equals(k, val) => VisibleIf { key: k.into(), equal: true, value: val.into() },
+                Vis::NotEquals(k, val) => VisibleIf { key: k.into(), equal: false, value: val.into() },
+            });
+            FieldStatus {
+                key: d.key.into(),
+                group: d.group.into(),
+                ty,
+                unit: d.unit.into(),
+                help: d.help.into(),
+                value: f.value,
+                default: f.default,
+                allowed,
+                min: f.min.map(|m| m.0),
+                min_exclusive: f.min.is_some_and(|m| m.1),
+                max: f.max.map(|m| m.0),
+                max_exclusive: f.max.is_some_and(|m| m.1),
+                visible_if,
+            }
+        })
+        .collect();
+    Ok(OperationFields { fields, cutter })
+}
+
+/// Edit several parameters of one operation as one undo step (spec 8.4, D-39).
+pub fn edit_parameters_in(
+    slot: &mut Option<Session>,
+    op_id: &str,
+    changes: Vec<ParamChange>,
+) -> Result<SessionSummary, String> {
+    let s = open_session_mut(slot)?;
+    let changes = changes.into_iter().map(|c| (c.key, c.value)).collect();
+    s.execute(Box::new(EditParameters::new(op_id, changes)))?;
+    Ok(summarize(s))
+}
+
 /// Replace an operation's picked geometry. One undo step, which also clears the operation's
 /// `modelCheck` (spec 4.5).
 pub fn set_geometry_in(slot: &mut Option<Session>, op_id: &str, geometry: Geometry) -> Result<SessionSummary, String> {
@@ -219,6 +401,14 @@ pub fn post_in(slot: &mut Option<Session>) -> Result<(String, SessionSummary), S
     Ok((lines.join("\n") + "\n", summarize(s)))
 }
 
+/// The open project's model as a display mesh, packed for IPC (spec 8.3). Nothing is changed.
+pub fn model_mesh_in(slot: &Option<Session>) -> Result<Vec<u8>, String> {
+    let s = slot.as_ref().ok_or_else(|| "no project is open".to_string())?;
+    let solids = read_solids(&s.document().step)?;
+    let mesh = tessellate_display(&solids).map_err(|e| e.to_string())?;
+    Ok(pack_mesh_for_ipc(&mesh))
+}
+
 fn lock<'a>(state: &'a State<'_, SessionState>) -> Result<std::sync::MutexGuard<'a, Option<Session>>, String> {
     state.0.lock().map_err(|_| "the project lock is poisoned".to_string())
 }
@@ -269,6 +459,22 @@ pub fn set_parameter(
 }
 
 #[tauri::command]
+pub fn operation_fields(op_id: String, state: State<SessionState>) -> Result<OperationFields, String> {
+    let guard = lock(&state)?;
+    operation_fields_in(&guard, &op_id)
+}
+
+#[tauri::command]
+pub fn edit_parameters(
+    op_id: String,
+    changes: Vec<ParamChange>,
+    state: State<SessionState>,
+) -> Result<SessionSummary, String> {
+    let mut guard = lock(&state)?;
+    edit_parameters_in(&mut guard, &op_id, changes)
+}
+
+#[tauri::command]
 pub fn set_geometry(op_id: String, geometry: Geometry, state: State<SessionState>) -> Result<SessionSummary, String> {
     let mut guard = lock(&state)?;
     set_geometry_in(&mut guard, &op_id, geometry)
@@ -291,6 +497,13 @@ pub fn redo(state: State<SessionState>) -> Result<SessionSummary, String> {
 pub fn post_project(state: State<SessionState>) -> Result<(String, SessionSummary), String> {
     let mut guard = lock(&state)?;
     post_in(&mut guard)
+}
+
+/// The open project's model as a binary display mesh (see `pack_mesh_for_ipc`).
+#[tauri::command]
+pub fn get_model_mesh(state: State<SessionState>) -> Result<tauri::ipc::Response, String> {
+    let guard = lock(&state)?;
+    Ok(tauri::ipc::Response::new(model_mesh_in(&guard)?))
 }
 
 /// The Update model report for a STEP file path. Nothing is applied.
@@ -349,6 +562,21 @@ mod tests {
     }
 
     #[test]
+    fn model_mesh_is_packed_for_the_open_project_only() {
+        let mut slot = None;
+        assert!(model_mesh_in(&slot).is_err());
+        let path = scratch_copy("mesh");
+        open_in(&mut slot, &path).unwrap();
+        std::fs::remove_file(&path).ok();
+        let bytes = model_mesh_in(&slot).unwrap();
+        let v = u32::from_le_bytes(bytes[0..4].try_into().unwrap()) as usize;
+        let i = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
+        assert!(v > 0 && i > 0 && i.is_multiple_of(3));
+        // Positions and normals are 3 f32 each per vertex; indices are u32.
+        assert_eq!(bytes.len(), 8 + 24 * v + 4 * i);
+    }
+
+    #[test]
     fn open_shows_the_clean_project_and_its_operations() {
         let path = scratch_copy("open-clean");
         let mut slot = None;
@@ -358,6 +586,9 @@ mod tests {
         assert!(!s.dirty);
         assert_eq!(s.operations.len(), 4);
         assert!(s.operations.iter().all(|o| o.valid && o.failed_checks.is_empty()));
+        assert!(!s.setups.is_empty() && !s.setups[0].wcs_slot.is_empty());
+        assert!(!s.machine_profile.is_empty());
+        assert!(s.operations.iter().all(|o| o.tool.as_ref().is_some_and(|t| t.number > 0 && !t.name.is_empty())));
         assert_eq!(s.undo_label, None);
     }
 
@@ -380,6 +611,36 @@ mod tests {
         assert!(state_in(&slot).unwrap().dirty);
         std::fs::remove_file(&first).ok();
         std::fs::remove_file(&second).ok();
+    }
+
+    #[test]
+    fn operation_fields_carry_the_cutter_and_visibility_and_an_edit_is_one_step() {
+        let path = scratch_copy("fields");
+        let mut slot = None;
+        open_in(&mut slot, &path).unwrap();
+        let view = operation_fields_in(&slot, "OP04").unwrap();
+        assert_eq!(view.cutter, CutterStatus { diameter: 3.3, flutes: 2, drill: true });
+        let fields = view.fields;
+        let peck = fields.iter().find(|f| f.key == "peck").unwrap();
+        assert_eq!(peck.ty, "length");
+        assert_eq!(peck.visible_if, Some(VisibleIf { key: "cycle".into(), equal: true, value: "G83".into() }));
+        let feed = fields.iter().find(|f| f.key == "feedXY").unwrap();
+        assert_eq!(feed.default, Some(json!(289.0)), "a 3.3 mm drill: 2894 rpm x 2 flutes x 0.05 mm");
+
+        let changes = vec![
+            ParamChange { key: "feedXY".into(), value: Some(json!(850.0)) },
+            ParamChange { key: "stepover".into(), value: None },
+        ];
+        // OP04 is a drill; stepover is not declared for it, so the whole batch is refused.
+        assert!(edit_parameters_in(&mut slot, "OP04", changes).is_err());
+        let changes = vec![ParamChange { key: "feedXY".into(), value: Some(json!(850.0)) }];
+        let edited = edit_parameters_in(&mut slot, "OP04", changes).unwrap();
+        assert!(edited.dirty);
+        assert_eq!(edited.undo_label.as_deref(), Some("Edit OP04"));
+        let after = operation_fields_in(&slot, "OP04").unwrap();
+        let feed = after.fields.iter().find(|f| f.key == "feedXY").unwrap();
+        assert_eq!(feed.value, Some(json!(850.0)));
+        std::fs::remove_file(&path).ok();
     }
 
     #[test]

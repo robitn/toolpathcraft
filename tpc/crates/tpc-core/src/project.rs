@@ -8,7 +8,7 @@
 use crate::container::{read_archive, write_archive, Archive};
 use crate::profile::MachineProfile;
 use crate::strategy::{self, Ctx, OpSettings, Params, Strategy, SCHEMA_VERSION};
-use crate::tool::{Tool, ToolLibrary};
+use crate::tool::{Tool, ToolKind, ToolLibrary};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
@@ -196,8 +196,19 @@ pub struct LoadedProject {
     pub warnings: Vec<String>,
 }
 
-fn ctx_of(setup: &Setup, tool: &Tool) -> Ctx {
-    Ctx { stock_top: setup.stock_box.max[2], tool_diameter: tool.diameter }
+fn ctx_of(setup: &Setup, tool: &Tool, profile: &MachineProfile) -> Ctx {
+    Ctx {
+        stock_top: setup.stock_box.max[2],
+        stock_bottom: setup.stock_box.min[2],
+        tool_diameter: tool.diameter,
+        flutes: tool.flutes,
+        drill: matches!(tool.kind, ToolKind::Drill),
+        machine: strategy::Machine {
+            clearance_z: profile.clearance_z,
+            max_spindle_rpm: profile.max_spindle_rpm,
+            max_feed: profile.max_feed_mm_min,
+        },
+    }
 }
 
 /// The strategy declaration for an operation. Refuses an id the machine profile does not
@@ -234,12 +245,88 @@ fn resolve_op(
 /// Typed settings for one operation. Validates; does not fill. The planner uses this.
 pub fn settings_for(op: &Operation, setup: &Setup, tool: &Tool, profile: &MachineProfile) -> Result<OpSettings, String> {
     let s = check_strategy(&op.id, &op.strategy.id, op.strategy.schema_version, profile)?;
-    let ctx = ctx_of(setup, tool);
+    let ctx = ctx_of(setup, tool, profile);
     strategy::validate(s, ctx, &op.strategy.parameters).map_err(|e| format!("operation '{}': {e}", op.id))?;
     strategy::settings(s, &op.strategy.parameters).map_err(|e| format!("operation '{}': {e}", op.id))
 }
 
+/// One declared field of an operation, resolved for its setup and tool (spec 8.4).
+#[derive(Debug, Clone)]
+pub struct FieldInfo {
+    pub decl: &'static strategy::Decl,
+    /// The stored value, if the operation has one.
+    pub value: Option<Value>,
+    /// The value the field resolves to without its stored value: project defaults, then built-in.
+    pub default: Option<Value>,
+    /// Bounds resolved for this setup and tool, as (limit, exclusive).
+    pub min: Option<(f64, bool)>,
+    pub max: Option<(f64, bool)>,
+    /// Whether the field is shown for the stored values.
+    pub visible: bool,
+}
+
 impl Project {
+    /// The value a field of this operation resolves to without its stored value: the project
+    /// defaults (layer 3), then the built-in default (layer 1). The user preset is not built yet.
+    pub fn resolved_default(&self, op: &Operation, key: &str) -> Result<Option<Value>, String> {
+        let (_, d, c) = self.field_context(op, key)?;
+        self.default_in(op, d, c)
+    }
+
+    /// Every declared field of an operation, in group order, with its stored value, resolved
+    /// default, bounds and visibility. Nothing is written.
+    pub fn operation_fields(&self, op: &Operation) -> Result<Vec<FieldInfo>, String> {
+        let (s, c) = self.strategy_context(op)?;
+        let bound = |b: Option<strategy::Bound>| b.map(|b| (b.rule.value_in(c), b.exclusive));
+        s.decls()
+            .map(|d| {
+                Ok(FieldInfo {
+                    decl: d,
+                    value: strategy::get_path(&op.strategy.parameters, d.key).cloned(),
+                    default: self.default_in(op, d, c)?,
+                    min: bound(d.min),
+                    max: bound(d.max),
+                    visible: strategy::visible(d.visible, &op.strategy.parameters),
+                })
+            })
+            .collect()
+    }
+
+    fn default_in(&self, op: &Operation, d: &strategy::Decl, c: strategy::Ctx) -> Result<Option<Value>, String> {
+        if let Some(v) = self.defaults_for(&op.strategy.id)?.and_then(|p| strategy::get_path(p, d.key)) {
+            return Ok(Some(v.clone()));
+        }
+        Ok(strategy::built_in_value(d, c))
+    }
+
+    fn strategy_context(&self, op: &Operation) -> Result<(&'static strategy::Strategy, strategy::Ctx), String> {
+        let s = strategy::strategy(&op.strategy.id)
+            .ok_or_else(|| format!("operation '{}': unknown strategy '{}'", op.id, op.strategy.id))?;
+        let setup = self
+            .setups
+            .iter()
+            .find(|x| x.id == op.setup_id)
+            .ok_or_else(|| format!("operation '{}' references unknown setupId '{}'", op.id, op.setup_id))?;
+        let tool = self
+            .tools
+            .iter()
+            .find(|t| t.id == op.tool_id)
+            .ok_or_else(|| format!("operation '{}' references unknown toolId '{}'", op.id, op.tool_id))?;
+        Ok((s, ctx_of(setup, tool, &self.machine.snapshot)))
+    }
+
+    pub(crate) fn field_context(
+        &self,
+        op: &Operation,
+        key: &str,
+    ) -> Result<(&'static strategy::Strategy, &'static strategy::Decl, strategy::Ctx), String> {
+        let (s, c) = self.strategy_context(op)?;
+        let d = s
+            .decl(key)
+            .ok_or_else(|| format!("operation '{}': '{key}' is not a parameter of its strategy", op.id))?;
+        Ok((s, d, c))
+    }
+
     /// Project-level defaults for one strategy (spec 4.4, layer 3).
     pub fn defaults_for(&self, strategy_id: &str) -> Result<Option<&Params>, String> {
         match self.defaults.get(strategy_id) {
@@ -303,7 +390,7 @@ impl Project {
             .ok_or_else(|| format!("operation '{op_id}' references unknown toolId '{tool_id}'"))?;
         let mut params = explicit;
         let project_defaults = self.defaults_for(strategy_id)?;
-        resolve_op(op_id, s, ctx_of(setup, tool), &mut params, project_defaults, preset)?;
+        resolve_op(op_id, s, ctx_of(setup, tool, &self.machine.snapshot), &mut params, project_defaults, preset)?;
         Ok(Operation {
             id: op_id.to_string(),
             name: name.to_string(),
@@ -370,7 +457,7 @@ pub fn load_project(path: &Path) -> Result<LoadedProject, String> {
             .by_id(&op.tool_id)
             .ok_or_else(|| format!("operation '{}' references unknown toolId '{}'", op.id, op.tool_id))?;
         let project_defaults = project.defaults_for(s.id)?;
-        let filled = resolve_op(&op.id, s, ctx_of(setup, tool), &mut op.strategy.parameters, project_defaults, None)?;
+        let filled = resolve_op(&op.id, s, ctx_of(setup, tool, &profile), &mut op.strategy.parameters, project_defaults, None)?;
         for f in filled {
             warnings.push(format!("operation '{}': {f} filled from defaults", op.id));
         }
@@ -609,6 +696,68 @@ mod tests {
         assert_eq!(params["stockToLeave"], 0.0, "built-in fills stockToLeave");
         assert_eq!(params["heights"]["retract"], 5.0, "stock top + 5 fills retract");
         assert_eq!(op.strategy.schema_version, 1);
+    }
+
+    #[test]
+    fn operation_fields_resolve_defaults_bounds_and_visibility() {
+        let p = f1().project;
+        let op = &p.operations[0];
+        let fields = p.operation_fields(op).unwrap();
+        assert_eq!(fields.len(), crate::strategy::strategy(&op.strategy.id).unwrap().decls().count());
+        let stepover = fields.iter().find(|f| f.decl.key == "stepover").unwrap();
+        assert_eq!(stepover.default, Some(Value::from(2.4)), "0.4 x the 6 mm tool, rounded");
+        assert_eq!(stepover.min, Some((0.0, true)), "stepover must be above zero");
+        let peck = p.operation_fields(&p.operations[3]).unwrap();
+        let peck = peck.iter().find(|f| f.decl.key == "peck").unwrap();
+        assert!(peck.visible, "peck shows for the G83 drill cycle (OP04)");
+        let cycle_g81 = p.operations[2].clone();
+        let peck = p.operation_fields(&cycle_g81).unwrap();
+        assert!(!peck.iter().find(|f| f.decl.key == "peck").unwrap().visible, "peck is hidden for G81 (OP03)");
+    }
+
+    #[test]
+    fn every_field_of_every_operation_has_a_built_in_value() {
+        let p = f1().project;
+        for op in &p.operations {
+            for f in p.operation_fields(op).unwrap() {
+                assert!(f.default.is_some(), "{} {} has no built-in value", op.id, f.decl.key);
+            }
+        }
+    }
+
+    #[test]
+    fn spindle_and_feed_are_linked_built_in_values() {
+        let p = f1().project;
+        let mill = p.operation_fields(&p.operations[0]).unwrap();
+        let value = |fields: &[FieldInfo], key: &str| fields.iter().find(|f| f.decl.key == key).unwrap().default.clone();
+        // 6 mm, 2 flutes: 200 m/min gives 10610 rpm; 0.05 mm per tooth gives 1061 mm/min; Z is a third.
+        assert_eq!(value(&mill, "spindleRpm"), Some(Value::from(10610.0)));
+        assert_eq!(value(&mill, "feedXY"), Some(Value::from(1061.0)));
+        assert_eq!(value(&mill, "feedZ"), Some(Value::from(354.0)));
+        // A drill uses its own surface speed: 3.3 mm at 30 m/min.
+        let drill = p.operation_fields(&p.operations[2]).unwrap();
+        assert_eq!(value(&drill, "spindleRpm"), Some(Value::from(2894.0)));
+        assert_eq!(value(&drill, "feedXY"), Some(Value::from(289.0)));
+    }
+
+    #[test]
+    fn the_machine_profile_overrides_clearance_and_caps_speed_and_feed() {
+        let mut p = f1().project;
+        let stock_top = p.setups[0].stock_box.max[2];
+        p.machine.snapshot.clearance_z = Some(30.0);
+        p.machine.snapshot.max_spindle_rpm = Some(8000.0);
+        p.machine.snapshot.max_feed_mm_min = Some(600.0);
+        let fields = p.operation_fields(&p.operations[0]).unwrap();
+        let value = |key: &str| fields.iter().find(|f| f.decl.key == key).unwrap().default.clone();
+        assert_eq!(value("heights.clearance"), Some(Value::from(30.0)), "profile clearance overrides");
+        assert_eq!(value("spindleRpm"), Some(Value::from(8000.0)), "profile caps the spindle");
+        assert_eq!(value("feedXY"), Some(Value::from(600.0)), "profile caps the feed");
+        assert_eq!(value("feedZ"), Some(Value::from(200.0)), "Z is a third of the capped feed");
+
+        p.machine.snapshot.clearance_z = None;
+        let fields = p.operation_fields(&p.operations[0]).unwrap();
+        let clearance = fields.iter().find(|f| f.decl.key == "heights.clearance").unwrap();
+        assert_eq!(clearance.default, Some(Value::from(stock_top + 25.0)), "without a profile: stock top + 25");
     }
 
     #[test]

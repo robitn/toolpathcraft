@@ -487,6 +487,18 @@ export async function addOperation(strategyId: string, setupId?: string): Promis
   }
 }
 
+// Cancel on the card of an operation the ribbon has just added removes that add (spec 8.4). The
+// card holds the tree and Undo until it closes, so the add is the newest undo step. Undo runs only
+// when that step is the add and the operation is still there. Otherwise nothing changes. The undo
+// is a plain step, so Redo can bring the operation back, as it can any add.
+export async function discardNewOperation(id: string): Promise<void> {
+  const s = session.summary;
+  if (!s || s.undoLabel !== "Insert operation" || !s.operations.some((o) => o.id === id)) return;
+  await run("undo");
+  const browser = useBrowserStore();
+  if (browser.selectedId === id) browser.selectedId = null;
+}
+
 // The model's edges for the viewport and for picking (spec 8.4). Nothing is changed.
 export const modelEdges = () => invoke<EdgeView[]>("get_model_edges");
 

@@ -130,7 +130,7 @@ async function run(c: { label: string }) {
   if (c.label in ADDS) {
     const setupId = resolveActiveSetup(session.summary?.setups ?? [], browser.activeSetupId);
     const id = await addOperation(ADDS[c.label], setupId ?? undefined);
-    if (id) browser.openEditor(id);
+    if (id) browser.openEditor(id, true);
     return;
   }
   if (c.label === "Post") {

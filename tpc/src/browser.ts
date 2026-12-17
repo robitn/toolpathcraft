@@ -27,6 +27,8 @@ export const useBrowserStore = defineStore("browser", {
     operationsOpen: true,
     // The operation whose card is open (spec 8.4, D-43). While it is set the tree is locked.
     editingId: null as string | null,
+    // The operation the ribbon has just added, while its card is open. Cancel removes it (spec 8.4).
+    newOperationId: null as string | null,
     // Where the floating card sits, in window pixels. Saved in ui-state.json (spec 8.5).
     cardPos: { x: 420, y: 96 } as { x: number; y: number },
   }),
@@ -34,12 +36,14 @@ export const useBrowserStore = defineStore("browser", {
     selectOperation(id: string) {
       this.selectedId = id;
     },
-    openEditor(id: string) {
+    openEditor(id: string, isNew = false) {
       this.selectedId = id;
       this.editingId = id;
+      this.newOperationId = isNew ? id : null;
     },
     closeEditor() {
       this.editingId = null;
+      this.newOperationId = null;
     },
     isVisible(id: string): boolean {
       return !this.hidden.includes(id);

@@ -9,6 +9,7 @@
 // points on the model (picking.ts, D-63).
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import {
+  discardNewOperation,
   editOperation,
   operationFields,
   presetValues,
@@ -438,8 +439,12 @@ async function ok() {
   browser.closeEditor();
 }
 
-function cancel() {
+// Cancel discards the staged edits. For an operation the ribbon has just added, it also removes the
+// add (spec 8.4): the card held the tree and Undo, so the add is still the newest undo step.
+async function cancel() {
+  const newId = browser.newOperationId !== null && browser.newOperationId === opId.value ? opId.value : null;
   browser.closeEditor();
+  if (newId) await discardNewOperation(newId);
 }
 
 // Loads the fields each time a different operation's card opens. Staged edits never survive a

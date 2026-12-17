@@ -9,6 +9,50 @@
 
 ---
 
+## Entry 56 — 2026-12-17
+
+**Summary:** Cancel on a newly added operation's card now removes the add, and OK keeps it. The stock box rounds kernel noise to 1 µm, so the Setup card shows the model's real extent. The M1b exit checks for Apply with failures, operations in an active setup, and one-step undo of a setup's operations passed in the app on a sandbox copy. The Windows build check (OD-7) was skipped at the owner's instruction. The spec is unchanged at v4.61.
+
+**Decisions**
+* **Cancel on a new operation (owner request, 2026-12-17; architect's design, not yet in the spec).** A card opened from the ribbon Add is marked as new. Cancel or Escape on that card removes the add through Undo. OK keeps it. Cancel on an existing operation is unchanged.
+* **Stock box rounding (architect's call, not yet in the spec).** `stock_from_bounds` rounds each bound to 1 µm before the extent check. F1's raw bounds (−30.0000001 … 1e-7) now show as −30 … 0 on the Setup card, and no −0.0 is left.
+
+**Work completed**
+1. **`tpc/src/browser.ts`.** New `newOperationId` state. `openEditor(id, isNew)` sets it, and `closeEditor()` clears it.
+2. **`tpc/src/components/Ribbon.vue`.** The ribbon add opens the card as new.
+3. **`tpc/src/components/OperationPanel.vue`.** `cancel()` calls `discardNewOperation` when the card's operation is the new one.
+4. **`tpc/src/session.ts`.** New `discardNewOperation(id)`. It undoes only when the top of the undo stack is "Insert operation" and the operation exists.
+5. **`tpc/crates/tpc-core/src/import.rs`.** Bounds rounding, and the test `kernel_noise_is_rounded_away_and_no_negative_zero_is_left`.
+
+**Checks**
+* **tpc-core.** 185 tests pass, 0 failed, including the new one. The full workspace `cargo test --workspace --no-fail-fast` passed earlier in the session (tpc-app 31, tpc-core 185, f4 5, f5 2, tpc-geom 39, tpc-post 3, golden_f1 2). Clippy shows no warnings for tpc-core.
+* **Front end.** `npx vue-tsc --noEmit` shows no errors. `npm run build` passed.
+* **In the app, on `TPC_SandBucket/open-guard-test.tpc`** (after a dev-app restart):
+  * Apply with failures (M1b exit): passed. Update model with `testdata/f1/f4/f4-c-shifted.step` (3.000 mm frame shift). All 4 operations failed with the expected reasons. Apply gave "Model updated" and the header "4 invalid operations", and rewrote the file with modelCheck valid:false. Post was refused with "not posted, the model check failed". Undo restored all operations as valid and dirty. Undo does not save.
+  * Operations added to the active setup: passed. Setup 2 was active, and the ribbon Contour added OP05 under it.
+  * A setup's operations as one undo step: passed. Deleting Top (OP01–OP04) gave "Deleted Top. Undo restores it." One Undo restored Top with all four valid, and OP05 stayed.
+  * Cancel on a new operation: Contour from the ribbon, then Escape. OP05 was removed, Setup 2 was empty, and Undo was greyed. Contour from the ribbon, then OK with no changes: OP05 was kept.
+* **Not checked in the app.** A staged edit followed by Cancel. Checked by reading the code only: staged values are held on the card until OK, so Cancel does not touch the undo stack.
+* **Skipped.** The Windows build check (OD-7), at the owner's instruction.
+
+**Known gap**
+* The strategy reset (`OperationPanel.vue`, near the reset write) saves at once, not with OK. If a reset is confirmed and Cancel is then pressed, the top of the undo stack is no longer "Insert operation", so Cancel leaves the new operation in place. Not fixed. The owner should decide whether the reset is staged like other edits.
+
+**Commits**
+* Committed with this entry on `main` and pushed to `origin`.
+
+**Open items**
+* Owner: confirm the Cancel-on-new-operation design and the stock box rounding. Both are architect's calls. CLAUDE.md asks for a spec revision note when a decision changes, and none is written yet. Say if you want one.
+* Owner: decide on the strategy reset (see Known gap).
+* Not checked: a staged edit followed by Cancel, in the app.
+* Skipped: the Windows build check (OD-7).
+* Carried from Entry 55: the Open guard wording; Import STEP refused while dirty (D-68 (b)); the D-73 wording; the Save default; D-72's extra `G0 Z25.000` between OP03 and OP04; the raw cut-direction labels; D-64 refuse or warn; D-70 confirmation; the missing v4.52 revision header.
+* Sandbox: `TPC_SandBucket/open-guard-test.tpc` on disk holds the Apply state (4 operations, Setup 2, modelCheck valid:false). The app has the same project open, dirty, and unsaved. Nothing was saved after the Apply. Keep or delete.
+* Scratch files outside the repo: `/tmp/import.rs.bak`, `/tmp/session-broken.ts`, `/tmp/tpc-*.png`, `/tmp/tauri-dev4.log`, `/tmp/tauri-dev5.log`. Say if you want them removed.
+* The dev app (`npm run tauri dev`), started this session, is still running.
+
+---
+
 ## Entry 55 — 2026-12-17
 
 **Summary:** Open… and Ctrl/Cmd+O now ask the same Save / Don't Save / Cancel question as Close before the file dialog opens, when the project has unsaved edits. The owner set this direction, and it overrides the earlier D-73 wording. The spec is at v4.61. The change is uncommitted, and the Save path was tested on a scratch copy in `TPC_SandBucket`, not on testdata.

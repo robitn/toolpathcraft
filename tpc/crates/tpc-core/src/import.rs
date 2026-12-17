@@ -123,6 +123,11 @@ pub fn model_stock(step: &[u8]) -> Result<StockBox, String> {
 
 /// A stock box around a bounding box. Every axis needs a positive extent.
 pub fn stock_from_bounds(min: [f64; 3], max: [f64; 3]) -> Result<StockBox, String> {
+    // The kernel's bounding box carries tolerance noise (for example -30.0000001 and 1e-7). Round it
+    // to 1 µm so the Setup card shows the model's real extent. Architect's call, not in the spec.
+    let round = |v: f64| (v * 1e6).round() / 1e6 + 0.0;
+    let min = min.map(round);
+    let max = max.map(round);
     for (axis, name) in ["X", "Y", "Z"].iter().enumerate() {
         if max[axis] <= min[axis] {
             return Err(format!("the model has no extent in {name}, so it cannot be a stock box"));
@@ -265,5 +270,13 @@ mod tests {
         assert!(close(ok.min, [-1.0, -2.0, -3.0]) && close(ok.max, [1.0, 2.0, 3.0]));
         assert!(stock_from_bounds([0.0, 0.0, 0.0], [1.0, 1.0, 0.0]).is_err(), "zero Z extent");
         assert!(stock_from_bounds([2.0, 0.0, 0.0], [1.0, 1.0, 1.0]).is_err(), "negative X extent");
+    }
+
+    #[test]
+    fn kernel_noise_is_rounded_away_and_no_negative_zero_is_left() {
+        let s = stock_from_bounds([-30.0000001, -20.0, -1e-7], [30.0, 20.0000004, 1.0]).unwrap();
+        assert_eq!(s.min, [-30.0, -20.0, 0.0]);
+        assert_eq!(s.max, [30.0, 20.0, 1.0]);
+        assert!(s.min[2].is_sign_positive(), "no -0.0 in the stock box");
     }
 }

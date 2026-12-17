@@ -16,6 +16,9 @@
     "security": { "csp": null }
   },
   "bundle": {
-    "active": false
+    "active": false,
+    "license": "MIT",
+    "licenseFile": "../../LICENSE",
+    "copyright": "Copyright (c) 2026 robitn"
   }
 }

@@ -105,3 +105,11 @@ Fixture files are located in `tpc/testdata/f1/`. The expected output is in `F1-g
 | M4 | 4th-axis cylindrical wrapping | Planned |
 
 The current milestone and exit criteria are recorded in [Project Specification.md](./Project%20Specification.md), under Implementation Milestones.
+
+## License
+
+ToolpathCraft is released under the [MIT License](./LICENSE). You may use, copy, change, and share the code, including in your own projects, as long as you keep the copyright notice and license text. The software comes with no warranty.
+
+## Building from source
+
+ToolpathCraft is published as source code only. There are no prebuilt downloads or installers. To run it, build it yourself by following [Development](#development). The build downloads third-party packages, and each one is under its own license.

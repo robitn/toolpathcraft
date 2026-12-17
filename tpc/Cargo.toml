@@ -5,3 +5,4 @@ members = ["crates/tpc-geom", "crates/tpc-core", "crates/tpc-post", "src-tauri"]
 [workspace.package]
 edition = "2021"
 version = "0.0.1"
+license = "MIT"

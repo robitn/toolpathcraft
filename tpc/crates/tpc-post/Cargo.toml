@@ -2,6 +2,7 @@
 name = "tpc-post"
 edition.workspace = true
 version.workspace = true
+license.workspace = true
 
 [dependencies]
 tpc-core = { path = "../tpc-core" }

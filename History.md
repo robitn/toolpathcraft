@@ -9,6 +9,49 @@
 
 ---
 
+## Entry 55 — 2026-12-17
+
+**Summary:** Open… and Ctrl/Cmd+O now ask the same Save / Don't Save / Cancel question as Close before the file dialog opens, when the project has unsaved edits. The owner set this direction, and it overrides the earlier D-73 wording. The spec is at v4.61. The change is uncommitted, and the Save path was tested on a scratch copy in `TPC_SandBucket`, not on testdata.
+
+**Decisions (owner, 2026-12-17)**
+* **Open guard.** Open… and Ctrl/Cmd+O must not open a second project on top of one with unsaved edits. This extends D-73 and supersedes the spec's earlier wording, which covered only Close. Save greyed with a reason when there is no model (D-68), as with Close.
+* **Import STEP is unchanged.** It is still refused while the project has unsaved edits (D-68 (b)). It does not prompt. This is the architect's reading and is pending owner confirmation.
+
+**Work completed**
+1. **`tpc/src/session.ts`.** `openProject()` shows the prompt first when `session.summary?.dirty` is true. Otherwise it opens the picker at once. New `pickProjectFile()` holds the tauri `open` call (filter "ToolpathCraft project", tpc). `closePrompt.next` is `"close"` or `"open"`. `saveAndContinue()` saves and continues only if the save succeeded. `discardAndContinue()` picks the file first, so Cancel in the picker keeps the edits. `cancelPrompt()` closes the prompt. `pickAndRun` is unchanged and still serves Import STEP.
+2. **`tpc/src/components/CloseDialog.vue`.** The title reads "before opening another project?" when the next action is Open. Otherwise it reads "before closing". Buttons are unchanged.
+3. **`TitleBar.vue` and `App.vue`.** No change this round. Open… calls `openProject`, and Ctrl/Cmd+O calls it too.
+4. **Spec.** v4.61 revision note. The D-73 row points to v4.61. Import STEP's behaviour is recorded as unchanged.
+
+**Checks in the app** (after a dev-app restart, to clear stale HMR modules)
+* Empty project, Setup 1 added (dirty). Open… shows the prompt with Save greyed (no model). Cancel closes it, keeps Setup 1, and opens no picker.
+* Same project. Open…, then Don't Save, then the picker. Cancel in the picker. Setup 1 is still there, the project is not discarded, and nothing is lost.
+* Same project. Open…, then Don't Save, then f1.tpc, then Open. F1 loads clean. f1.tpc was opened only, not saved.
+* Clean project. Ctrl/Cmd+O opens the picker directly, with no prompt.
+* Save path, on a scratch copy. F1 was saved as `/Users/timber/Developer/TPC_SandBucket/open-guard-test.tpc`. Setup 2 was added, which made the project dirty. Open…, then Save. The file was rewritten at 14:41:21, and its `project.json` contains "Setup 2". The picker then opened, and I cancelled it. The project stayed open, clean.
+* Not tested: a Save that fails (for example, a read-only file), and Save As chosen from the prompt.
+
+**Incident: a Save As went to the wrong path, and nothing was written**
+* While trying to Save As to `/private/tmp`, the leading "/" opened Finder's "Go to" box, and the name field got a garbled path. I cancelled the sheet. `git status` shows no change to `testdata/f1/f1.tpc`, and no scratch file was written.
+* On the second attempt, the same "/" behaviour happened. The folder was set by typing into the Go to box, and the file name was typed separately. This was a driver quirk, not an app fault.
+
+**Checks run**
+* Not re-run: `cargo test` and clippy. This change touches only the Vue/TS front end and the spec. `npm run build` passed earlier in the session, after the code change.
+
+**Commits**
+* None. The change is uncommitted in `tpc/src/session.ts`, `tpc/src/components/CloseDialog.vue`, and `Project Specification.md`. Entry 54 is committed as `7b1cb76`, and it is not pushed.
+
+**Open items**
+* Owner: confirm the Open guard wording, and that Import STEP stays refused rather than prompting (D-68 (b)). This is the same question as in v4.61.
+* Owner: confirm the D-73 wording, the Save default and Enter, and the greyed Save with no model. Carried from Entry 54.
+* Carried from Entry 54: D-72's extra `G0 Z25.000` between OP03 and OP04, the raw cut-direction labels, D-64 refuse or warn, D-70 confirmation, the missing v4.52 revision header, and the float noise in the Setup stock box.
+* Not checked: a Save that fails, and Save As chosen from the prompt.
+* Created in `TPC_SandBucket`, on the owner's invitation to play there: `open-guard-test.tpc` (F1 with Setup 2). Keep or delete.
+* Scratch files outside the repo: `/private/tmp/close-dialog-test.tpc`, `/private/tmp/f1-ui-climb.nc`, `/private/tmp/session-broken.ts`. Say if you want them removed.
+* The dev app (`tpc-app`) and vite, started in this session, are still running.
+
+---
+
 ## Entry 54 — 2026-12-17
 
 **Summary:** The owner's cut-direction, retract, and close decisions are in the planner, the post, and the UI, with the spec at v4.60. The v4.53–v4.57 in-app checks ran on scratch projects, and almost all of them pass. During the checks, an Update model Apply on the open F1 project overwrote `tpc/testdata/f1/f1.tpc` with an invalid model. It was restored from HEAD, and the workspace tests pass again. The work and this entry are one commit on `main`, not pushed.

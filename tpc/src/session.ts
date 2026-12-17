@@ -231,7 +231,27 @@ async function pickAndRun(command: string, name: string, extensions: string[]): 
 export const refreshSession = () => run("session_state");
 export const undo = () => (locked() ? Promise.resolve() : run("undo"));
 export const redo = () => (locked() ? Promise.resolve() : run("redo"));
-export const openProject = () => pickAndRun("open_project", "ToolpathCraft project", ["tpc"]);
+// Open (Open..., Ctrl/Cmd+O). A project with unsaved edits asks first (D-73), so the file dialog
+// never opens on top of work that would be lost. The file is chosen before any discard.
+export async function openProject(): Promise<void> {
+  if (locked()) return;
+  if (session.summary?.dirty) {
+    closePrompt.next = "open";
+    closePrompt.open = true;
+    return;
+  }
+  const path = await pickProjectFile();
+  if (path) await run("open_project", { path });
+}
+
+async function pickProjectFile(): Promise<string | null> {
+  try {
+    return await open({ multiple: false, directory: false, filters: [{ name: "ToolpathCraft project", extensions: ["tpc"] }] });
+  } catch (err) {
+    notify(String(err));
+    return null;
+  }
+}
 export const importStep = () => pickAndRun("import_step", "STEP file", ["step", "stp"]);
 
 // Save writes to the project's file. A project with no file yet (an import) goes through Save As.
@@ -319,9 +339,14 @@ export async function closeProject(discard: boolean): Promise<void> {
   }
 }
 
-// Close from the title bar (D-73). A clean project closes at once. A project with unsaved edits
-// asks first: Save, Don't Save, or Cancel. The dialog is CloseDialog.vue.
-export const closePrompt = reactive({ open: false, busy: false });
+// Close and Open with unsaved edits (D-73). A clean project goes ahead at once. A project with
+// unsaved edits asks first: Save, Don't Save, or Cancel. The dialog is CloseDialog.vue. `next` says
+// what follows the answer.
+export const closePrompt = reactive<{ open: boolean; busy: boolean; next: "close" | "open" }>({
+  open: false,
+  busy: false,
+  next: "close",
+});
 
 export async function requestClose(): Promise<void> {
   if (!session.summary || locked()) return;
@@ -329,30 +354,50 @@ export async function requestClose(): Promise<void> {
     await closeProject(false);
     return;
   }
+  closePrompt.next = "close";
   closePrompt.open = true;
 }
 
-// Save, then close. The save is the same as Save (a project with no file goes through Save As).
+// Save, then go on. The save is the same as Save (a project with no file goes through Save As).
 // A cancelled Save As or a failed save leaves the project open and the prompt showing.
-export async function saveAndClose(): Promise<void> {
+export async function saveAndContinue(): Promise<void> {
   closePrompt.busy = true;
   try {
     await saveProject();
-    if (session.summary && !session.summary.dirty) {
-      closePrompt.open = false;
+    if (!session.summary || session.summary.dirty) return;
+    closePrompt.open = false;
+    if (closePrompt.next === "close") {
       await closeProject(false);
+    } else {
+      const path = await pickProjectFile();
+      if (path) await run("open_project", { path });
     }
   } finally {
     closePrompt.busy = false;
   }
 }
 
-export async function discardAndClose(): Promise<void> {
-  closePrompt.open = false;
-  await closeProject(true);
+// Don't Save: the edits are dropped only once the next step is known to go ahead. For Open, the
+// file is chosen first, so Cancel in the file dialog keeps the project and its edits.
+export async function discardAndContinue(): Promise<void> {
+  closePrompt.busy = true;
+  try {
+    if (closePrompt.next === "close") {
+      closePrompt.open = false;
+      await closeProject(true);
+      return;
+    }
+    const path = await pickProjectFile();
+    closePrompt.open = false;
+    if (!path) return;
+    await closeProject(true);
+    await run("open_project", { path });
+  } finally {
+    closePrompt.busy = false;
+  }
 }
 
-export function cancelClose(): void {
+export function cancelPrompt(): void {
   closePrompt.open = false;
 }
 

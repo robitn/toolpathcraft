@@ -9,6 +9,55 @@
 
 ---
 
+## Entry 52 — 2026-12-17
+
+**Summary:** The project now has an MIT license, a README note that it is published as source only, and license fields in the manifests (`da9e876`). This is the first push to GitHub: `06b4a39` (Entry 51's work), `da9e876`, and this entry. Two Apache-licensed crates (`tao` and `dpi`) and one CC0 crate (`tiny-keccak`) are linked into every desktop build and sit outside the allow-list in CLAUDE.md. The owner has not yet decided on them.
+
+**Work completed**
+1. **License.** `LICENSE` at the repo root is MIT, copyright 2026 robitn. The name is taken from the git user name, and the owner has not confirmed it.
+2. **Manifests.** The workspace `Cargo.toml` sets `license = "MIT"`, and the four crates inherit it. `package.json` has `"license": "MIT"`. `tauri.conf.json` has `bundle.license`, `bundle.copyright`, and `bundle.licenseFile` (`../../LICENSE`). `bundle.active` is still false, so the bundle path has not been exercised.
+3. **README.** A License section gives the MIT terms in plain language. A "Building from source" section says the project is published as source only, with no prebuilt downloads or installers. Checked on 2026-12-17: the repository has no tags and no GitHub releases.
+4. **Third-party notices: built, then removed.** `cargo-about` 0.9.3 (a dev tool, installed in `~/.cargo/bin`, not a project dependency) and a small npm script generated a notices file: 169 Rust crates and 34 npm packages, with their license texts. On the owner's instruction, the file, `tpc/about.toml`, `tpc/about.hbs`, and `tpc/scripts/` were deleted before the commit. No file in the repository refers to them.
+
+**Licence audit (desktop targets: macOS, Windows, Linux)**
+* Checked from `tpc-app` using normal (linked) edges, with each target's tree from `cargo tree`.
+* Most crates are MIT, MIT/Apache-2.0 (MIT elected), BSD, ISC, Zlib, or Unicode-3.0. The npm production packages are all MIT, BSD-2/3, ISC, or Apache-2.0 OR MIT.
+* Outside the allow-list, and linked into every desktop build:
+  * `tao` 0.38.0, Apache-2.0 only. Tauri's window runtime, pulled in by `tauri-runtime-wry`.
+  * `dpi` 0.1.2, Apache-2.0 AND MIT. Pulled in through `tao` and `muda`.
+  * `tiny-keccak` 2.0.2, CC0-1.0. Pulled in through `const-random` and `ahash`. CC0 is not on the allow-list.
+  * `smartstring` 1.0.1, MPL-2.0+ (through `rhai`). MPL-2.0 is on the list; the "or later" wording is probably fine.
+* `sync_wrapper` 1.0.3 is Apache-2.0 only, but it comes in only through `reqwest` for Android and iOS. It is not in any desktop build.
+* Not checked: the OpenCASCADE (OCCT) library that `cadrum` builds. CLAUDE.md treats it as LGPL-2.1 with an exception. `cargo metadata` lists `cadrum` 0.9.3 as MIT, but its licence was not verified in the bundled OCCT source.
+
+**Decisions**
+* Owner, 2026-12-17: source-only publication. The notices file was removed as unneeded.
+* Pending owner decision: `tao` and `dpi`. Either amend the CLAUDE.md Apache-2.0 rule for Tauri's runtime, or change the stack.
+* Pending owner decision: `tiny-keccak` (CC0-1.0). Either add CC0 to the allow-list, or change the feature path that pulls it in.
+
+**Checks run**
+* `cargo metadata --locked`: passes, and the lockfiles are unchanged.
+* `cargo check -p tpc-app`: passes, after the Tauri build script was forced to re-read the edited `tauri.conf.json`.
+* `npm run build`: exit 0, after the notices files were removed.
+* `cargo test --workspace` was not re-run for the licence commit, since it changes only metadata. Entry 51's 260 passing tests are on the same code as `06b4a39`.
+
+**Commits**
+* `06b4a39`: M1b steps 5 to 7 (Entry 51).
+* `da9e876`: the MIT license, the README notes, and the manifest licence fields.
+* This entry is committed on top of them, and all three are pushed to `origin/main`.
+* Both code commits are authored with the GitHub no-reply address, `2889336+robitn@users.noreply.github.com`.
+
+**Open items**
+* Owner: decide on `tao` and `dpi` (the rule or the stack), and on `tiny-keccak` (the allow-list or the feature path).
+* Owner: check the OCCT licence (through `cadrum`) against the LGPL-2.1 terms in CLAUDE.md.
+* Owner: confirm the copyright holder name, `robitn`, on the LICENSE and in `tauri.conf.json`.
+* Carried from Entry 51: the D-64 and D-70 decisions, the spec's missing v4.52 revision header, and the machine profile without spindle or feed limits.
+* Carried from Entry 50: whether `Scrapbook/*.rs` in the remote's older history needs removing. Pushing did not change this.
+* Not run: the Windows build check (OD-7).
+* `cargo-about` is still installed in `~/.cargo/bin`. It is not in the repository.
+
+---
+
 ## Entry 51 — 2026-12-16
 
 **Summary:** The M1b UI went from steps 1 to 4 (Entry 49) to the playback bar, the tool and machine managers, the card's presets and picking, Post and Update model from the UI, machine choice, and multiple setups. The spec moved from v4.36 to v4.57. The work and this entry are one commit on `main`, not pushed. No entry was written on 2026-12-16, so this one is a catch-up, written on 2026-12-17 from the spec's revision notes, the working tree, and a fresh run of the checks.

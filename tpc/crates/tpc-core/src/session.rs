@@ -3,6 +3,8 @@
 //! refuse to write a newer project, or to write over a newer container (spec 4.5).
 
 use crate::command::{ApplyModelUpdate, Command, CommandStack, RefreshModelChecks};
+use crate::import::new_empty_project;
+use crate::profile::MachineProfile;
 use crate::ir::Event;
 use crate::plan::plan;
 use crate::tool::ToolLibrary;
@@ -30,6 +32,19 @@ impl Session {
             stack: CommandStack::new(),
             dirty: false,
         })
+    }
+
+    /// The empty project the app starts with and returns to on close (D-68): no file, no model, no
+    /// setups. It is not dirty. Its machine is a copy of `profile`.
+    pub fn new_empty(profile_id: &str, profile: &MachineProfile) -> Self {
+        let project = new_empty_project(profile_id, profile);
+        Self {
+            path: None,
+            doc: Document { project, step: Vec::new() },
+            warnings: Vec::new(),
+            stack: CommandStack::new(),
+            dirty: false,
+        }
     }
 
     /// A project that has no file yet. The first save must be a Save As.
@@ -154,6 +169,10 @@ impl Session {
     }
 
     fn write(&mut self, path: &Path) -> Result<(), String> {
+        // A container embeds its model, so a project with no model cannot be saved (D-68).
+        if self.doc.step.is_empty() {
+            return Err("the project has no model yet: import a STEP file before saving".into());
+        }
         save_project(path, &self.doc.project, &self.doc.step)?;
         self.dirty = false;
         Ok(())

@@ -224,9 +224,17 @@ pub fn emit(events: &[Event], profile: &MachineProfile, dialect: &Dialect) -> Re
     };
     for ev in events {
         match ev {
-            Event::ProgramStart { clearance_z } => {
-                let lines = dialect.call("program_start", vec![Dynamic::from(*clearance_z)])?;
+            Event::ProgramStart { clearance_z, work_offset, .. } => {
+                let args = vec![Dynamic::from(*clearance_z), Dynamic::from(*work_offset as f64)];
+                let lines = dialect.call("program_start", args)?;
+                e.pos = [f64::NAN; 3];
                 e.pos[2] = *clearance_z;
+                e.push(lines);
+            }
+            Event::WorkOffset { number, .. } => {
+                let lines = dialect.call("work_offset", vec![Dynamic::from(*number as f64)])?;
+                // The modal position is in the old frame. Every axis is written by the next move.
+                e.pos = [f64::NAN; 3];
                 e.push(lines);
             }
             Event::Point(ClPoint { pos, motion, feed, .. }) => {
@@ -302,28 +310,34 @@ mod tests {
             rapid_feed: None,
             max_spindle_rpm: None,
             max_feed_mm_min: None,
+            name: None,
+            retract_style: None,
+            travel_mm: None,
+            home_mm: None,
+            spindle_nose: None,
+            a_axis: None,
+            rotary_center_mm: None,
+            retract_margin_mm: None,
+            flute_margin_mm: None,
+            angle_tolerance_deg: None,
+            grid_mm: None,
             units: "mm".into(),
             allowed_strategies: tpc_core::strategy::s1_strategy_ids(),
             extra: Default::default(),
         };
         let events = vec![
-            Event::ProgramStart { clearance_z: 25.0 },
+            Event::ProgramStart { clearance_z: 25.0, work_offset: 1, origin: [0.0; 3] },
             rapid(0.0, 0.0, 5.0),
+            Event::WorkOffset { number: 2, origin: [0.0; 3] },
             rapid(10.0, 0.0, 5.0),
         ];
         let lines = emit(&events, &profile, &Dialect::centroid_cnc12()).unwrap();
-        assert_eq!(
-            lines,
-            vec![
-                "G21 G90 G17 G94",
-                "G0 Z25.000",
-                "G0 X0.000 Y0.000",
-                "G0 Z5.000",
-                "G0 Z25.000",
-                "G0 X10.000",
-                "G0 Z5.000",
-            ]
-        );
+        assert_eq!(&lines[..5], &["G21 G90 G17 G94", "G54", "G0 Z25.000", "G0 X0.000 Y0.000", "G0 Z5.000"]);
+        // The offset change is one word. The move after it writes X, Y and Z, since the modal
+        // position is in the old frame.
+        let at = lines.iter().position(|l| l == "G55").expect("G55 is written");
+        let next = lines[at + 1..].join(" ");
+        assert!(next.contains("X10.000") && next.contains("Y0.000") && next.contains("Z5.000"), "{next}");
     }
     #[test]
     fn per_axis_z_only_rapid_is_one_move() {
@@ -337,12 +351,23 @@ mod tests {
             rapid_feed: None,
             max_spindle_rpm: None,
             max_feed_mm_min: None,
+            name: None,
+            retract_style: None,
+            travel_mm: None,
+            home_mm: None,
+            spindle_nose: None,
+            a_axis: None,
+            rotary_center_mm: None,
+            retract_margin_mm: None,
+            flute_margin_mm: None,
+            angle_tolerance_deg: None,
+            grid_mm: None,
             units: "mm".into(),
             allowed_strategies: tpc_core::strategy::s1_strategy_ids(),
             extra: Default::default(),
         };
         let events = vec![
-            Event::ProgramStart { clearance_z: 25.0 },
+            Event::ProgramStart { clearance_z: 25.0, work_offset: 1, origin: [0.0; 3] },
             rapid(0.0, 0.0, 5.0),
             rapid(0.0, 0.0, -2.0),
             rapid(0.0, 0.0, 5.0),
@@ -352,6 +377,7 @@ mod tests {
             lines,
             vec![
                 "G21 G90 G17 G94",
+                "G54",
                 "G0 Z25.000",
                 "G0 X0.000 Y0.000",
                 "G0 Z5.000",

@@ -66,27 +66,46 @@ pub struct Ctx {
 
 // Built-in cutting data (placeholders until the tool library holds cutting-data presets).
 // Surface speed in m/min, chip load in mm per tooth. Z feed is one third of the XY feed.
-const MILL_SURFACE_SPEED: f64 = 200.0;
-const MILL_CHIP_LOAD: f64 = 0.05;
-const DRILL_SURFACE_SPEED: f64 = 30.0;
-const DRILL_CHIP_LOAD: f64 = 0.05;
+pub(crate) const MILL_SURFACE_SPEED: f64 = 200.0;
+pub(crate) const MILL_CHIP_LOAD: f64 = 0.05;
+pub(crate) const DRILL_SURFACE_SPEED: f64 = 30.0;
+pub(crate) const DRILL_CHIP_LOAD: f64 = 0.05;
 const Z_FEED_FRACTION: f64 = 1.0 / 3.0;
 const CLEARANCE_ABOVE_STOCK: f64 = 25.0;
 
-/// Spindle speed in rpm: the built-in surface speed over the tool diameter, rounded to a whole
-/// rpm, then capped by the machine.
-fn spindle_rpm(c: Ctx) -> f64 {
-    let vc = if c.drill { DRILL_SURFACE_SPEED } else { MILL_SURFACE_SPEED };
-    let rpm = (vc * 1000.0 / (std::f64::consts::PI * c.tool_diameter)).round();
-    c.machine.max_spindle_rpm.map_or(rpm, |m| rpm.min(m))
+/// The built-in cutting data for a mill or a drill: (surface speed in m/min, chip load in mm per tooth).
+pub fn built_in_cutting(drill: bool) -> (f64, f64) {
+    if drill {
+        (DRILL_SURFACE_SPEED, DRILL_CHIP_LOAD)
+    } else {
+        (MILL_SURFACE_SPEED, MILL_CHIP_LOAD)
+    }
 }
 
-/// Cutting feed in mm/min: chip load x flutes x spindle speed, rounded to a whole mm/min,
-/// then capped by the machine.
-fn feed_xy(c: Ctx) -> f64 {
-    let fz = if c.drill { DRILL_CHIP_LOAD } else { MILL_CHIP_LOAD };
-    let feed = (fz * f64::from(c.flutes) * spindle_rpm(c)).round();
-    c.machine.max_feed.map_or(feed, |m| feed.min(m))
+/// The linked speed and feed values (spec 4.4, 8.4, D-61) for a cutting data pair, on a cutter of
+/// this diameter and flutes: spindle speed from the surface speed, Feed XY from the chip load,
+/// the flutes and the spindle speed, and Feed Z one third of Feed XY. Each is rounded to a whole
+/// number, then capped by the machine profile. The built-in data and a material preset (D-62)
+/// both go through this rule.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Linked {
+    pub spindle_rpm: f64,
+    pub feed_xy: f64,
+    pub feed_z: f64,
+}
+
+pub fn linked(diameter: f64, flutes: u32, machine: Machine, surface_speed: f64, chip_load: f64) -> Linked {
+    let rpm = (surface_speed * 1000.0 / (std::f64::consts::PI * diameter)).round();
+    let rpm = machine.max_spindle_rpm.map_or(rpm, |m| rpm.min(m));
+    let feed = (chip_load * f64::from(flutes) * rpm).round();
+    let feed = machine.max_feed.map_or(feed, |m| feed.min(m));
+    Linked { spindle_rpm: rpm, feed_xy: feed, feed_z: (feed * Z_FEED_FRACTION).round() }
+}
+
+/// The built-in linked values for a context (the cutting data follows the tool kind).
+fn built_in_linked(c: Ctx) -> Linked {
+    let (vc, fz) = built_in_cutting(c.drill);
+    linked(c.tool_diameter, c.flutes, c.machine, vc, fz)
 }
 
 impl Rule {
@@ -100,9 +119,9 @@ impl Rule {
             Rule::ToolDiameterTimes(f) => f * c.tool_diameter,
             Rule::StockBottom => c.stock_bottom,
             Rule::Clearance => c.machine.clearance_z.unwrap_or(c.stock_top + CLEARANCE_ABOVE_STOCK),
-            Rule::SpindleRpm => spindle_rpm(c),
-            Rule::FeedXY => feed_xy(c),
-            Rule::FeedZ => (feed_xy(c) * Z_FEED_FRACTION).round(),
+            Rule::SpindleRpm => built_in_linked(c).spindle_rpm,
+            Rule::FeedXY => built_in_linked(c).feed_xy,
+            Rule::FeedZ => built_in_linked(c).feed_z,
         }
     }
 }
@@ -355,6 +374,31 @@ pub fn check_value(d: &Decl, v: &Value) -> Result<(), String> {
     }
 }
 
+/// The machine profile's limit for a declared value, when the profile sets one (spec 7.2, D-64). The
+/// spindle speed is limited by `max_spindle_rpm`. Other declarations have no profile limit.
+pub fn machine_max(d: &Decl, c: Ctx) -> Option<f64> {
+    if d.key == "spindleRpm" {
+        c.machine.max_spindle_rpm
+    } else {
+        None
+    }
+}
+
+/// Refuses an explicit value above the machine profile's limit (spec 7.2, D-64). Kept apart from
+/// `validate`, so a project saved above a limit that was lowered later still opens and shows the
+/// value in red. Planning and the card's OK run it (through `settings_for`).
+pub fn check_machine_limits(s: &Strategy, c: Ctx, params: &Params) -> Result<(), String> {
+    for d in s.decls() {
+        let (Some(cap), Some(x)) = (machine_max(d, c), get_path(params, d.key).and_then(Value::as_f64)) else {
+            continue;
+        };
+        if x > cap {
+            return Err(format!("parameter '{}' = {x} {} is above the machine's maximum {cap} {} (machine profile)", d.key, d.unit, d.unit));
+        }
+    }
+    Ok(())
+}
+
 fn check_range(d: &Decl, x: f64, c: Ctx) -> Result<(), String> {
     if let Some(b) = d.min {
         let lo = b.rule.value_in(c);
@@ -554,6 +598,21 @@ mod tests {
             "feedXY": 1200, "feedZ": 400, "spindleRpm": 12000, "coolant": "flood",
             "heights": { "clearance": 25, "retract": 5, "feed": 5 }
         }))
+    }
+
+    #[test]
+    fn the_linked_rule_gives_the_built_in_values_and_respects_the_caps() {
+        // The built-in mill data on a 6 mm, two-flute cutter (spec 4.4, D-61).
+        let (vc, fz) = built_in_cutting(false);
+        let l = linked(6.0, 2, Machine::NONE, vc, fz);
+        assert_eq!((l.spindle_rpm, l.feed_xy, l.feed_z), (10610.0, 1061.0, 354.0));
+        // A preset with its own data goes through the same rounding.
+        let l = linked(6.0, 2, Machine::NONE, 100.0, 0.08);
+        assert_eq!((l.spindle_rpm, l.feed_xy, l.feed_z), (5305.0, 849.0, 283.0));
+        // The machine caps apply last (spec 7.2).
+        let capped = Machine { clearance_z: None, max_spindle_rpm: Some(8000.0), max_feed: Some(500.0) };
+        let l = linked(6.0, 2, capped, vc, fz);
+        assert_eq!((l.spindle_rpm, l.feed_xy, l.feed_z), (8000.0, 500.0, 167.0));
     }
 
     #[test]

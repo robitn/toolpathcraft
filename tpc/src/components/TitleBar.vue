@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { session, undo, redo, openProject, importStep, saveProject, saveProjectAs, closeProject } from "../session";
-import { browser } from "../browser";
+import { useBrowserStore } from "../browser";
+import { startUpdateModel } from "../updateModel";
+
+const browser = useBrowserStore();
 
 // Document tab and Undo/Redo. The model status follows Section 8.9: "Model current", or the
 // number of invalid operations after a model update (Section 4.6).
@@ -10,7 +13,7 @@ const summary = computed(() => session.summary);
 const docName = computed(() => {
   if (!summary.value) return "No project open";
   const path = summary.value.path;
-  if (!path) return "Untitled";
+  if (!path) return summary.value.hasModel ? "Untitled" : "New project";
   return path.split(/[\\/]/).pop() ?? path;
 });
 
@@ -54,8 +57,13 @@ const modelStatus = computed(() => {
       <button title="Open a .tpc project (Ctrl/Cmd+O)" @click="openProject">Open…</button>
       <button title="Import a STEP file as a new project" @click="importStep">Import STEP…</button>
       <button
+        :disabled="!summary || !summary.hasModel || !!browser.editingId"
+        :title="!summary ? 'No project open' : !summary.hasModel ? 'Import a STEP file first: the project has no model to update' : browser.editingId ? 'Update model waits for the operation card' : 'Check a new STEP file against the project, then update the model'"
+        @click="startUpdateModel"
+      >Update model…</button>
+      <button
         :disabled="!summary || (!!summary.path && !summary.dirty)"
-        :title="!summary ? 'No project open' : summary.path ? (summary.dirty ? 'Save the project to its file (Ctrl/Cmd+S)' : 'Nothing to save: no unsaved edits') : 'Save as: the project has no file yet (Ctrl/Cmd+S)'"
+        :title="!summary ? 'No project open' : !summary.hasModel ? 'Nothing to save yet: import a STEP file first' : summary.path ? (summary.dirty ? 'Save the project to its file (Ctrl/Cmd+S)' : 'Nothing to save: no unsaved edits') : 'Save as: the project has no file yet (Ctrl/Cmd+S)'"
         @click="saveProject"
       >Save</button>
       <button

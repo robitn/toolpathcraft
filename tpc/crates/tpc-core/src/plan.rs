@@ -17,7 +17,7 @@
 //! operation's validated parameters (spec 4.4). It never reads raw JSON.
 
 use crate::ir::*;
-use crate::project::{settings_for, Geometry, Operation, Project, Setup};
+use crate::project::{settings_for, wcs_number, Geometry, Operation, Project, Setup};
 use crate::profile::G0Interpolation;
 use crate::strategy::{Coolant, Kind, OpSettings};
 use crate::tool::{Tool, ToolKind, ToolLibrary};
@@ -65,6 +65,15 @@ pub fn plan(project: &Project, tools: &ToolLibrary) -> Result<Vec<Event>, String
                 s.id
             ));
         }
+        // M1 supports a WCS that is only moved: X and Y keep the machine axes (spec 5.3, D-66).
+        let same = |a: [f64; 3], b: [f64; 3]| (0..3).all(|k| (a[k] - b[k]).abs() <= 1e-6);
+        if !same(s.wcs.x, [1.0, 0.0, 0.0]) || !same(s.wcs.y, [0.0, 1.0, 0.0]) {
+            return Err(format!("setup '{}' turns its X or Y axis; M1 supports a moved WCS only", s.id));
+        }
+        wcs_number(&s.wcs_slot).map_err(|e| format!("setup '{}': {e}", s.id))?;
+        if let Some(o) = project.setups[..i].iter().find(|o| o.wcs_slot == s.wcs_slot) {
+            return Err(format!("setups '{}' and '{}' both use {}", o.id, s.id, s.wcs_slot));
+        }
         let (mn, mx) = (s.stock_box.min, s.stock_box.max);
         if !(mx[0] > mn[0] && mx[1] > mn[1] && mx[2] > mn[2]) {
             return Err(format!("setup '{}' stock box has zero or negative extent", s.id));
@@ -94,7 +103,16 @@ pub fn plan(project: &Project, tools: &ToolLibrary) -> Result<Vec<Event>, String
     }
 
     let mut p = Planner::new(clearance, profile.g0_interpolation == G0Interpolation::PerAxis);
-    p.ev.push(Event::ProgramStart { clearance_z: clearance });
+    // The first setup's WCS is selected in the program start, before its first Z move, so that
+    // move is in a known frame. Clearance is a machine height, so the model height is shifted by
+    // the origin.
+    let first = planned[0].1;
+    let work_offset = p.set_setup(first)?;
+    p.ev.push(Event::ProgramStart {
+        clearance_z: clearance - first.wcs.origin[2],
+        work_offset,
+        origin: first.wcs.origin,
+    });
 
     for (i, (op, setup, tool, s)) in planned.iter().enumerate() {
         let top = setup.stock_box.max[2];
@@ -111,6 +129,16 @@ pub fn plan(project: &Project, tools: &ToolLibrary) -> Result<Vec<Event>, String
         }
         let next_same_tool = planned.get(i + 1).is_some_and(|n| n.0.tool_id == op.tool_id);
         let coolant_on = s.coolant == Coolant::Flood;
+
+        // Setup change (spec 5.3): retract in the old frame, then select the new WCS. The
+        // operation's first move follows in the new frame.
+        if p.setup.as_deref() != Some(setup.id.as_str()) {
+            let old = p.setup.clone().unwrap_or_default();
+            if p.pos[2] != clearance {
+                p.rapid(&old, &op.id, [UNDEFINED, UNDEFINED, clearance])?;
+            }
+            p.select_setup(setup)?;
+        }
 
         // Tool group start: clearance, tool change, spindle, coolant on.
         // M6 stops the spindle and coolant (GandMcodes 6), so no M9 is emitted
@@ -319,6 +347,20 @@ fn check_wcs(id: &str, w: &crate::project::Wcs) -> Result<(), String> {
 
 /// Planner state: tracked position (NaN where undefined), modal feed, tool and
 /// spindle state, and the event list.
+/// Model frame to a setup's WCS: a move by the origin (spec 5.3). An undefined
+/// (NaN) axis stays undefined.
+fn to_wcs(p: [f64; 3], origin: [f64; 3]) -> [f64; 3] {
+    [p[0] - origin[0], p[1] - origin[1], p[2] - origin[2]]
+}
+
+/// The same shift for every position a motion carries: arc centre and canned-cycle heights.
+fn motion_to_wcs(m: &Motion, origin: [f64; 3]) -> Motion {
+    shift_motion(m, [-origin[0], -origin[1], -origin[2]])
+}
+
+/// Planner state: tracked position (NaN where undefined), modal feed, tool and
+/// spindle state, the selected setup, and the event list. `pos` is in the model
+/// frame; points leave the planner in their setup's WCS.
 struct Planner {
     ev: Vec<Event>,
     pos: [f64; 3],
@@ -329,6 +371,9 @@ struct Planner {
     /// True when the profile uses `per_axis` G0. The emitter then lifts to
     /// clearance before any XY rapid.
     per_axis: bool,
+    /// The setup whose WCS is selected, and its origin in the model frame.
+    setup: Option<String>,
+    origin: [f64; 3],
 }
 
 impl Planner {
@@ -341,7 +386,24 @@ impl Planner {
             coolant_on: false,
             feed: 0.0,
             per_axis,
+            setup: None,
+            origin: [0.0; 3],
         }
+    }
+
+    /// Make `setup` the current one. Returns its work offset number. Points after it are in its frame.
+    fn set_setup(&mut self, setup: &Setup) -> Result<u32, String> {
+        let number = wcs_number(&setup.wcs_slot).map_err(|e| format!("setup '{}': {e}", setup.id))?;
+        self.setup = Some(setup.id.clone());
+        self.origin = setup.wcs.origin;
+        Ok(number)
+    }
+
+    /// Select the WCS of `setup` in the middle of the program (a setup change).
+    fn select_setup(&mut self, setup: &Setup) -> Result<(), String> {
+        let number = self.set_setup(setup)?;
+        self.ev.push(Event::WorkOffset { number, origin: self.origin });
+        Ok(())
     }
 
     fn rapid(&mut self, setup: &str, op: &str, pos: [f64; 3]) -> Result<(), String> {
@@ -371,9 +433,9 @@ impl Planner {
         }
         self.ev.push(Event::Point(ClPoint {
             setup: setup.to_string(),
-            pos,
+            pos: to_wcs(pos, self.origin),
             a_deg: None,
-            motion: motion.clone(),
+            motion: motion_to_wcs(&motion, self.origin),
             feed: FeedMode::UnitsPerMin(feed),
             op: op.to_string(),
         }));
@@ -455,7 +517,7 @@ mod tests {
         let (p, mut t) = f1();
         t.tools[1].number = 1;
         let err = plan(&p, &t).unwrap_err();
-        assert!(err.contains("share number 1"), "{err}");
+        assert!(err.contains("T number 1 is used by"), "{err}");
     }
 
     #[test]
@@ -470,6 +532,87 @@ mod tests {
         let (mut p, t) = f1();
         set_param(&mut p.operations[0], "heights.retract", Value::from(-1.0));
         assert!(plan(&p, &t).unwrap_err().contains("heights.retract"));
+    }
+
+    /// F1 plus a second setup, moved to `origin` and selecting G55, with a copy of OP01 on it.
+    fn two_setups(origin: [f64; 3]) -> (Project, ToolLibrary) {
+        let (mut p, t) = f1();
+        let mut s2 = p.setups[0].clone();
+        s2.id = "S2".into();
+        s2.name = "Two".into();
+        s2.wcs_slot = "G55".into();
+        s2.wcs.origin = origin;
+        p.setups.push(s2);
+        let mut op = p.operations[0].clone();
+        op.id = "OP09".into();
+        op.setup_id = "S2".into();
+        p.operations.push(op);
+        (p, t)
+    }
+
+    #[test]
+    fn the_program_selects_the_first_setup_before_its_first_move() {
+        let (p, t) = f1();
+        let events = plan(&p, &t).expect("F1 plans");
+        assert_eq!(events[0], Event::ProgramStart { clearance_z: 25.0, work_offset: 1, origin: [0.0; 3] });
+        assert!(!events.iter().any(|e| matches!(e, Event::WorkOffset { .. })), "one setup, one selection");
+    }
+
+    #[test]
+    fn a_second_setup_retracts_selects_its_work_offset_and_its_points_are_in_its_frame() {
+        let (p, t) = two_setups([100.0, 50.0, 0.0]);
+        let events = plan(&p, &t).expect("plans");
+        let offsets: Vec<u32> = events
+            .iter()
+            .filter_map(|e| match e {
+                Event::WorkOffset { number, .. } => Some(*number),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(offsets, vec![2], "the first setup is selected in the program start");
+        let at = events.iter().position(|e| *e == Event::WorkOffset { number: 2, origin: [100.0, 50.0, 0.0] }).expect("G55 selected");
+        // The retract before the change is at clearance, in the old frame.
+        let Event::Point(before) = &events[at - 1] else { panic!("expected the retract before the change") };
+        assert_eq!(before.pos[2], 25.0);
+        // OP09 is OP01 moved by the origin: its points are shifted by (100, 50) in its own frame.
+        let first_xy = |op: &str, from: usize| -> [f64; 2] {
+            events[from..]
+                .iter()
+                .find_map(|e| match e {
+                    Event::Point(pt) if pt.op == op && !pt.pos[0].is_nan() => Some([pt.pos[0], pt.pos[1]]),
+                    _ => None,
+                })
+                .expect("an XY point")
+        };
+        let op1 = first_xy("OP01", 0);
+        let op9 = first_xy("OP09", at);
+        assert!((op9[0] - (op1[0] - 100.0)).abs() < 1e-9, "{op1:?} {op9:?}");
+        assert!((op9[1] - (op1[1] - 50.0)).abs() < 1e-9, "{op1:?} {op9:?}");
+    }
+
+    #[test]
+    fn two_setups_on_one_work_offset_are_refused() {
+        let (mut p, t) = two_setups([100.0, 50.0, 0.0]);
+        p.setups[1].wcs_slot = "G54".into();
+        let err = plan(&p, &t).unwrap_err();
+        assert!(err.contains("both use G54"), "{err}");
+    }
+
+    #[test]
+    fn a_work_offset_outside_g54_to_g59_is_refused() {
+        let (mut p, t) = two_setups([100.0, 50.0, 0.0]);
+        p.setups[1].wcs_slot = "G60".into();
+        let err = plan(&p, &t).unwrap_err();
+        assert!(err.contains("G60"), "{err}");
+    }
+
+    #[test]
+    fn a_setup_whose_x_or_y_axis_is_turned_is_refused() {
+        let (mut p, t) = two_setups([0.0; 3]);
+        p.setups[1].wcs.x = [0.0, 1.0, 0.0];
+        p.setups[1].wcs.y = [-1.0, 0.0, 0.0];
+        let err = plan(&p, &t).unwrap_err();
+        assert!(err.contains("turns its X or Y axis"), "{err}");
     }
 
     #[test]
@@ -525,6 +668,7 @@ mod tests {
                 overall_length: 0.0,
                 shank_diameter: 0.0,
                 holder: Holder { gauge_length: 0.0, segments: vec![], extra: Map::new() },
+                presets: Vec::new(),
                 extra: Map::new(),
             }],
             extra: Map::new(),

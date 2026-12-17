@@ -17,10 +17,14 @@ import iDelete from "../assets/ribbon-icons/16-delete-placeholder.svg";
 import iSim from "../assets/ribbon-icons/10-simulate.svg";
 import iPost from "../assets/ribbon-icons/11-post-process.svg";
 import iTools from "../assets/ribbon-icons/09-tool-library.svg";
-import { browser, openEditor } from "../browser";
-import { session } from "../session";
+import { resolveActiveSetup, useBrowserStore } from "../browser";
+import { useManagersStore } from "../managers";
+import { addOperation, addSetup, postProgram, session } from "../session";
 import iMachine from "../assets/ribbon-icons/17-machine-profile-placeholder.svg";
 import iHold from "../assets/ribbon-icons/18-workholding-placeholder.svg";
+
+const browser = useBrowserStore();
+const managers = useManagersStore();
 
 interface Command {
   label: string;
@@ -37,15 +41,15 @@ const sections: Section[] = [
   {
     name: "Setup",
     commands: [
-      { label: "Setup", icon: iSetup, off: "New setup is not built yet" },
+      { label: "Setup", icon: iSetup, off: "" },
       { label: "Stock", icon: iStock, off: "Stock is S2 (D-36)" },
     ],
   },
   {
     name: "2D",
     commands: [
-      { label: "Contour", icon: iContour, off: "Adding operations needs the operation card (M1b step 4)" },
-      { label: "Pocket", icon: iPocket, off: "Adding operations needs the operation card (M1b step 4)" },
+      { label: "Contour", icon: iContour, off: "" },
+      { label: "Pocket", icon: iPocket, off: "" },
       { label: "Facing", icon: iFacing, off: "Later stage" },
       { label: "Engrave", icon: iEngrave, off: "Later stage" },
     ],
@@ -60,40 +64,82 @@ const sections: Section[] = [
   {
     name: "Drill",
     commands: [
-      { label: "Drill", icon: iDrill, off: "Adding operations needs the operation card (M1b step 4)" },
+      { label: "Drill", icon: iDrill, off: "" },
       { label: "Tap", icon: iTap, off: "Tapping is not in S1" },
     ],
   },
   {
     name: "Actions",
     commands: [
-      { label: "Edit", icon: iEdit, off: "Edit the selected operation" },
-      { label: "Delete", icon: iDelete, off: "Deleting needs the browser tree (M1b step 3)" },
+      // { label: "Edit", icon: iEdit, off: "Edit the selected operation" },
+      // { label: "Delete", icon: iDelete, off: "Deleting needs the browser tree (M1b step 3)" },
       { label: "Simulate", icon: iSim, off: "Simulate needs the playback bar (M1b step 5)" },
-      { label: "Post", icon: iPost, off: "The Post settings dialog is not built yet", primary: true },
+      { label: "Post", icon: iPost, off: "", primary: true },
     ],
   },
   {
     name: "Manage",
     commands: [
-      { label: "Tools", icon: iTools, off: "The tool library manager is M1b step 6" },
-      { label: "Machine", icon: iMachine, off: "The machine profile manager is M1b step 6" },
+      { label: "Tools", icon: iTools, off: "" },
+      { label: "Machine", icon: iMachine, off: "" },
       { label: "Workholding", icon: iHold, off: "Workholding library is S2 (OD-16)" },
     ],
   },
 ];
 
-// Edit opens the card for the selected operation (spec 8.4). The other commands are not wired yet.
+// Contour, Pocket and Drill add an operation (spec 8.2). Edit opens the card for the selected
+// operation (spec 8.4). Tools and Machine open the library managers (spec 8.6).
+const ADDS: Record<string, string> = {
+  Contour: "contour",
+  Pocket: "pocket.contour_parallel",
+  Drill: "drill.cycle",
+};
+
 function reasonFor(c: { label: string; off: string }): string | null {
-  if (c.label !== "Edit") return c.off;
+  if (c.label in ADDS) {
+    if (!session.summary) return "No project is open";
+    if (!session.summary.setups.length) return "Add a setup first (Setup on the ribbon)";
+    if (browser.editingId) return "The operation card is open";
+    return null;
+  }
+  if (c.label === "Post") {
+    if (!session.summary) return "No project is open";
+    if (!session.summary.hasModel) return "Import a STEP file first";
+    if (browser.editingId) return "The operation card is open";
+    return null;
+  }
+  if (c.label === "Setup") {
+    if (!session.summary) return "No project is open";
+    if (browser.editingId) return "The operation card is open";
+    return null;
+  }
+  if (c.label !== "Edit") return c.off || null;
   if (!session.summary) return "No project is open";
   if (browser.editingId) return "The operation card is open";
   if (!browser.selectedId) return "Select an operation first";
   return null;
 }
 
-function run(c: { label: string }) {
-  if (c.label === "Edit" && browser.selectedId) openEditor(browser.selectedId);
+async function run(c: { label: string }) {
+  if (c.label === "Setup") {
+    // A new setup folder becomes the active one, so operations added next go into it (D-66).
+    const id = await addSetup();
+    if (id) browser.setActiveSetup(id);
+    return;
+  }
+  if (c.label in ADDS) {
+    const setupId = resolveActiveSetup(session.summary?.setups ?? [], browser.activeSetupId);
+    const id = await addOperation(ADDS[c.label], setupId ?? undefined);
+    if (id) browser.openEditor(id);
+    return;
+  }
+  if (c.label === "Post") {
+    await postProgram();
+    return;
+  }
+  if (c.label === "Tools") managers.openManager("tools");
+  if (c.label === "Machine") managers.openManager("machine");
+  if (c.label === "Edit" && browser.selectedId) browser.openEditor(browser.selectedId);
 }
 </script>
 

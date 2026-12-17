@@ -4,13 +4,13 @@
 //! preview segments. The F1 project is read from the repo's testdata, which is
 //! a development path. A project picker comes later.
 
+mod library_commands;
 mod project_commands;
 
 use std::path::{Path, PathBuf};
 use tauri::{Manager, PhysicalPosition, PhysicalSize, WebviewWindow, WindowEvent};
 use tpc_core::ir::Event;
 use tpc_core::plan::plan;
-use tpc_core::preview::{pack, preview};
 use tpc_core::profile::MachineProfile;
 use tpc_core::project::load_project;
 use tpc_core::userdir::{
@@ -39,13 +39,6 @@ fn get_f1_gcode() -> Result<String, String> {
     Ok(lines.join("\n") + "\n")
 }
 
-/// Preview segments for F1 as binary (see `tpc_core::preview::pack`).
-#[tauri::command]
-fn get_f1_toolpaths() -> Result<tauri::ipc::Response, String> {
-    let (events, _) = f1_events()?;
-    Ok(tauri::ipc::Response::new(pack(&preview(&events))))
-}
-
 /// Returns the M0 test part as a raw binary buffer (see `pack_mesh_for_ipc`).
 #[tauri::command]
 fn get_test_mesh() -> Result<tauri::ipc::Response, String> {
@@ -64,6 +57,10 @@ fn load_user_folder(dir: &Path) -> Result<(), String> {
     load_tool_library(dir)?;
     Ok(())
 }
+
+/// The smallest window, in logical pixels (width, height). It matches `minWidth` and `minHeight`
+/// in tauri.conf.json. The window is not made smaller than this, and a saved size is raised to it.
+const MIN_WINDOW: (f64, f64) = (1270.0, 900.0);
 
 /// The window's rectangle is kept only if its top-left corner is on a connected monitor,
 /// so a window saved on a disconnected display is not restored off screen.
@@ -86,7 +83,11 @@ fn restore_window(win: &WebviewWindow, dir: &Path) {
     let Some(r) = state.window else {
         return;
     };
-    let _ = win.set_size(PhysicalSize::new(r.width, r.height));
+    // A saved size below the minimum is raised to it (tauri.conf.json, MIN_WINDOW).
+    let scale = win.scale_factor().unwrap_or(1.0);
+    let width = (f64::from(r.width)).max(MIN_WINDOW.0 * scale).round() as u32;
+    let height = (f64::from(r.height)).max(MIN_WINDOW.1 * scale).round() as u32;
+    let _ = win.set_size(PhysicalSize::new(width, height));
     if on_screen(win, &r) {
         let _ = win.set_position(PhysicalPosition::new(r.x, r.y));
     }
@@ -127,23 +128,45 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_test_mesh,
             get_f1_gcode,
-            get_f1_toolpaths,
             project_commands::session_state,
             project_commands::get_model_mesh,
+            project_commands::get_operation_toolpath,
             project_commands::open_project,
             project_commands::import_step,
             project_commands::save_project,
             project_commands::save_project_as,
             project_commands::set_parameter,
             project_commands::operation_fields,
-            project_commands::edit_parameters,
+            project_commands::edit_operation,
+            project_commands::preset_values,
+            project_commands::set_machine,
             project_commands::set_geometry,
+            project_commands::add_operation,
+            project_commands::add_setup,
+            project_commands::edit_setup,
+            project_commands::delete_setup,
+            project_commands::get_model_edges,
+            project_commands::pick_loop,
+            project_commands::set_user_default,
+            project_commands::restore_user_default,
+            project_commands::set_user_defaults,
+            project_commands::ui_state,
+            project_commands::set_card_position,
+            project_commands::set_operations_view,
             project_commands::undo,
             project_commands::redo,
             project_commands::preview_update,
             project_commands::update_model,
             project_commands::close_project,
             project_commands::post_project,
+            project_commands::write_program,
+            library_commands::get_tool_library,
+            library_commands::get_default_preset,
+            library_commands::save_tool_library_file,
+            library_commands::list_machine_profiles,
+            library_commands::get_machine_profile,
+            library_commands::save_machine_profile,
+            library_commands::delete_machine_profile,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ToolpathCraft");

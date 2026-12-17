@@ -13,5 +13,6 @@ pub mod profile;
 pub mod project;
 pub mod session;
 pub mod tool;
+pub mod toolpath;
 pub mod update;
 pub mod userdir;

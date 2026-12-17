@@ -4,8 +4,9 @@
 //! checked against the new model and the stock. The frame shift is reported and does not
 //! invalidate an operation by itself.
 //!
-//! S1 reads loop and point coordinates in the model frame. Only the identity WCS is supported,
-//! so a setup with any other WCS is refused.
+//! S1 reads loop and point coordinates in the model frame. A setup's origin only moves its
+//! machine zero (D-66), so the checks read the model frame for any origin. A setup whose X, Y or Z
+//! axis is turned is refused.
 
 use crate::project::{Loop, ModelCheck, Operation, Project, Setup, Wcs};
 use crate::strategy::{get_path, Params};
@@ -84,7 +85,7 @@ fn setup_for<'a>(project: &'a Project, op: &Operation) -> Result<&'a Setup, Stri
         .ok_or_else(|| format!("operation {} names unknown setup {}", op.id, op.setup_id))?;
     if !is_model_frame(&setup.wcs) {
         return Err(format!(
-            "setup {} has a WCS other than the model frame; S1 checks take model-frame coordinates",
+            "setup {} turns its X, Y or Z axis; the model checks take model-frame coordinates",
             setup.id
         ));
     }
@@ -168,8 +169,10 @@ fn number(p: &Params, key: &str) -> Option<f64> {
     get_path(p, key).and_then(|v| v.as_f64())
 }
 
+/// The checks take model-frame coordinates. A setup's origin moves only its machine zero (spec
+/// 5.3, D-66), so a moved origin is checked the same way. Turned axes are not.
 fn is_model_frame(wcs: &Wcs) -> bool {
-    wcs.origin == [0.0; 3] && wcs.x == [1.0, 0.0, 0.0] && wcs.y == [0.0, 1.0, 0.0] && wcs.z == [0.0, 0.0, 1.0]
+    wcs.x == [1.0, 0.0, 0.0] && wcs.y == [0.0, 1.0, 0.0] && wcs.z == [0.0, 0.0, 1.0]
 }
 
 /// The largest change in any bounding-box corner coordinate, in mm.
@@ -345,10 +348,18 @@ mod tests {
     }
 
     #[test]
-    fn a_setup_with_a_wcs_other_than_the_model_frame_is_refused() {
+    fn a_setup_with_turned_axes_is_refused() {
         let mut p = f1_project();
-        p.setups[0].wcs.origin = [1.0, 0.0, 0.0];
+        p.setups[0].wcs.x = [0.0, 1.0, 0.0];
+        p.setups[0].wcs.y = [-1.0, 0.0, 0.0];
         let err = check_model_update(&p, &f1_model(), &f1_model()).unwrap_err();
-        assert!(err.contains("WCS"), "{err}");
+        assert!(err.contains("turns"), "{err}");
+    }
+
+    #[test]
+    fn a_setup_with_a_moved_origin_is_checked_in_the_model_frame() {
+        let mut p = f1_project();
+        p.setups[0].wcs.origin = [100.0, 50.0, 0.0];
+        assert!(check_model_update(&p, &f1_model(), &f1_model()).is_ok());
     }
 }

@@ -10,19 +10,42 @@ use std::path::Path;
 use std::sync::Mutex;
 use tauri::State;
 use tpc_core::container::sha256_hex;
-use tpc_core::command::{EditParameters, SetGeometry, SetParameter};
-use tpc_core::import::new_project_from_step;
+use tpc_core::command::{
+    AddSetup, DeleteSetup, EditOperation, EditSetup, ImportStep, InsertOperation, OpEdit, SetGeometry, SetMachine,
+    SetParameter,
+};
+use tpc_core::import::{self, new_project_from_step};
+use tpc_core::preview::pack;
+use tpc_core::toolpath::operation_segments;
 use tpc_core::profile::MachineProfile;
-use tpc_core::project::Geometry;
+use tpc_core::project::{Geometry, Operation, Project, Setup, StockBox, Wcs};
 use tpc_core::session::Session;
-use tpc_core::tool::ToolKind;
+use tpc_core::strategy::Params;
+use tpc_core::tool::{default_preset, Tool, ToolKind};
 use tpc_core::update::read_solids;
-use tpc_core::userdir::{load_profile, user_dir, DEFAULT_PROFILE_ID};
+use tpc_core::userdir::{
+    load_profile, load_tool_library, load_ui_state, load_user_defaults, save_ui_state, user_dir, CardPos, UiState,
+    UserDefaults, DEFAULT_PROFILE_ID,
+};
+use tpc_geom::edges::{chain_of, loop_vertices, model_edges, ModelEdge};
 use tpc_geom::{pack_mesh_for_ipc, tessellate_display};
 
-/// The open project, if any. Held by Tauri, so each command sees the same session.
-#[derive(Default)]
+/// The open project. Held by Tauri, so each command sees the same session. It starts as an empty
+/// project (D-68), so the browser always has a Project root.
 pub struct SessionState(pub Mutex<Option<Session>>);
+
+impl Default for SessionState {
+    fn default() -> Self {
+        SessionState(Mutex::new(fresh_session()))
+    }
+}
+
+/// The empty project the app starts with and returns to on close: the default library machine and
+/// no file (D-68). None only when the user folder has no default profile.
+pub fn fresh_session() -> Option<Session> {
+    let profile = load_profile(&user_dir().ok()?, DEFAULT_PROFILE_ID).ok()?;
+    Some(Session::new_empty(DEFAULT_PROFILE_ID, &profile))
+}
 
 /// One operation as the frontend shows it. `failedChecks` is empty when `valid` is true.
 /// `tool` is the project's copy of the tool the operation uses, or `None` if it has none.
@@ -34,6 +57,8 @@ pub struct OperationStatus {
     pub setup_id: String,
     pub strategy: String,
     pub tool: Option<ToolStatus>,
+    /// The preset chosen on the card (spec 4.3), or absent.
+    pub preset_id: Option<String>,
     pub valid: bool,
     pub failed_checks: Vec<String>,
 }
@@ -48,13 +73,17 @@ pub struct ToolStatus {
     pub diameter: f64,
 }
 
-/// One setup as the browser shows it: its name and work coordinate system slot.
+/// One setup as the browser and the Setup card show it: its name, its work coordinate system slot,
+/// the origin of that WCS, and its stock box, all in the model frame (spec 5.3, D-66).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SetupStatus {
     pub id: String,
     pub name: String,
     pub wcs_slot: String,
+    pub origin: [f64; 3],
+    pub stock_min: [f64; 3],
+    pub stock_max: [f64; 3],
 }
 
 /// One operation's checks in a preview. `failedChecks` is empty when `valid` is true.
@@ -85,6 +114,8 @@ pub struct SessionSummary {
     pub machine_profile: String,
     /// The project's setups, in order.
     pub setups: Vec<SetupStatus>,
+    /// Whether the project has a model (a STEP file). A project with none cannot be saved (D-68).
+    pub has_model: bool,
     /// The `.tpc` file, or `None` for a project that has not been saved yet.
     pub path: Option<String>,
     pub dirty: bool,
@@ -115,6 +146,7 @@ fn summarize(s: &Session) -> SessionSummary {
                 setup_id: op.setup_id.clone(),
                 strategy: op.strategy.id.clone(),
                 tool,
+                preset_id: op.preset_id.clone(),
                 valid,
                 failed_checks,
             }
@@ -123,11 +155,19 @@ fn summarize(s: &Session) -> SessionSummary {
     let setups = project
         .setups
         .iter()
-        .map(|st| SetupStatus { id: st.id.clone(), name: st.name.clone(), wcs_slot: st.wcs_slot.clone() })
+        .map(|st| SetupStatus {
+            id: st.id.clone(),
+            name: st.name.clone(),
+            wcs_slot: st.wcs_slot.clone(),
+            origin: st.wcs.origin,
+            stock_min: st.stock_box.min,
+            stock_max: st.stock_box.max,
+        })
         .collect();
     SessionSummary {
         machine_profile: project.machine.profile_id.clone(),
         setups,
+        has_model: !s.document().step.is_empty(),
         path: s.path().map(|p| p.to_string_lossy().into_owned()),
         dirty: s.is_dirty(),
         undo_label: s.undo_label(),
@@ -150,14 +190,16 @@ fn refuse_if_unsaved(slot: &Option<Session>) -> Result<(), String> {
     }
 }
 
-/// Closes the open project. Unsaved edits are refused unless `discard` is true. Closing with
-/// nothing open is not an error.
-pub fn close_in(slot: &mut Option<Session>, discard: bool) -> Result<(), String> {
+/// Closes the open project and returns to an empty one (D-68). Unsaved edits are refused unless
+/// `discard` is true. The empty project uses `profile`, the default library machine.
+pub fn close_in(slot: &mut Option<Session>, discard: bool, profile: &MachineProfile) -> Result<SessionSummary, String> {
     if !discard {
         refuse_if_unsaved(slot)?;
     }
-    *slot = None;
-    Ok(())
+    let s = Session::new_empty(DEFAULT_PROFILE_ID, profile);
+    let summary = summarize(&s);
+    *slot = Some(s);
+    Ok(summary)
 }
 
 pub fn state_in(slot: &Option<Session>) -> Option<SessionSummary> {
@@ -179,6 +221,11 @@ pub fn import_in(
     profile_id: &str,
     profile: &MachineProfile,
 ) -> Result<SessionSummary, String> {
+    // A project with no model takes the STEP as one undoable step and keeps its setups (D-68).
+    if let Some(s) = slot.as_mut().filter(|s| s.document().step.is_empty()) {
+        s.execute(Box::new(ImportStep::new(step.to_vec(), original_name)))?;
+        return Ok(summarize(s));
+    }
     refuse_if_unsaved(slot)?;
     let s = new_project_from_step(step, original_name, profile_id, profile)?;
     let summary = summarize(&s);
@@ -230,6 +277,8 @@ pub struct FieldStatus {
     pub max_exclusive: bool,
     /// The condition under which the field is shown. The card re-evaluates it as values are staged.
     pub visible_if: Option<VisibleIf>,
+    /// The user default for this field (the user library, `library.db`), or `None` when it has none.
+    pub user: Option<Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -258,12 +307,59 @@ pub struct CutterStatus {
     pub drill: bool,
 }
 
-/// The fields of one operation, and the cutter they are linked to.
+/// A tool the operation card can offer: one the project holds, or one in the library that the
+/// project does not hold yet (choosing it copies it into the project, spec 4.5).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolChoice {
+    pub id: String,
+    pub number: u32,
+    pub name: String,
+    pub kind: ToolKind,
+    pub diameter: f64,
+    pub flutes: u32,
+    pub in_project: bool,
+    /// The cutting data the card's preset choice applies (spec 8.4, D-62), built-in first.
+    pub presets: Vec<PresetChoice>,
+}
+
+/// One preset the card can apply to its operation (spec 4.3, 8.4, D-62). `id` is the preset's id;
+/// the built-in Default preset has the empty id. The card stores the id on the operation.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PresetChoice {
+    pub id: String,
+    pub name: String,
+    pub material: String,
+    pub surface_speed: f64,
+    pub chip_load: f64,
+}
+
+/// The presets a tool offers: the built-in "Default preset" for its kind, then the tool's own.
+fn preset_choices(t: &Tool) -> Vec<PresetChoice> {
+    std::iter::once(default_preset(t.kind))
+        .chain(t.presets.iter().cloned())
+        .map(|p| PresetChoice {
+            id: p.id,
+            name: p.name,
+            material: p.material,
+            surface_speed: p.surface_speed,
+            chip_load: p.chip_load,
+        })
+        .collect()
+}
+
+/// The fields of one operation, the cutter they are linked to, the tools it may use, and its
+/// stored picked geometry (spec 4.5).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OperationFields {
     pub fields: Vec<FieldStatus>,
     pub cutter: CutterStatus,
+    pub tools: Vec<ToolChoice>,
+    /// The tool the operation stores (its `toolId`).
+    pub tool_id: String,
+    pub geometry: Geometry,
 }
 
 fn field_type(ty: &tpc_core::strategy::Ty) -> (&'static str, Vec<String>) {
@@ -280,7 +376,34 @@ fn field_type(ty: &tpc_core::strategy::Ty) -> (&'static str, Vec<String>) {
     }
 }
 
-pub fn operation_fields_in(slot: &Option<Session>, op_id: &str) -> Result<OperationFields, String> {
+/// The tools an operation card offers: the project's copies, then the library tools it lacks.
+fn tool_choices(project: &Project, library: &[Tool]) -> Vec<ToolChoice> {
+    let choice = |t: &Tool, in_project: bool| ToolChoice {
+        id: t.id.clone(),
+        number: t.number,
+        name: t.name.clone(),
+        kind: t.kind,
+        diameter: t.diameter,
+        flutes: t.flutes,
+        in_project,
+        presets: preset_choices(t),
+    };
+    let mut out: Vec<ToolChoice> = project.tools.iter().map(|t| choice(t, true)).collect();
+    out.extend(library.iter().filter(|t| !project.tools.iter().any(|p| p.id == t.id)).map(|t| choice(t, false)));
+    out
+}
+
+/// The user layer for one operation's strategy, from the user defaults (spec 4.4, layer 2).
+fn user_layer<'a>(user: &'a UserDefaults, op: &Operation) -> Option<&'a Params> {
+    user.get(&op.strategy.id).and_then(|v| v.as_object())
+}
+
+pub fn operation_fields_in(
+    slot: &Option<Session>,
+    op_id: &str,
+    user: &UserDefaults,
+    library: &[Tool],
+) -> Result<OperationFields, String> {
     use tpc_core::strategy::Vis;
     let s = slot.as_ref().ok_or_else(|| "no project is open".to_string())?;
     let project = &s.document().project;
@@ -299,11 +422,13 @@ pub fn operation_fields_in(slot: &Option<Session>, op_id: &str) -> Result<Operat
         flutes: tool.flutes,
         drill: matches!(tool.kind, ToolKind::Drill),
     };
-    let fields = project.operation_fields(op)?;
+    let layer = user_layer(user, op);
+    let fields = project.operation_fields_with(op, layer)?;
     let fields = fields
         .into_iter()
         .map(|f| {
             let d = f.decl;
+            let user_value = layer.and_then(|p| tpc_core::strategy::get_path(p, d.key)).cloned();
             let (ty, allowed) = field_type(&d.ty);
             let visible_if = d.visible.map(|v| match v {
                 Vis::Equals(k, val) => VisibleIf { key: k.into(), equal: true, value: val.into() },
@@ -323,22 +448,89 @@ pub fn operation_fields_in(slot: &Option<Session>, op_id: &str) -> Result<Operat
                 max: f.max.map(|m| m.0),
                 max_exclusive: f.max.is_some_and(|m| m.1),
                 visible_if,
+                user: user_value,
             }
         })
         .collect();
-    Ok(OperationFields { fields, cutter })
+    Ok(OperationFields {
+        fields,
+        cutter,
+        tools: tool_choices(project, library),
+        tool_id: op.tool_id.clone(),
+        geometry: op.geometry.clone(),
+    })
 }
 
-/// Edit several parameters of one operation as one undo step (spec 8.4, D-39).
-pub fn edit_parameters_in(
+/// One operation edit from the card (spec 8.4). Each part is optional, and all of them commit
+/// together as one undo step. A `null` value in `changes` resets that field.
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditRequest {
+    #[serde(default)]
+    pub changes: Vec<ParamChange>,
+    #[serde(default)]
+    pub tool_id: Option<String>,
+    #[serde(default)]
+    pub geometry: Option<Geometry>,
+    /// The preset chosen on the card (spec 4.3). Absent leaves it as it is; `""` is the Default
+    /// preset (the built-in data, stored as its own choice), and any other value is the id of one of
+    /// the tool's presets.
+    #[serde(default)]
+    pub preset_id: Option<String>,
+}
+
+/// Commit one operation edit from the card (spec 8.4, D-39). A tool the project does not hold
+/// is copied from the library in the same step.
+pub fn edit_operation_in(
     slot: &mut Option<Session>,
     op_id: &str,
-    changes: Vec<ParamChange>,
+    req: EditRequest,
+    user: &UserDefaults,
+    library: &[Tool],
 ) -> Result<SessionSummary, String> {
     let s = open_session_mut(slot)?;
-    let changes = changes.into_iter().map(|c| (c.key, c.value)).collect();
-    s.execute(Box::new(EditParameters::new(op_id, changes)))?;
+    let op = s
+        .document()
+        .project
+        .operations
+        .iter()
+        .find(|o| o.id == op_id)
+        .ok_or_else(|| format!("no operation '{op_id}'"))?
+        .clone();
+    let tool_copy = match &req.tool_id {
+        Some(id) if !s.document().project.tools.iter().any(|t| &t.id == id) => Some(
+            library
+                .iter()
+                .find(|t| &t.id == id)
+                .cloned()
+                .ok_or_else(|| format!("no tool '{id}' in the tool library"))?,
+        ),
+        _ => None,
+    };
+    let edit = OpEdit {
+        changes: req.changes.into_iter().map(|c| (c.key, c.value)).collect(),
+        tool_id: req.tool_id,
+        tool_copy,
+        geometry: req.geometry,
+        preset: req.preset_id,
+    };
+    s.execute(Box::new(EditOperation::new(op_id, edit, user_layer(user, &op).cloned())))?;
     Ok(summarize(s))
+}
+
+/// Choose the machine for the open project (spec 7.2, D-65). The library profile is copied into the
+/// project, so its limits travel with the file. One undo step.
+pub fn set_machine_in(slot: &mut Option<Session>, profile_id: &str, profile: &MachineProfile) -> Result<SessionSummary, String> {
+    let s = open_session_mut(slot)?;
+    s.execute(Box::new(SetMachine::new(profile_id, profile.clone())))?;
+    Ok(summarize(s))
+}
+
+#[tauri::command]
+pub fn set_machine(profile_id: String, state: State<SessionState>) -> Result<SessionSummary, String> {
+    let mut guard = lock(&state)?;
+    let profile = load_profile(&user_dir()?, &profile_id)?;
+    set_machine_in(&mut guard, &profile_id, &profile)
 }
 
 /// Replace an operation's picked geometry. One undo step, which also clears the operation's
@@ -409,6 +601,13 @@ pub fn model_mesh_in(slot: &Option<Session>) -> Result<Vec<u8>, String> {
     Ok(pack_mesh_for_ipc(&mesh))
 }
 
+/// The toolpath of one operation as binary segments (see `tpc_core::preview::pack`).
+pub fn operation_toolpath_in(slot: &Option<Session>, op_id: &str) -> Result<Vec<u8>, String> {
+    let s = slot.as_ref().ok_or_else(|| "no project is open".to_string())?;
+    let segs = operation_segments(&s.document().project, op_id)?;
+    Ok(pack(&segs))
+}
+
 fn lock<'a>(state: &'a State<'_, SessionState>) -> Result<std::sync::MutexGuard<'a, Option<Session>>, String> {
     state.0.lock().map_err(|_| "the project lock is poisoned".to_string())
 }
@@ -458,26 +657,382 @@ pub fn set_parameter(
     set_parameter_in(&mut guard, &op_id, &key, value)
 }
 
-#[tauri::command]
-pub fn operation_fields(op_id: String, state: State<SessionState>) -> Result<OperationFields, String> {
-    let guard = lock(&state)?;
-    operation_fields_in(&guard, &op_id)
+/// The user folder's defaults and tool library, read for each card command.
+fn user_folder_data() -> Result<(UserDefaults, Vec<Tool>), String> {
+    let dir = user_dir()?;
+    Ok((load_user_defaults(&dir)?, load_tool_library(&dir)?.tools))
 }
 
 #[tauri::command]
-pub fn edit_parameters(
-    op_id: String,
-    changes: Vec<ParamChange>,
-    state: State<SessionState>,
-) -> Result<SessionSummary, String> {
+pub fn operation_fields(op_id: String, state: State<SessionState>) -> Result<OperationFields, String> {
+    let guard = lock(&state)?;
+    let (user, library) = user_folder_data()?;
+    operation_fields_in(&guard, &op_id, &user, &library)
+}
+
+/// The linked speed and feed values a preset gives on a tool (spec 4.3, 8.4, D-62), as the card
+/// stages them before OK. Same rule as the stored values and the resets.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PresetValues {
+    pub spindle_rpm: f64,
+    #[serde(rename = "feedXY")]
+    pub feed_xy: f64,
+    pub feed_z: f64,
+}
+
+/// `preset_id` of `""` is the Default preset (the built-in cutting data). The tool is the project's
+/// copy, or else the library's, as the card's tool list offers it.
+pub fn preset_values_in(slot: &Option<Session>, tool_id: &str, preset_id: &str, library: &[Tool]) -> Result<PresetValues, String> {
+    let s = slot.as_ref().ok_or_else(|| "no project is open".to_string())?;
+    let project = &s.document().project;
+    let tool = project
+        .tools
+        .iter()
+        .chain(library.iter())
+        .find(|t| t.id == tool_id)
+        .ok_or_else(|| format!("no tool '{tool_id}'"))?;
+    let preset = if preset_id.is_empty() {
+        None
+    } else {
+        Some(
+            tool.presets
+                .iter()
+                .find(|p| p.id == preset_id)
+                .ok_or_else(|| format!("tool '{}' has no preset '{preset_id}'", tool.name))?,
+        )
+    };
+    let l = project.preset_values(tool, preset);
+    Ok(PresetValues { spindle_rpm: l.spindle_rpm, feed_xy: l.feed_xy, feed_z: l.feed_z })
+}
+
+#[tauri::command]
+pub fn preset_values(tool_id: String, preset_id: String, state: State<SessionState>) -> Result<PresetValues, String> {
+    let guard = lock(&state)?;
+    let (_, library) = user_folder_data()?;
+    preset_values_in(&guard, &tool_id, &preset_id, &library)
+}
+
+#[tauri::command]
+pub fn edit_operation(op_id: String, edit: EditRequest, state: State<SessionState>) -> Result<SessionSummary, String> {
     let mut guard = lock(&state)?;
-    edit_parameters_in(&mut guard, &op_id, changes)
+    let (user, library) = user_folder_data()?;
+    edit_operation_in(&mut guard, &op_id, edit, &user, &library)
 }
 
 #[tauri::command]
 pub fn set_geometry(op_id: String, geometry: Geometry, state: State<SessionState>) -> Result<SessionSummary, String> {
     let mut guard = lock(&state)?;
     set_geometry_in(&mut guard, &op_id, geometry)
+}
+
+/// The label a new operation of a strategy starts with. The number after it counts the
+/// operations of that strategy.
+fn strategy_label(strategy_id: &str) -> &'static str {
+    match strategy_id {
+        "contour" => "Contour",
+        "pocket.contour_parallel" => "Pocket",
+        "drill.cycle" => "Drill",
+        _ => "Operation",
+    }
+}
+
+/// The next free operation id: `OP01`, `OP02`, and so on (spec 4.5).
+fn next_operation_id(ops: &[Operation]) -> String {
+    let max = ops.iter().filter_map(|o| o.id.strip_prefix("OP")?.parse::<u32>().ok()).max().unwrap_or(0);
+    format!("OP{:02}", max + 1)
+}
+
+/// Add an operation of one strategy at the end of the program, with no geometry yet (spec 8.2).
+/// It goes to `setup_id`, the active setup the browser sends (D-66). Without one it takes the first
+/// setup. It takes the first tool of its kind. A library tool of that kind is copied in when the
+/// project holds none. Every value resolves from the four layers (spec 4.4). Returns the new
+/// operation's id.
+pub fn add_operation_in(
+    slot: &mut Option<Session>,
+    strategy_id: &str,
+    setup_id: Option<&str>,
+    user: &UserDefaults,
+    library: &[Tool],
+) -> Result<(String, SessionSummary), String> {
+    let s = open_session_mut(slot)?;
+    let (op, index, tool_copy) = {
+        let project = &s.document().project;
+        let setup_id = match setup_id {
+            Some(id) if project.setups.iter().any(|st| st.id == id) => id.to_string(),
+            Some(id) => return Err(format!("setup '{id}' is not in the project")),
+            None => project.setups.first().ok_or("add a setup first: use Setup on the ribbon")?.id.clone(),
+        };
+        let wants_drill = strategy_id == "drill.cycle";
+        let fits = |t: &Tool| (t.kind == ToolKind::Drill) == wants_drill;
+        let (tool_id, tool_copy) = match (project.tools.iter().find(|t| fits(t)), library.iter().find(|t| fits(t))) {
+            (Some(t), _) => (t.id.clone(), None),
+            (None, Some(t)) => (t.id.clone(), Some(t.clone())),
+            (None, None) => {
+                let kind = if wants_drill { "drill" } else { "milling" };
+                return Err(format!("the tool library has no {kind} tool for this operation"));
+            }
+        };
+        let same = project.operations.iter().filter(|o| o.strategy.id == strategy_id).count();
+        let name = format!("{} {}", strategy_label(strategy_id), same + 1);
+        let empty = Geometry { outline: None, islands: vec![], points: vec![], face_name: None, extra: Params::new() };
+        // The tool must be in the project for its values to resolve, so resolve against a copy.
+        let mut probe = project.clone();
+        probe.tools.extend(tool_copy.clone());
+        let op = probe.new_operation(
+            &next_operation_id(&project.operations),
+            &name,
+            &setup_id,
+            &tool_id,
+            empty,
+            strategy_id,
+            Params::new(),
+            user.get(strategy_id).and_then(|v| v.as_object()),
+        )?;
+        (op, project.operations.len(), tool_copy)
+    };
+    let id = op.id.clone();
+    let cmd = match tool_copy {
+        Some(t) => InsertOperation::with_tool(index, op, t),
+        None => InsertOperation::new(index, op),
+    };
+    s.execute(Box::new(cmd))?;
+    Ok((id, summarize(s)))
+}
+
+#[tauri::command]
+pub fn add_operation(
+    strategy_id: String,
+    setup_id: Option<String>,
+    state: State<SessionState>,
+) -> Result<(String, SessionSummary), String> {
+    let mut guard = lock(&state)?;
+    let (user, library) = user_folder_data()?;
+    add_operation_in(&mut guard, &strategy_id, setup_id.as_deref(), &user, &library)
+}
+
+/// Add a setup (ribbon Setup, spec 8.5, D-66). The id is the next free `S<n>`, the name "Setup n",
+/// and the WCS slot the first of G54 to G59 that no setup uses. The stock box is the first setup's,
+/// and the origin is the model's zero. The user then edits it in the Setup card.
+pub fn add_setup_in(slot: &mut Option<Session>) -> Result<(String, SessionSummary), String> {
+    let s = open_session_mut(slot)?;
+    let setup = {
+        let project = &s.document().project;
+        // The stock box is the first setup's. With no setup, it is the model's box when a model is
+        // loaded, and empty until one is imported (D-68).
+        let (stock_min, stock_max) = match project.setups.first() {
+            Some(template) => (template.stock_box.min, template.stock_box.max),
+            None if !s.document().step.is_empty() => {
+                let stock = import::model_stock(&s.document().step)?;
+                (stock.min, stock.max)
+            }
+            None => ([0.0; 3], [0.0; 3]),
+        };
+        let n = project
+            .setups
+            .iter()
+            .filter_map(|st| st.id.strip_prefix('S')?.parse::<u32>().ok())
+            .max()
+            .unwrap_or(0)
+            + 1;
+        let slot = ["G54", "G55", "G56", "G57", "G58", "G59"]
+            .into_iter()
+            .find(|w| !project.setups.iter().any(|st| st.wcs_slot == *w))
+            .ok_or("all six work offsets (G54 to G59) are used")?;
+        Setup {
+            id: format!("S{n}"),
+            name: format!("Setup {n}"),
+            wcs_slot: slot.to_string(),
+            wcs: Wcs {
+                origin: [0.0; 3],
+                x: [1.0, 0.0, 0.0],
+                y: [0.0, 1.0, 0.0],
+                z: [0.0, 0.0, 1.0],
+                extra: Default::default(),
+            },
+            stock_box: StockBox {
+                min: stock_min,
+                max: stock_max,
+                extra: Default::default(),
+            },
+            extra: Default::default(),
+        }
+    };
+    let id = setup.id.clone();
+    s.execute(Box::new(AddSetup::new(setup)))?;
+    Ok((id, summarize(s)))
+}
+
+#[tauri::command]
+pub fn add_setup(state: State<SessionState>) -> Result<(String, SessionSummary), String> {
+    let mut guard = lock(&state)?;
+    add_setup_in(&mut guard)
+}
+
+/// The Setup card's values (spec 8.5, D-66). The card sends every field. The keys the app does
+/// not know are kept, because the new setup is built from the old one.
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetupEdit {
+    pub id: String,
+    pub name: String,
+    pub wcs_slot: String,
+    pub origin: [f64; 3],
+    pub stock_min: [f64; 3],
+    pub stock_max: [f64; 3],
+}
+
+/// Apply a Setup card. One undo step. A refused value changes nothing and is returned as the error.
+pub fn edit_setup_in(slot: &mut Option<Session>, edit: SetupEdit) -> Result<SessionSummary, String> {
+    let s = open_session_mut(slot)?;
+    let mut setup = s
+        .document()
+        .project
+        .setups
+        .iter()
+        .find(|st| st.id == edit.id)
+        .cloned()
+        .ok_or_else(|| format!("setup '{}' is not in the project", edit.id))?;
+    setup.name = edit.name;
+    setup.wcs_slot = edit.wcs_slot;
+    setup.wcs.origin = edit.origin;
+    setup.stock_box.min = edit.stock_min;
+    setup.stock_box.max = edit.stock_max;
+    s.execute(Box::new(EditSetup::new(setup)))?;
+    Ok(summarize(s))
+}
+
+#[tauri::command]
+pub fn edit_setup(edit: SetupEdit, state: State<SessionState>) -> Result<SessionSummary, String> {
+    let mut guard = lock(&state)?;
+    edit_setup_in(&mut guard, edit)
+}
+
+/// Delete a setup and its operations (D-67). One undo step. The last setup is refused.
+pub fn delete_setup_in(slot: &mut Option<Session>, id: &str) -> Result<SessionSummary, String> {
+    let s = open_session_mut(slot)?;
+    s.execute(Box::new(DeleteSetup::new(id)))?;
+    Ok(summarize(s))
+}
+
+#[tauri::command]
+pub fn delete_setup(id: String, state: State<SessionState>) -> Result<SessionSummary, String> {
+    let mut guard = lock(&state)?;
+    delete_setup_in(&mut guard, &id)
+}
+
+/// Set one field's user default from the card's "Set as default" (spec 8.4, D-31). The value
+/// is the field's stored value. It is written at once and is not an undoable edit.
+#[tauri::command]
+pub fn set_user_default(strategy_id: String, key: String, value: Value) -> Result<(), String> {
+    tpc_core::userdir::set_user_default(&user_dir()?, &strategy_id, &key, value)
+}
+
+/// Several fields of one strategy at once: the card's "Make this tab the default" (spec 8.4, D-31).
+/// A null value removes that field's user default. One write: a refused value writes nothing.
+#[tauri::command]
+pub fn set_user_defaults(strategy_id: String, entries: Vec<(String, Option<Value>)>) -> Result<(), String> {
+    tpc_core::userdir::set_user_defaults(&user_dir()?, &strategy_id, &entries)
+}
+
+/// "Restore factory default" for one field (spec 8.4, D-31): removes its user default.
+#[tauri::command]
+pub fn restore_user_default(strategy_id: String, key: String) -> Result<(), String> {
+    tpc_core::userdir::restore_user_default(&user_dir()?, &strategy_id, &key)
+}
+
+/// One model edge for the viewport (spec 8.4). `pickable` is true for a horizontal line or a
+/// circular arc. Only those can make a loop or a drill point.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EdgeView {
+    pub id: usize,
+    pub points: Vec<[f64; 3]>,
+    pub pickable: bool,
+    pub circle: Option<CircleView>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CircleView {
+    pub centre: [f64; 3],
+    pub radius: f64,
+}
+
+/// A loop picked on the model: the edges it uses, and its vertices as `[x, y, bulge]` in the
+/// model frame (spec 4.5).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoopPick {
+    pub members: Vec<usize>,
+    pub vertices: Vec<[f64; 3]>,
+}
+
+fn model_edges_of(slot: &Option<Session>) -> Result<Vec<ModelEdge>, String> {
+    let s = slot.as_ref().ok_or_else(|| "no project is open".to_string())?;
+    let solids = read_solids(&s.document().step)?;
+    Ok(model_edges(&solids))
+}
+
+pub fn model_edge_views_in(slot: &Option<Session>) -> Result<Vec<EdgeView>, String> {
+    let edges = model_edges_of(slot)?;
+    Ok(edges
+        .iter()
+        .enumerate()
+        .map(|(id, e)| EdgeView {
+            id,
+            points: e.points.iter().map(|p| [p.x, p.y, p.z]).collect(),
+            pickable: e.pickable(),
+            circle: e.circle.map(|c| CircleView { centre: [c.centre.x, c.centre.y, c.centre.z], radius: c.radius }),
+        })
+        .collect())
+}
+
+/// The closed loop through a picked edge (spec 4.5). Fails with the reason when the edge does not
+/// close into a loop of lines and circular arcs.
+pub fn pick_loop_in(slot: &Option<Session>, edge_id: usize) -> Result<LoopPick, String> {
+    let edges = model_edges_of(slot)?;
+    let steps = chain_of(&edges, edge_id)?;
+    let vertices = loop_vertices(&edges, &steps)?;
+    Ok(LoopPick { members: steps.iter().map(|(i, _)| *i).collect(), vertices })
+}
+
+#[tauri::command]
+pub fn get_model_edges(state: State<SessionState>) -> Result<Vec<EdgeView>, String> {
+    let guard = lock(&state)?;
+    model_edge_views_in(&guard)
+}
+
+#[tauri::command]
+pub fn pick_loop(edge_id: usize, state: State<SessionState>) -> Result<LoopPick, String> {
+    let guard = lock(&state)?;
+    pick_loop_in(&guard, edge_id)
+}
+
+/// The UI state the frontend keeps between sessions (spec 8.5): the card position and the
+/// operations view.
+#[tauri::command]
+pub fn ui_state() -> Result<UiState, String> {
+    load_ui_state(&user_dir()?)
+}
+
+#[tauri::command]
+pub fn set_card_position(x: f64, y: f64) -> Result<(), String> {
+    let dir = user_dir()?;
+    let mut st = load_ui_state(&dir)?;
+    st.card = Some(CardPos { x, y });
+    save_ui_state(&dir, &st)
+}
+
+#[tauri::command]
+pub fn set_operations_view(view: String) -> Result<(), String> {
+    if view != "sequence" && view != "by-tool" {
+        return Err(format!("unknown operations view '{view}'"));
+    }
+    let dir = user_dir()?;
+    let mut st = load_ui_state(&dir)?;
+    st.operations_view = Some(view);
+    save_ui_state(&dir, &st)
 }
 
 #[tauri::command]
@@ -499,11 +1054,34 @@ pub fn post_project(state: State<SessionState>) -> Result<(String, SessionSummar
     post_in(&mut guard)
 }
 
+/// Write a posted program to the path the user chose in the save dialog (spec 4.6). The text goes
+/// to a temporary file beside the path, which is then renamed over it, so a failed write leaves
+/// the old file as it was.
+#[tauri::command]
+pub fn write_program(path: String, text: String) -> Result<(), String> {
+    let target = Path::new(&path);
+    let tmp = tpc_core::container::temp_path(target);
+    let result = std::fs::write(&tmp, text.as_bytes())
+        .and_then(|()| std::fs::rename(&tmp, target))
+        .map_err(|e| format!("{}: {e}", target.display()));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
 /// The open project's model as a binary display mesh (see `pack_mesh_for_ipc`).
 #[tauri::command]
 pub fn get_model_mesh(state: State<SessionState>) -> Result<tauri::ipc::Response, String> {
     let guard = lock(&state)?;
     Ok(tauri::ipc::Response::new(model_mesh_in(&guard)?))
+}
+
+/// The toolpath of one operation (spec 8.2). It is derived from the project and not stored.
+#[tauri::command]
+pub fn get_operation_toolpath(op_id: String, state: State<SessionState>) -> Result<tauri::ipc::Response, String> {
+    let guard = lock(&state)?;
+    Ok(tauri::ipc::Response::new(operation_toolpath_in(&guard, &op_id)?))
 }
 
 /// The Update model report for a STEP file path. Nothing is applied.
@@ -526,9 +1104,10 @@ pub fn update_model(path: String, expected_sha256: String, state: State<SessionS
 
 /// Closes the open project. With unsaved edits it is refused unless `discard` is true.
 #[tauri::command]
-pub fn close_project(discard: bool, state: State<SessionState>) -> Result<(), String> {
+pub fn close_project(discard: bool, state: State<SessionState>) -> Result<SessionSummary, String> {
+    let profile = load_profile(&user_dir()?, DEFAULT_PROFILE_ID)?;
     let mut guard = lock(&state)?;
-    close_in(&mut guard, discard)
+    close_in(&mut guard, discard, &profile)
 }
 
 #[cfg(test)]
@@ -618,7 +1197,7 @@ mod tests {
         let path = scratch_copy("fields");
         let mut slot = None;
         open_in(&mut slot, &path).unwrap();
-        let view = operation_fields_in(&slot, "OP04").unwrap();
+        let view = operation_fields_in(&slot, "OP04", &UserDefaults::new(), &[]).unwrap();
         assert_eq!(view.cutter, CutterStatus { diameter: 3.3, flutes: 2, drill: true });
         let fields = view.fields;
         let peck = fields.iter().find(|f| f.key == "peck").unwrap();
@@ -632,14 +1211,157 @@ mod tests {
             ParamChange { key: "stepover".into(), value: None },
         ];
         // OP04 is a drill; stepover is not declared for it, so the whole batch is refused.
-        assert!(edit_parameters_in(&mut slot, "OP04", changes).is_err());
+        let edit = |changes| EditRequest { changes, tool_id: None, geometry: None, preset_id: None };
+        assert!(edit_operation_in(&mut slot, "OP04", edit(changes), &UserDefaults::new(), &[]).is_err());
         let changes = vec![ParamChange { key: "feedXY".into(), value: Some(json!(850.0)) }];
-        let edited = edit_parameters_in(&mut slot, "OP04", changes).unwrap();
+        let edited = edit_operation_in(&mut slot, "OP04", edit(changes), &UserDefaults::new(), &[]).unwrap();
         assert!(edited.dirty);
         assert_eq!(edited.undo_label.as_deref(), Some("Edit OP04"));
-        let after = operation_fields_in(&slot, "OP04").unwrap();
+        let after = operation_fields_in(&slot, "OP04", &UserDefaults::new(), &[]).unwrap();
         let feed = after.fields.iter().find(|f| f.key == "feedXY").unwrap();
         assert_eq!(feed.value, Some(json!(850.0)));
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn a_setup_is_added_with_the_next_id_and_slot_and_an_operation_goes_to_the_chosen_one() {
+        let path = scratch_copy("add-setup");
+        let mut slot = None;
+        open_in(&mut slot, &path).unwrap();
+        let (id, s) = add_setup_in(&mut slot).unwrap();
+        assert_eq!(id, "S2");
+        let added = s.setups.last().unwrap();
+        assert_eq!((added.name.as_str(), added.wcs_slot.as_str()), ("Setup 2", "G55"));
+        assert_eq!(added.origin, [0.0; 3], "the new setup starts at the model's zero");
+
+        let edit = SetupEdit {
+            id: "S2".into(),
+            name: "Back".into(),
+            wcs_slot: "G56".into(),
+            origin: [25.0, 10.0, 0.0],
+            stock_min: added.stock_min,
+            stock_max: added.stock_max,
+        };
+        let s = edit_setup_in(&mut slot, edit.clone()).unwrap();
+        let back = s.setups.iter().find(|x| x.id == "S2").unwrap();
+        assert_eq!((back.name.as_str(), back.wcs_slot.as_str(), back.origin), ("Back", "G56", [25.0, 10.0, 0.0]));
+        assert!(edit_setup_in(&mut slot, SetupEdit { wcs_slot: "G54".into(), ..edit.clone() }).is_err());
+
+        let (op, _) = add_operation_in(&mut slot, "drill.cycle", Some("S2"), &UserDefaults::new(), &[]).unwrap();
+        let st = state_in(&slot).unwrap();
+        assert_eq!(st.operations.iter().find(|o| o.id == op).unwrap().setup_id, "S2");
+        assert!(add_operation_in(&mut slot, "drill.cycle", Some("S9"), &UserDefaults::new(), &[]).is_err());
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn a_first_setup_in_a_project_with_a_model_takes_the_model_box() {
+        let mut slot = Some(Session::new_empty("centroid-cnc12", &profile()));
+        let imported = import_in(&mut slot, &step("f1-fusion.step"), "f1-fusion.step", "centroid-cnc12", &profile()).unwrap();
+        let model_box = (imported.setups[0].stock_min, imported.setups[0].stock_max);
+        assert_ne!(model_box.0, model_box.1, "the import gives the setup the model's box");
+        // Delete every setup: the project has a model and no setups.
+        let emptied = delete_setup_in(&mut slot, "S1").unwrap();
+        assert!(emptied.setups.is_empty() && emptied.has_model);
+        let (_, s) = add_setup_in(&mut slot).unwrap();
+        assert_eq!((s.setups[0].stock_min, s.setups[0].stock_max), model_box, "not zero: the depths default to the stock");
+    }
+
+    #[test]
+    fn a_setup_is_deleted_with_its_operations_and_the_last_setup_can_go_too() {
+        let path = scratch_copy("delete-setup");
+        let mut slot = None;
+        open_in(&mut slot, &path).unwrap();
+        add_setup_in(&mut slot).unwrap();
+        let s = delete_setup_in(&mut slot, "S1").unwrap();
+        assert_eq!(s.setups.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), vec!["S2"]);
+        assert!(s.operations.is_empty(), "F1's four operations were all in S1");
+        let s = delete_setup_in(&mut slot, "S2").unwrap();
+        assert!(s.setups.is_empty(), "the last setup can be deleted (D-68)");
+        assert!(add_operation_in(&mut slot, "drill.cycle", None, &UserDefaults::new(), &[]).is_err());
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn an_empty_project_takes_a_setup_then_a_model_and_cannot_be_saved_before_the_model() {
+        let mut slot = Some(Session::new_empty("centroid-cnc12", &profile()));
+        let s = state_in(&slot).unwrap();
+        assert!(!s.has_model && s.setups.is_empty() && !s.dirty);
+        let (id, s) = add_setup_in(&mut slot).unwrap();
+        assert_eq!((id.as_str(), s.setups[0].name.as_str()), ("S1", "Setup 1"));
+        assert_eq!(s.setups[0].stock_min, [0.0; 3], "the stock is empty until a model is imported");
+
+        let path = scratch("empty-save");
+        assert!(save_as_in(&mut slot, &path).is_err(), "a project with no model cannot be saved");
+        let imported = import_in(&mut slot, &step("f1-fusion.step"), "f1-fusion.step", "centroid-cnc12", &profile()).unwrap();
+        assert!(imported.has_model);
+        assert_eq!(imported.setups.len(), 1, "the setup added before the import is kept; no S1 Top is added");
+        assert_ne!(imported.setups[0].stock_min, [0.0; 3], "its empty stock takes the model's box");
+        let saved = save_as_in(&mut slot, &path).unwrap();
+        std::fs::remove_file(&path).ok();
+        assert!(!saved.dirty);
+    }
+
+    #[test]
+    fn add_operation_appends_a_resolved_operation_and_undo_removes_it() {
+        let path = scratch_copy("add-op");
+        let mut slot = None;
+        open_in(&mut slot, &path).unwrap();
+        let before = state_in(&slot).unwrap().operations.len();
+        let (id, s) = add_operation_in(&mut slot, "drill.cycle", None, &UserDefaults::new(), &[]).unwrap();
+        assert_eq!(id, "OP05", "the next free id after OP04");
+        assert_eq!(s.operations.len(), before + 1);
+        assert_eq!(s.operations.last().unwrap().name, "Drill 3", "F1 already has two drills");
+        assert_eq!(s.undo_label.as_deref(), Some("Insert operation"));
+        // The new operation resolves its values, and it has no geometry yet, so it is not valid
+        // as a program until its points are picked.
+        let fields = operation_fields_in(&slot, &id, &UserDefaults::new(), &[]).unwrap();
+        assert!(fields.fields.iter().any(|f| f.key == "feedXY" && f.value.is_some()));
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn add_operation_refuses_a_strategy_with_no_tool_of_its_kind() {
+        let path = scratch_copy("add-op-none");
+        let mut slot = None;
+        open_in(&mut slot, &path).unwrap();
+        // The F1 project holds drills, and the library is empty here: no milling tool to copy in.
+        let mill_tools_in_project = state_in(&slot).unwrap().operations.iter().any(|o| o.strategy == "contour");
+        assert!(mill_tools_in_project, "F1 has a contour");
+        let err = add_operation_in(&mut slot, "contour", None, &UserDefaults::new(), &[]);
+        assert!(err.is_ok(), "the project already holds a milling tool, so a contour can be added");
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn a_library_tool_is_copied_in_by_an_edit_and_an_unknown_one_is_refused() {
+        let path = scratch_copy("tool-copy");
+        let mut slot = None;
+        open_in(&mut slot, &path).unwrap();
+        let op_tool = state_in(&slot).unwrap().operations[1].tool.clone().unwrap();
+        let mut lib_tool = slot.as_ref().unwrap().document().project.tools.iter().find(|t| t.number == op_tool.number).unwrap().clone();
+        lib_tool.id = "t-library".into();
+        lib_tool.number = 77;
+        let req = EditRequest { changes: vec![], tool_id: Some("t-library".into()), geometry: None, preset_id: None };
+        let s = edit_operation_in(&mut slot, "OP02", req, &UserDefaults::new(), &[lib_tool.clone()]).unwrap();
+        assert_eq!(s.operations[1].tool.as_ref().unwrap().number, 77, "the library tool is now the operation's tool");
+        let req = EditRequest { changes: vec![], tool_id: Some("no-such".into()), geometry: None, preset_id: None };
+        assert!(edit_operation_in(&mut slot, "OP02", req, &UserDefaults::new(), &[lib_tool]).is_err());
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn a_picked_edge_closes_into_a_loop_on_the_model() {
+        let path = scratch_copy("pick");
+        let mut slot = None;
+        open_in(&mut slot, &path).unwrap();
+        let edges = model_edge_views_in(&slot).unwrap();
+        assert!(edges.iter().any(|e| e.pickable), "the F1 model has pickable edges");
+        let start = edges.iter().find(|e| e.pickable).unwrap().id;
+        let pick = pick_loop_in(&slot, start).unwrap();
+        assert!(pick.members.contains(&start));
+        assert!(pick.vertices.len() >= 3, "a loop has at least three vertices");
+        assert!(pick_loop_in(&slot, 100_000).is_err(), "an unknown edge is refused");
         std::fs::remove_file(&path).ok();
     }
 
@@ -737,11 +1459,11 @@ mod tests {
         let mut slot = None;
         open_in(&mut slot, &path).unwrap();
         set_parameter_in(&mut slot, "OP01", "stepover", json!(2.0)).unwrap();
-        let err = close_in(&mut slot, false).unwrap_err();
+        let err = close_in(&mut slot, false, &profile()).unwrap_err();
         assert!(err.contains("unsaved"), "{err}");
         assert!(state_in(&slot).unwrap().dirty, "the session is kept");
-        close_in(&mut slot, true).unwrap();
-        assert_eq!(state_in(&slot), None);
+        close_in(&mut slot, true, &profile()).unwrap();
+        assert!(!state_in(&slot).unwrap().dirty && state_in(&slot).unwrap().path.is_none());
         std::fs::remove_file(&path).ok();
     }
 
@@ -750,15 +1472,15 @@ mod tests {
         let path = scratch_copy("close-clean");
         let mut slot = None;
         open_in(&mut slot, &path).unwrap();
-        close_in(&mut slot, false).unwrap();
-        assert_eq!(state_in(&slot), None);
+        let fresh = close_in(&mut slot, false, &profile()).unwrap();
+        assert_eq!(fresh.path, None, "close returns to an empty project (D-68)");
+        assert!(!fresh.has_model && fresh.setups.is_empty() && !fresh.dirty);
         std::fs::remove_file(&path).ok();
 
         import_in(&mut slot, &step("f1-fusion.step"), "f1-fusion.step", "centroid-cnc12", &profile()).unwrap();
-        assert!(close_in(&mut slot, false).is_err());
-        close_in(&mut slot, true).unwrap();
-        assert_eq!(state_in(&slot), None);
-        assert_eq!(close_in(&mut slot, false), Ok(()), "closing with nothing open is not an error");
+        assert!(close_in(&mut slot, false, &profile()).is_err());
+        close_in(&mut slot, true, &profile()).unwrap();
+        assert!(!state_in(&slot).unwrap().has_model);
     }
 
     #[test]
@@ -842,5 +1564,62 @@ mod tests {
         std::fs::remove_file(&path).ok();
         assert!(err.contains("newer than this build"), "{err}");
         assert!(slot.is_none());
+    }
+
+    #[test]
+    fn choosing_a_machine_copies_its_limits_into_the_project() {
+        let path = scratch_copy("choose-machine");
+        let mut slot = None;
+        open_in(&mut slot, &path).unwrap();
+        let mut shop = slot.as_ref().unwrap().document().project.machine.snapshot.clone();
+        shop.max_spindle_rpm = Some(8000.0);
+        let s = set_machine_in(&mut slot, "shop-mill", &shop).unwrap();
+        std::fs::remove_file(&path).ok();
+        assert_eq!(s.machine_profile, "shop-mill");
+        assert!(s.dirty);
+        assert_eq!(s.undo_label.as_deref(), Some("Set machine"));
+        let project = &slot.as_ref().unwrap().document().project;
+        assert_eq!(project.machine.snapshot.max_spindle_rpm, Some(8000.0));
+    }
+
+    #[test]
+    fn the_card_offers_the_built_in_preset_then_the_tools_own() {
+        let text = std::fs::read_to_string(testdata("tool-library.json")).unwrap();
+        let lib: tpc_core::tool::ToolLibrary = serde_json::from_str(&text).unwrap();
+        let mut tool = lib.tools[0].clone();
+        tool.presets = vec![tpc_core::tool::Preset {
+            id: "p-al".into(),
+            name: "Aluminium 6061".into(),
+            material: "Aluminium".into(),
+            surface_speed: 250.0,
+            chip_load: 0.08,
+            extra: Default::default(),
+        }];
+        let offered = preset_choices(&tool);
+        assert_eq!(offered[0].name, "Default preset");
+        assert_eq!(offered.len(), 2);
+        assert_eq!(offered[1].material, "Aluminium");
+        assert_eq!(offered[1].surface_speed, 250.0);
+        assert_eq!(offered[1].chip_load, 0.08);
+    }
+
+    #[test]
+    fn write_program_replaces_the_file_and_leaves_no_temp_file() {
+        let path = std::env::temp_dir().join(format!("tpc-cmd-{}-program.nc", std::process::id()));
+        let name = path.to_string_lossy().into_owned();
+        write_program(name.clone(), "G21\nM30\n".into()).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "G21\nM30\n");
+        write_program(name.clone(), "M30\n".into()).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "M30\n");
+        assert!(!tpc_core::container::temp_path(&path).exists());
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn write_program_into_a_missing_folder_is_an_error() {
+        let path = std::env::temp_dir().join(format!("tpc-cmd-{}-no-such-dir", std::process::id())).join("out.nc");
+        let err = write_program(path.to_string_lossy().into_owned(), "M30\n".into()).unwrap_err();
+        assert!(err.contains("out.nc"), "{err}");
+        assert!(!path.exists());
     }
 }

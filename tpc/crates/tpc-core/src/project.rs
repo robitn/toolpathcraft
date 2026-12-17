@@ -8,7 +8,7 @@
 use crate::container::{read_archive, write_archive, Archive};
 use crate::profile::MachineProfile;
 use crate::strategy::{self, Ctx, OpSettings, Params, Strategy, SCHEMA_VERSION};
-use crate::tool::{Tool, ToolKind, ToolLibrary};
+use crate::tool::{Preset, Tool, ToolKind, ToolLibrary};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
@@ -93,6 +93,19 @@ pub struct StockBox {
     pub extra: Extra,
 }
 
+/// The work coordinate system number of a setup's WCS slot: G54 is 1 and G59 is 6 (spec 5.3, D-66).
+pub fn wcs_number(slot: &str) -> Result<u32, String> {
+    match slot {
+        "G54" => Ok(1),
+        "G55" => Ok(2),
+        "G56" => Ok(3),
+        "G57" => Ok(4),
+        "G58" => Ok(5),
+        "G59" => Ok(6),
+        other => Err(format!("WCS '{other}' is not G54 to G59")),
+    }
+}
+
 /// Closed loop: `vertices` are `[x, y, bulge]` in WCS, and each bulge applies to
 /// the segment that starts at that vertex.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -167,6 +180,13 @@ pub struct Operation {
     pub tool_id: String,
     pub geometry: Geometry,
     pub strategy: StrategyBlock,
+    /// The material preset chosen on the card (spec 4.3, D-62): the id of one of the tool's presets, or `""`
+    /// for the Default preset (the built-in data, owner 2026-12-16). Absent when no preset was chosen.
+    /// Absent when no preset was chosen, or after the Default preset (the built-in cutting data).
+    /// Its linked values are stored in the strategy parameters as every value is (D-19); the id
+    /// makes a reset return to the preset's values.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset_id: Option<String>,
     /// Set by a model update when the operation fails a check. Absent when it passed, or was
     /// not checked against the current model (spec 4.5).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -196,6 +216,14 @@ pub struct LoadedProject {
     pub warnings: Vec<String>,
 }
 
+fn machine_of(profile: &MachineProfile) -> strategy::Machine {
+    strategy::Machine {
+        clearance_z: profile.clearance_z,
+        max_spindle_rpm: profile.max_spindle_rpm,
+        max_feed: profile.max_feed_mm_min,
+    }
+}
+
 fn ctx_of(setup: &Setup, tool: &Tool, profile: &MachineProfile) -> Ctx {
     Ctx {
         stock_top: setup.stock_box.max[2],
@@ -203,11 +231,7 @@ fn ctx_of(setup: &Setup, tool: &Tool, profile: &MachineProfile) -> Ctx {
         tool_diameter: tool.diameter,
         flutes: tool.flutes,
         drill: matches!(tool.kind, ToolKind::Drill),
-        machine: strategy::Machine {
-            clearance_z: profile.clearance_z,
-            max_spindle_rpm: profile.max_spindle_rpm,
-            max_feed: profile.max_feed_mm_min,
-        },
+        machine: machine_of(profile),
     }
 }
 
@@ -247,6 +271,7 @@ pub fn settings_for(op: &Operation, setup: &Setup, tool: &Tool, profile: &Machin
     let s = check_strategy(&op.id, &op.strategy.id, op.strategy.schema_version, profile)?;
     let ctx = ctx_of(setup, tool, profile);
     strategy::validate(s, ctx, &op.strategy.parameters).map_err(|e| format!("operation '{}': {e}", op.id))?;
+    strategy::check_machine_limits(s, ctx, &op.strategy.parameters).map_err(|e| format!("operation '{}': {e}", op.id))?;
     strategy::settings(s, &op.strategy.parameters).map_err(|e| format!("operation '{}': {e}", op.id))
 }
 
@@ -267,15 +292,27 @@ pub struct FieldInfo {
 
 impl Project {
     /// The value a field of this operation resolves to without its stored value: the project
-    /// defaults (layer 3), then the built-in default (layer 1). The user preset is not built yet.
+    /// defaults (layer 3), then the built-in default (layer 1). The user layer is left out; see
+    /// [`Project::resolved_default_with`].
     pub fn resolved_default(&self, op: &Operation, key: &str) -> Result<Option<Value>, String> {
+        self.resolved_default_with(op, key, None)
+    }
+
+    /// As [`Project::resolved_default`], with the user layer (layer 2, the user library `library.db`) for
+    /// this operation's strategy. Order: project defaults, then the user layer, then built-in.
+    pub fn resolved_default_with(&self, op: &Operation, key: &str, user: Option<&Params>) -> Result<Option<Value>, String> {
         let (_, d, c) = self.field_context(op, key)?;
-        self.default_in(op, d, c)
+        self.default_in(op, d, c, user)
     }
 
     /// Every declared field of an operation, in group order, with its stored value, resolved
     /// default, bounds and visibility. Nothing is written.
     pub fn operation_fields(&self, op: &Operation) -> Result<Vec<FieldInfo>, String> {
+        self.operation_fields_with(op, None)
+    }
+
+    /// As [`Project::operation_fields`], with the user layer for this strategy (spec 4.4).
+    pub fn operation_fields_with(&self, op: &Operation, user: Option<&Params>) -> Result<Vec<FieldInfo>, String> {
         let (s, c) = self.strategy_context(op)?;
         let bound = |b: Option<strategy::Bound>| b.map(|b| (b.rule.value_in(c), b.exclusive));
         s.decls()
@@ -283,17 +320,65 @@ impl Project {
                 Ok(FieldInfo {
                     decl: d,
                     value: strategy::get_path(&op.strategy.parameters, d.key).cloned(),
-                    default: self.default_in(op, d, c)?,
+                    default: self.default_in(op, d, c, user)?,
                     min: bound(d.min),
-                    max: bound(d.max),
+                    // The machine profile's limit, when it sets one, is the maximum the card shows (spec 7.2, D-64).
+                    // A declaration with its own maximum has none of these, so the two never compete.
+                    max: bound(d.max).or(strategy::machine_max(d, c).map(|m| (m, false))),
                     visible: strategy::visible(d.visible, &op.strategy.parameters),
                 })
             })
             .collect()
     }
 
-    fn default_in(&self, op: &Operation, d: &strategy::Decl, c: strategy::Ctx) -> Result<Option<Value>, String> {
+    /// The linked values a material preset gives on a tool (spec 4.3, 8.4, D-62). `preset` of `None` is
+    /// the built-in cutting data (the Default preset). The rounding and the machine caps are the
+    /// built-in rule's.
+    pub fn preset_values(&self, tool: &Tool, preset: Option<&Preset>) -> strategy::Linked {
+        let machine = machine_of(&self.machine.snapshot);
+        match preset {
+            Some(p) => strategy::linked(tool.diameter, tool.flutes, machine, p.surface_speed, p.chip_load),
+            None => {
+                let (vc, fz) = strategy::built_in_cutting(matches!(tool.kind, ToolKind::Drill));
+                strategy::linked(tool.diameter, tool.flutes, machine, vc, fz)
+            }
+        }
+    }
+
+    /// The stored preset's value for a linked field (spec 4.3): the preset overrides the project
+    /// defaults, the user layer and the built-in value for spindle speed and the feeds. The Default
+    /// preset is the built-in data. Absent when the operation has no preset, or the preset is not on its tool.
+    fn preset_default(&self, op: &Operation, key: &str) -> Option<Value> {
+        if !matches!(key, "spindleRpm" | "feedXY" | "feedZ") {
+            return None;
+        }
+        let id = op.preset_id.as_deref()?;
+        let tool = self.tools.iter().find(|t| t.id == op.tool_id)?;
+        // The Default preset (an empty id) is the built-in cutting data (owner, 2026-12-16).
+        let preset = if id.is_empty() { None } else { Some(tool.presets.iter().find(|p| p.id == id)?) };
+        let l = self.preset_values(tool, preset);
+        let v = match key {
+            "spindleRpm" => l.spindle_rpm,
+            "feedXY" => l.feed_xy,
+            _ => l.feed_z,
+        };
+        Some(Value::from(v))
+    }
+
+    fn default_in(
+        &self,
+        op: &Operation,
+        d: &strategy::Decl,
+        c: strategy::Ctx,
+        user: Option<&Params>,
+    ) -> Result<Option<Value>, String> {
+        if let Some(v) = self.preset_default(op, d.key) {
+            return Ok(Some(v));
+        }
         if let Some(v) = self.defaults_for(&op.strategy.id)?.and_then(|p| strategy::get_path(p, d.key)) {
+            return Ok(Some(v.clone()));
+        }
+        if let Some(v) = user.and_then(|p| strategy::get_path(p, d.key)) {
             return Ok(Some(v.clone()));
         }
         Ok(strategy::built_in_value(d, c))
@@ -403,6 +488,7 @@ impl Project {
                 parameters: params,
                 extra: Map::new(),
             },
+            preset_id: None,
             model_check: None,
             extra: Map::new(),
         })
@@ -623,6 +709,18 @@ mod tests {
     }
 
     #[test]
+    fn a_preset_id_is_written_only_when_one_is_chosen_and_the_built_in_values_come_from_the_rule() {
+        let lp = f1();
+        let mut op = lp.project.operations[0].clone();
+        assert!(serde_json::to_value(&op).unwrap().get("presetId").is_none(), "no preset, no key");
+        op.preset_id = Some("alu".into());
+        assert_eq!(serde_json::to_value(&op).unwrap()["presetId"], "alu");
+        let tool = lp.project.tools.iter().find(|t| t.id == op.tool_id).unwrap();
+        let built_in = lp.project.preset_values(tool, None);
+        assert_eq!((built_in.spindle_rpm, built_in.feed_xy, built_in.feed_z), (10610.0, 1061.0, 354.0));
+    }
+
+    #[test]
     fn save_then_load_gives_the_same_project_and_step_bytes() {
         let lp = f1();
         let path = fresh_dir("save-roundtrip").join("saved.tpc");
@@ -758,6 +856,34 @@ mod tests {
         let fields = p.operation_fields(&p.operations[0]).unwrap();
         let clearance = fields.iter().find(|f| f.decl.key == "heights.clearance").unwrap();
         assert_eq!(clearance.default, Some(Value::from(stock_top + 25.0)), "without a profile: stock top + 25");
+    }
+
+    #[test]
+    fn a_higher_explicit_spindle_speed_than_the_machine_allows_is_refused_and_shown_in_the_card() {
+        let mut p = f1().project;
+        p.machine.snapshot.max_spindle_rpm = Some(8000.0);
+        let op = p.operations[0].clone();
+        let tool = p.tools.iter().find(|t| t.id == op.tool_id).unwrap().clone();
+        let setup = p.setups[0].clone();
+        let profile = p.machine.snapshot.clone();
+        let with_speed = |rpm: f64| {
+            let mut o = op.clone();
+            o.strategy.parameters.insert("spindleRpm".into(), Value::from(rpm));
+            o
+        };
+        let err = settings_for(&with_speed(9000.0), &setup, &tool, &profile).unwrap_err();
+        assert!(err.contains("above the machine's maximum 8000"), "{err}");
+        settings_for(&with_speed(8000.0), &setup, &tool, &profile).expect("equal to the maximum is allowed");
+        // The card's maximum for the speed is the profile's (the limit text and the red value use it).
+        let fields = p.operation_fields(&op).unwrap();
+        let spindle = fields.iter().find(|f| f.decl.key == "spindleRpm").unwrap();
+        assert_eq!(spindle.max, Some((8000.0, false)));
+        // A stored speed above a limit that was lowered later still loads: the check runs when planning
+        // or editing, not on load.
+        p.machine.snapshot.max_spindle_rpm = Some(5000.0);
+        let stored = with_speed(9000.0);
+        assert!(settings_for(&stored, &setup, &tool, &p.machine.snapshot).is_err());
+        assert_eq!(p.operation_fields(&stored).unwrap().iter().find(|f| f.decl.key == "spindleRpm").unwrap().value, Some(Value::from(9000.0)));
     }
 
     #[test]

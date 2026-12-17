@@ -9,6 +9,67 @@
 
 ---
 
+## Entry 51 — 2026-12-16
+
+**Summary:** The M1b UI went from steps 1 to 4 (Entry 49) to the playback bar, the tool and machine managers, the card's presets and picking, Post and Update model from the UI, machine choice, and multiple setups. The spec moved from v4.36 to v4.57. The work and this entry are one commit on `main`, not pushed. No entry was written on 2026-12-16, so this one is a catch-up, written on 2026-12-17 from the spec's revision notes, the working tree, and a fresh run of the checks.
+
+**Work completed**
+1. **Picking (8.4, D-63, v4.37).** A click on a visible model edge picks its closed loop as the outline or an island. A click on a circle toggles a drill point. Picks are drawn over the part and staged until OK. Loops are built in `tpc-geom/src/edges.rs`, and the UI is in `picking.ts`.
+2. **Operation card (8.4, v4.37 to v4.51).**
+   * Contour, Pocket, and Drill on the ribbon add an operation. The card has a tool picker, and each field has reset, Set as default, and Restore factory.
+   * The card position and the browser view are saved in `ui-state.json`.
+   * The field and tab save buttons confirm first, with an inline bar. A native `window.confirm` did not hold the write back in the WebView.
+   * Preset choice (D-62) is the first row of Tool & Speeds. A chosen preset is stored as `presetId`, and a typed speed resets to the preset's value.
+   * Spindle limit (D-64): an explicit speed above the machine's `max_spindle_rpm` is refused by OK and by Post. The value shows in red.
+3. **Playback and toolpaths (M1b step 5, 8.2, v4.38).** `PlaybackBar.vue`, `playback.ts`, `toolpaths.ts`, and `toolpath.rs`. The selected operation's path is drawn bright and the other visible paths are dimmed. The Toolpath toggle hides them. The bar has play and pause, block stepping, start and end, a scrubber, a speed multiplier, and a DRO. Paths are derived from the project and not stored. Times are estimates.
+4. **Managers (M1b step 6, 8.6, v4.39 to v4.44).**
+   * The tool library and machine profile dialogs open from the Ribbon's Manage section. The tool library also opens from the browser's link.
+   * The checks run in `tpc-core`. Save writes atomically, and a failed check writes nothing.
+   * A new tool starts with a Default preset. Presets belong to their tool (D-62).
+   * App data moved to SQLite, `library.db` (D-22 amended, v4.42).
+   * JSON import and export are not built. The first-start migration was removed, so `tool-library.json`, `profiles/*.json`, and `userDefaults.json` stay on disk, unused.
+   * Manager footers are Cancel, Accept, and OK.
+5. **UI state in Pinia (v4.47).** `pinia.ts`, `browser.ts`, and `managers.ts`. `session.ts` is not a store.
+6. **Post and Update model from the UI (v4.48, v4.49).** Post is enabled and calls `post_project`. The file is written through a temporary file and a rename. Update model sits in the title bar and opens a report. Nothing changes until Apply. Files: `UpdateModelDialog.vue`, `updateModel.ts`.
+7. **Machine choice (D-65, OD-21 closed, v4.52).** `MachineChooserDialog.vue`. Setup > Machine opens the chooser. OK copies the library profile into the project as one undo step, "Set machine".
+8. **Multiple setups and an empty project (D-66, D-67, D-68, D-70, v4.53 to v4.57).**
+   * The ribbon Setup command adds a setup folder, and the new folder becomes the active setup. The Setup card (`SetupDialog.vue`) edits the name, the WCS slot (G54 to G59, unique), the origin, the stock box, and the machine. The planner selects each setup's WCS.
+   * The F1 golden program gains `G54`. Its motion is unchanged.
+   * With no file open, the project is empty. Import STEP fills it. Save and Save As are refused until a model is imported.
+   * Any setup can be deleted, including the last, as one undo step ("Delete setup").
+   * A new setup takes the model's bounding box when no setups remain. Without this its operations had zero depths and no toolpath.
+   * The minimum window size is 1270 × 900 (`tauri.conf.json`).
+9. **Confirmations only for what Undo cannot reverse (D-69, v4.56).** Delete runs at once. Confirmations remain for closing with unsaved edits, the managers' Delete, and the card's default-value save. `DeleteSetupDialog.vue` was removed.
+10. **Toolpath lines drawn over the part (D-70, v4.57).** The depth test is off, so a cut below the top face shows through the opaque part. Architect's call.
+
+**Decisions**
+* Owner (2026-12-16): D-62 amended. Presets belong to their tool. A reset after the Default preset goes to the built-in values, so the Default preset is stored as `presetId: ""`.
+* Owner (2026-12-16): D-65 (the machine profile is copied into the project), D-66 (multiple setups), D-67 (any setup can be deleted), D-68 (the project can be empty), and D-69 (confirm only what Undo cannot reverse).
+* Architect's calls, not yet confirmed by the owner: D-63 (picking), D-64 (the spindle limit refuses; the owner had asked for a warning), D-66 (a) to (f), D-70 (the depth test), D-62 (a tool change and an unknown preset id), the Default preset's name and values, and the title-bar placement of Update model. The full list is in the spec's revision notes.
+
+**Checks run** (2026-12-17, on the uncommitted tree)
+* `cargo test --workspace`: every test binary passes, 260 tests in total, 0 failed. The last count in the spec was 241 (v4.52).
+* `cargo clippy --workspace --all-targets`: no warnings or errors.
+* `npm run build` (`vue-tsc --noEmit`, then `vite build`): exit 0.
+* Licences (CLAUDE.md): `rusqlite` 0.44 and `libsqlite3-sys` 0.41 are MIT. `sqlite-wasm-rs` 0.7.0 and `rsqlite-vfs` 0.2.0 are MIT (pulled in by `libsqlite3-sys` for other targets). `vcpkg` 0.2.15, `hashlink` 0.12.3, `fallible-iterator`, and `fallible-streaming-iterator` are MIT/Apache-2.0, with MIT elected. `pinia` 4.1.1 is MIT.
+* In the running app, the spec records checks for the card's save buttons (v4.46), the Pinia move (v4.47), Post (v4.48), Update model (v4.49), presets (v4.50), the spindle limit (v4.51), and machine choice (v4.52). The managers (v4.39) were checked in part. No in-app check is recorded for picking (v4.37), playback (v4.38), the setup work (v4.53 to v4.55), or the depth change (v4.57). None was run for this entry.
+
+**Commits**
+* One commit on `main` holds the M1b work and this entry (39 modified and 17 new files). It is not pushed. The commit before it is `9eb3312` (Entry 50's record).
+* `package.json` and `package-lock.json` add `pinia`. `tpc-core/Cargo.toml` and `Cargo.lock` add `rusqlite`. `tpc/testdata/f1/F1-golden.nc` gains the `G54` line.
+
+**Limits**
+* Times on the playback bar are estimates, not a machine simulation. A first move from an undefined X and Y is not drawn (v4.38).
+* `centroid-cnc12` has no spindle or feed limit (both null), so nothing is capped until the Machine manager sets one. Only the spindle speed is capped; the feed limit is not enforced.
+
+**Open items**
+* Owner: confirm or change the architect's calls above. Two need a decision: D-64 (refuse or warn, v4.51) and D-70 (the depth test).
+* Owner (carried from Entry 50): whether `Scrapbook/*.rs` in the remote's older history needs removing.
+* Not built: the G-code line sync (8.2); Apply with failing operations is not checked; the Windows build check (OD-7); the stock outline (S2); the native File and Edit menus (D-33); the S3 stock structure (OD-20).
+* Spec: the revision header for v4.52 is missing. Its notes sit under the v4.53 block. Not fixed in this entry.
+
+---
+
 ## Entry 50 — 2026-12-15
 
 **Summary:** The owner settled the open items from Entry 49. The `m1b-operation-card` branch was merged into `main` (fast-forward, local only, not pushed). The zip entry timestamps were fixed (uncommitted), and two untracked files were deleted on the owner's instruction.

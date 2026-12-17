@@ -1,52 +1,74 @@
 // Browser state that is not a project edit (spec 8.2, 8.7): the selected operation, the
 // visibility toggles, and the operations view. Selection and visibility are not undoable and
-// are not written to the project. Persistence of the view choice in ui-state.json is not built yet.
-import { reactive } from "vue";
+// are not written to the project. The Pinia store is useBrowserStore (spec 8.5). The card
+// position and the view are saved in ui-state.json by the commands in session.ts.
+import { defineStore } from "pinia";
+import "./pinia";
 
 export type OperationsView = "sequence" | "by-tool";
 
-export const browser = reactive<{
-  selectedId: string | null;
-  hidden: string[];
-  view: OperationsView;
-  setupOpen: boolean;
-  operationsOpen: boolean;
-  // The operation whose card is open (spec 8.4, D-43). While it is set the tree is locked.
-  editingId: string | null;
-  // Where the floating card sits, in window pixels. Kept in memory only for now; ui-state.json
-  // persistence is not built yet.
-  cardPos: { x: number; y: number };
-}>({
-  selectedId: null,
-  hidden: [],
-  view: "sequence",
-  setupOpen: true,
-  operationsOpen: true,
-  editingId: null,
-  cardPos: { x: 420, y: 96 },
+// The active setup is where new operations go (D-66). It is session state: not undoable and not
+// saved in the project. resolveActiveSetup gives the setup it stands for, falling back to the first.
+export function resolveActiveSetup(setups: { id: string }[], activeId: string | null): string | null {
+  if (activeId && setups.some((s) => s.id === activeId)) return activeId;
+  return setups[0]?.id ?? null;
+}
+
+export const useBrowserStore = defineStore("browser", {
+  state: () => ({
+    selectedId: null as string | null,
+    hidden: [] as string[],
+    view: "sequence" as OperationsView,
+    // The setup folders that are collapsed (D-66). Folders are open by default.
+    closedSetups: [] as string[],
+    activeSetupId: null as string | null,
+    // The setup whose Setup card is open (D-66). The card is a manager (managers.ts).
+    setupCardId: null as string | null,
+    operationsOpen: true,
+    // The operation whose card is open (spec 8.4, D-43). While it is set the tree is locked.
+    editingId: null as string | null,
+    // Where the floating card sits, in window pixels. Saved in ui-state.json (spec 8.5).
+    cardPos: { x: 420, y: 96 } as { x: number; y: number },
+  }),
+  actions: {
+    selectOperation(id: string) {
+      this.selectedId = id;
+    },
+    openEditor(id: string) {
+      this.selectedId = id;
+      this.editingId = id;
+    },
+    closeEditor() {
+      this.editingId = null;
+    },
+    isVisible(id: string): boolean {
+      return !this.hidden.includes(id);
+    },
+    toggleVisible(id: string) {
+      this.hidden = this.isVisible(id) ? [...this.hidden, id] : this.hidden.filter((h) => h !== id);
+    },
+    setView(view: OperationsView) {
+      this.view = view;
+    },
+    isSetupOpen(id: string): boolean {
+      return !this.closedSetups.includes(id);
+    },
+    toggleSetup(id: string) {
+      this.closedSetups = this.isSetupOpen(id) ? [...this.closedSetups, id] : this.closedSetups.filter((s) => s !== id);
+    },
+    setActiveSetup(id: string) {
+      this.activeSetupId = id;
+    },
+    openSetupCard(id: string) {
+      this.setupCardId = id;
+    },
+    closeSetupCard() {
+      this.setupCardId = null;
+    },
+    // Applies the saved UI state at start-up (spec 8.5). Each part is optional.
+    applyUiState(ui: { card: { x: number; y: number } | null; operationsView: OperationsView | null }) {
+      if (ui.card) this.cardPos = { x: ui.card.x, y: ui.card.y };
+      if (ui.operationsView) this.view = ui.operationsView;
+    },
+  },
 });
-
-export function selectOperation(id: string) {
-  browser.selectedId = id;
-}
-
-export function openEditor(id: string) {
-  browser.selectedId = id;
-  browser.editingId = id;
-}
-
-export function closeEditor() {
-  browser.editingId = null;
-}
-
-export function isVisible(id: string): boolean {
-  return !browser.hidden.includes(id);
-}
-
-export function toggleVisible(id: string) {
-  browser.hidden = isVisible(id) ? [...browser.hidden, id] : browser.hidden.filter((h) => h !== id);
-}
-
-export function setView(view: OperationsView) {
-  browser.view = view;
-}

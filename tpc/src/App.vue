@@ -4,9 +4,20 @@ import TitleBar from "./components/TitleBar.vue";
 import Ribbon from "./components/Ribbon.vue";
 import BrowserTree from "./components/BrowserTree.vue";
 import Viewport from "./components/Viewport.vue";
+import PlaybackBar from "./components/PlaybackBar.vue";
 import OperationPanel from "./components/OperationPanel.vue";
-import { browser } from "./browser";
-import { session, dismissToast, openProject, redo, refreshSession, saveProject, saveProjectAs, undo } from "./session";
+import ToolLibraryDialog from "./components/ToolLibraryDialog.vue";
+import MachineProfileDialog from "./components/MachineProfileDialog.vue";
+import MachineChooserDialog from "./components/MachineChooserDialog.vue";
+import SetupDialog from "./components/SetupDialog.vue";
+import UpdateModelDialog from "./components/UpdateModelDialog.vue";
+import { updateModel } from "./updateModel";
+import { useManagersStore } from "./managers";
+import { useBrowserStore } from "./browser";
+import { session, dismissToast, openProject, redo, refreshSession, saveProject, saveProjectAs, uiState, undo } from "./session";
+
+const browser = useBrowserStore();
+const managers = useManagersStore();
 
 // Keyboard: Open (Ctrl/Cmd+O), Save (Ctrl/Cmd+S), Save As (Ctrl/Cmd+Shift+S), and Undo and Redo (Section 8.7).
 function onKey(e: KeyboardEvent) {
@@ -35,6 +46,8 @@ function onKey(e: KeyboardEvent) {
 onMounted(() => {
   window.addEventListener("keydown", onKey);
   void refreshSession();
+  // The card position and the operations view come back from the last session (spec 8.5).
+  uiState().then((ui) => browser.applyUiState(ui), () => {});
 });
 
 onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
@@ -47,11 +60,16 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
     <div class="body">
       <BrowserTree />
       <main class="center">
-        <!-- The playback bar joins the viewport in M1b step 5. -->
         <Viewport />
+        <PlaybackBar />
       </main>
     </div>
     <OperationPanel />
+    <ToolLibraryDialog v-if="managers.open === 'tools'" />
+    <MachineProfileDialog v-if="managers.open === 'machine'" />
+    <MachineChooserDialog v-if="managers.open === 'machineChoice'" />
+    <SetupDialog v-if="managers.open === 'setup'" />
+    <UpdateModelDialog v-if="updateModel.preview" />
     <div v-if="session.toast" class="toast" @click="dismissToast">{{ session.toast }}</div>
   </div>
 </template>

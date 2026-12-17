@@ -54,6 +54,73 @@ pub fn new_project_from_step(
     Ok(Session::new_unsaved(Document { project, step: step.to_vec() }))
 }
 
+/// An empty project (D-68): no model, no setups, no tools, no operations, no file. Its machine is a
+/// copy of `profile`, and its units are mm. The app starts with one and returns to one on close.
+pub fn new_empty_project(profile_id: &str, profile: &MachineProfile) -> Project {
+    Project {
+        schema_version: SCHEMA_VERSION,
+        units: "mm".into(),
+        source: None,
+        tools: Vec::new(),
+        machine: MachineSnapshot { profile_id: profile_id.into(), snapshot: profile.clone(), extra: Map::new() },
+        setups: Vec::new(),
+        defaults: Map::new(),
+        operations: Vec::new(),
+        extra: Map::new(),
+    }
+}
+
+/// Fill a project that has no model from STEP bytes (D-68). The model and its source are stored.
+/// The project keeps its setups, its tools, and its machine. A setup whose stock box is empty takes
+/// the model's bounding box. With no setups, one setup `S1` "Top" is added around the model. Nothing
+/// changes when the STEP cannot be read or has no extent.
+pub fn fill_from_step(doc: &mut Document, step: &[u8], original_name: &str) -> Result<(), String> {
+    let file = tpc_geom::read_step_bytes(step).map_err(|e| format!("{original_name}: {e}"))?;
+    let [min, max] = tpc_geom::bounds(&file.solids);
+    let bounds = stock_from_bounds([min.x, min.y, min.z], [max.x, max.y, max.z])?;
+    let mut project = doc.project.clone();
+    project.source = Some(Source {
+        kind: "step".into(),
+        entry: Some(STEP_ENTRY.into()),
+        original_name: Some(original_name.into()),
+        sha256: Some(sha256_hex(step)),
+        extra: Map::new(),
+    });
+    for setup in project.setups.iter_mut() {
+        let empty = setup.stock_box.min == setup.stock_box.max;
+        if empty {
+            setup.stock_box = StockBox { min: bounds.min, max: bounds.max, extra: setup.stock_box.extra.clone() };
+        }
+    }
+    if project.setups.is_empty() {
+        project.setups.push(Setup {
+            id: "S1".into(),
+            name: "Top".into(),
+            wcs_slot: "G54".into(),
+            wcs: Wcs {
+                origin: [0.0, 0.0, 0.0],
+                x: [1.0, 0.0, 0.0],
+                y: [0.0, 1.0, 0.0],
+                z: [0.0, 0.0, 1.0],
+                extra: Map::new(),
+            },
+            stock_box: bounds,
+            extra: Map::new(),
+        });
+    }
+    doc.project = project;
+    doc.step = step.to_vec();
+    Ok(())
+}
+
+/// The stock box of a model's bounding box. A setup added to a project that already has a model
+/// takes it, so its depths and retract checks are not all zero (the depths default to the stock).
+pub fn model_stock(step: &[u8]) -> Result<StockBox, String> {
+    let file = tpc_geom::read_step_bytes(step).map_err(|e| e.to_string())?;
+    let [min, max] = tpc_geom::bounds(&file.solids);
+    stock_from_bounds([min.x, min.y, min.z], [max.x, max.y, max.z])
+}
+
 /// A stock box around a bounding box. Every axis needs a positive extent.
 pub fn stock_from_bounds(min: [f64; 3], max: [f64; 3]) -> Result<StockBox, String> {
     for (axis, name) in ["X", "Y", "Z"].iter().enumerate() {
@@ -119,6 +186,54 @@ mod tests {
         assert_eq!(source.entry.as_deref(), Some("model/part.step"));
         assert_eq!(source.original_name.as_deref(), Some("f1-fusion.step"));
         assert_eq!(source.sha256, Some(sha256_hex(&step)));
+    }
+
+    #[test]
+    fn an_empty_project_takes_a_model_and_adds_its_one_setup() {
+        let mut doc = Document { project: new_empty_project(PROFILE_ID, &profile()), step: Vec::new() };
+        fill_from_step(&mut doc, &f1_step(), "f1-fusion.step").unwrap();
+        assert_eq!(doc.step, f1_step());
+        let p = &doc.project;
+        assert_eq!(p.setups.len(), 1);
+        assert_eq!(p.setups[0].id, "S1");
+        assert!(close(p.setups[0].stock_box.min, [-30.0, -20.0, -20.0]));
+        assert_eq!(p.source.as_ref().unwrap().sha256, Some(sha256_hex(&f1_step())));
+        assert_eq!(p.machine.profile_id, PROFILE_ID, "the project keeps its machine");
+    }
+
+    #[test]
+    fn filling_keeps_the_setups_and_fills_only_the_empty_stock_boxes() {
+        let wcs = || Wcs {
+            origin: [0.0; 3],
+            x: [1.0, 0.0, 0.0],
+            y: [0.0, 1.0, 0.0],
+            z: [0.0, 0.0, 1.0],
+            extra: Map::new(),
+        };
+        let setup = |id: &str, stock: [f64; 3]| Setup {
+            id: id.into(),
+            name: id.into(),
+            wcs_slot: if id == "S1" { "G54".into() } else { "G55".into() },
+            wcs: wcs(),
+            stock_box: StockBox { min: stock, max: if id == "S1" { stock } else { [stock[0] + 1.0; 3] }, extra: Map::new() },
+            extra: Map::new(),
+        };
+        let mut project = new_empty_project(PROFILE_ID, &profile());
+        project.setups = vec![setup("S1", [0.0; 3]), setup("S2", [5.0; 3])];
+        let mut doc = Document { project, step: Vec::new() };
+        fill_from_step(&mut doc, &f1_step(), "f1-fusion.step").unwrap();
+        let p = &doc.project;
+        assert_eq!(p.setups.len(), 2, "no S1 is added when setups exist");
+        assert!(close(p.setups[0].stock_box.max, [30.0, 20.0, 0.0]), "the empty stock box takes the model");
+        assert!(close(p.setups[1].stock_box.min, [5.0; 3]), "a stock box that is set stays");
+    }
+
+    #[test]
+    fn a_failed_fill_changes_nothing() {
+        let mut doc = Document { project: new_empty_project(PROFILE_ID, &profile()), step: Vec::new() };
+        let before = doc.clone();
+        assert!(fill_from_step(&mut doc, b"not a step", "bad.step").is_err());
+        assert_eq!(doc, before);
     }
 
     #[test]

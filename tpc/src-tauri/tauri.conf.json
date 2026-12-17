@@ -11,7 +11,7 @@
   },
   "app": {
     "windows": [
-      { "title": "ToolpathCraft", "width": 1200, "height": 800 }
+      { "title": "ToolpathCraft", "width": 1270, "height": 900, "minWidth": 1270, "minHeight": 900 }
     ],
     "security": { "csp": null }
   },

@@ -4,7 +4,7 @@
 import { reactive } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import { browser } from "./browser";
+import { useBrowserStore } from "./browser";
 
 export interface ToolStatus {
   number: number;
@@ -19,14 +19,30 @@ export interface OperationStatus {
   setupId: string;
   strategy: string;
   tool: ToolStatus | null;
+  // The preset chosen on the card (spec 4.3): a preset id, "" for the Default preset, or null for none chosen.
+  presetId: string | null;
   valid: boolean;
   failedChecks: string[];
 }
 
+// One setup (D-66). The origin and the stock box are in the model frame, in mm.
 export interface SetupStatus {
   id: string;
   name: string;
   wcsSlot: string;
+  origin: [number, number, number];
+  stockMin: [number, number, number];
+  stockMax: [number, number, number];
+}
+
+// The Setup card's values, as the backend takes them (edit_setup).
+export interface SetupEdit {
+  id: string;
+  name: string;
+  wcsSlot: string;
+  origin: [number, number, number];
+  stockMin: [number, number, number];
+  stockMax: [number, number, number];
 }
 
 export interface SessionSummary {
@@ -38,6 +54,8 @@ export interface SessionSummary {
   redoLabel: string | null;
   warnings: string[];
   operations: OperationStatus[];
+  // Whether the project has a model. A project with none is not saved until a STEP is imported (D-68).
+  hasModel: boolean;
 }
 
 // One declared field of an operation, as the operation card shows it (spec 8.4). Values and
@@ -55,10 +73,65 @@ export interface CutterStatus {
   drill: boolean;
 }
 
-// The fields of one operation and the cutter they are linked to.
+// A tool the card can offer. `inProject` is false for a library tool the project does not hold
+// yet; choosing it copies it into the project (spec 4.5).
+export interface ToolChoice {
+  id: string;
+  number: number;
+  name: string;
+  kind: "flat_endmill" | "ball_endmill" | "drill";
+  diameter: number;
+  flutes: number;
+  inProject: boolean;
+  // The cutting data the card's preset choice applies (spec 8.4, D-62), built-in first.
+  presets: PresetChoice[];
+}
+
+// One preset the card can apply to its operation (spec 4.4, D-62).
+export interface PresetChoice {
+  // The preset's id; "" is the built-in Default preset (spec 4.3, D-62).
+  id: string;
+  name: string;
+  material: string;
+  surfaceSpeed: number;
+  chipLoad: number;
+}
+
+// A picked loop: the model-frame vertices as [x, y, bulge] (spec 4.5), and the model edges it uses.
+export interface LoopPick {
+  members: number[];
+  vertices: [number, number, number][];
+}
+
+// The picked geometry of an operation: loops for a milling strategy, points for a drill (spec 4.5).
+export interface Geometry {
+  outline: { vertices: [number, number, number][] } | null;
+  islands: { vertices: [number, number, number][] }[];
+  points: { x: number; y: number }[];
+}
+
+// The fields of one operation, the cutter they are linked to, the tools it may use, and its
+// stored picked geometry.
 export interface OperationFields {
   fields: FieldStatus[];
   cutter: CutterStatus;
+  tools: ToolChoice[];
+  toolId: string;
+  geometry: Geometry;
+}
+
+// One model edge for the viewport. `pickable` is true for a horizontal line or circular arc.
+export interface EdgeView {
+  id: number;
+  points: [number, number, number][];
+  pickable: boolean;
+  circle: { centre: [number, number, number]; radius: number } | null;
+}
+
+// The UI state kept between sessions (spec 8.5).
+export interface UiState {
+  card: { x: number; y: number } | null;
+  operationsView: "sequence" | "by-tool" | null;
 }
 
 export interface FieldStatus {
@@ -70,6 +143,8 @@ export interface FieldStatus {
   value: unknown;
   // The built-in value, after any machine profile or project default.
   default: unknown;
+  // The user default from the user library (library.db), or null when there is none.
+  user: unknown;
   allowed: string[];
   min: number | null;
   minExclusive: boolean;
@@ -82,6 +157,22 @@ export interface FieldStatus {
 export interface ParamChange {
   key: string;
   value: unknown | null;
+}
+
+// One operation edit from the card. Every part is optional; they commit as one undo step.
+export interface OperationEdit {
+  changes: ParamChange[];
+  toolId?: string;
+  geometry?: Geometry;
+  // The preset chosen on the card: its id, or "" for the Default preset. Absent leaves it as it is.
+  presetId?: string;
+}
+
+// The linked values a preset gives on a tool (spec 8.4, D-62), as the card stages them.
+export interface PresetValues {
+  spindleRpm: number;
+  feedXY: number;
+  feedZ: number;
 }
 
 export const session = reactive<{ summary: SessionSummary | null; toast: string }>({
@@ -107,6 +198,7 @@ export function dismissToast() {
 // While the operation card is open, project commands are locked (spec 8.4, D-43). Returns true
 // when the command must not run, and says why.
 function locked(): boolean {
+  const browser = useBrowserStore();
   if (browser.editingId === null) return false;
   notify(`Finish the operation card for ${browser.editingId} first (OK or Cancel).`);
   return true;
@@ -145,6 +237,11 @@ export const importStep = () => pickAndRun("import_step", "STEP file", ["step", 
 // Save writes to the project's file. A project with no file yet (an import) goes through Save As.
 export async function saveProject(): Promise<void> {
   if (!session.summary) return;
+  // A project with no model is not saved (D-68). Refuse before the file dialog opens.
+  if (!session.summary.hasModel) {
+    notify("Import a STEP file before saving: the project has no model yet.");
+    return;
+  }
   // A saved project with no unsaved edits has nothing to write.
   if (session.summary.path && !session.summary.dirty) return;
   if (session.summary.path) {
@@ -155,6 +252,10 @@ export async function saveProject(): Promise<void> {
 }
 
 export async function saveProjectAs(): Promise<void> {
+  if (session.summary && !session.summary.hasModel) {
+    notify("Import a STEP file before saving: the project has no model yet.");
+    return;
+  }
   let path: string | null;
   try {
     path = await save({
@@ -170,13 +271,49 @@ export async function saveProjectAs(): Promise<void> {
   await run("save_project_as", { path: withExt });
 }
 
+// Post (spec 4.6, D-59): the checks run in the backend first, then the program is written to a
+// file the user chooses. A refusal names the failed checks and writes nothing. The checks can
+// refresh stored results before a refusal, so the summary is read again.
+export async function postProgram(): Promise<void> {
+  if (!session.summary || locked()) return;
+  let program: string;
+  try {
+    const [text, summary] = await invoke<[string, SessionSummary]>("post_project");
+    program = text;
+    session.summary = summary;
+  } catch (err) {
+    notify(String(err));
+    await refreshSession();
+    return;
+  }
+  const name = (session.summary.path ?? "Untitled.tpc").split(/[\\/]/).pop() ?? "Untitled.tpc";
+  let path: string | null;
+  try {
+    path = await save({
+      defaultPath: `${name.replace(/\.tpc$/i, "")}.nc`,
+      filters: [{ name: "G-code", extensions: ["nc"] }],
+    });
+  } catch (err) {
+    notify(String(err));
+    return;
+  }
+  if (!path) return;
+  const withExt = path.toLowerCase().endsWith(".nc") ? path : `${path}.nc`;
+  try {
+    await invoke("write_program", { path: withExt, text: program });
+    notify(`Posted ${withExt}`);
+  } catch (err) {
+    notify(String(err));
+  }
+}
+
 // Close the open project. The backend refuses unsaved edits unless `discard` is set. Closing
 // returns no state, so the summary is cleared here.
 export async function closeProject(discard: boolean): Promise<void> {
   if (locked()) return;
   try {
-    await invoke("close_project", { discard });
-    session.summary = null;
+    // Close returns the empty project the app goes back to (D-68), not nothing.
+    session.summary = await invoke<SessionSummary>("close_project", { discard });
   } catch (err) {
     notify(String(err));
   }
@@ -189,11 +326,104 @@ export function operationFields(opId: string): Promise<OperationFields> {
 
 // Commits the staged edits of one operation as one undo step (spec 8.4, D-39). Returns the
 // refusal, which names the field, or null when the edit was applied.
-export async function editParameters(opId: string, changes: ParamChange[]): Promise<string | null> {
+// The linked values of a preset on a tool, from the backend's rule (the same as the stored values and
+// the resets). `presetId` of "" is the built-in Default preset.
+export const presetValues = (toolId: string, presetId: string) =>
+  invoke<PresetValues>("preset_values", { toolId, presetId });
+
+// Chooses the project's machine: the library profile is copied into the project (spec 7.2, D-65). One undo
+// step. Returns the refusal, or null.
+export async function setMachine(profileId: string): Promise<string | null> {
   try {
-    session.summary = await invoke<SessionSummary>("edit_parameters", { opId, changes });
+    session.summary = await invoke<SessionSummary>("set_machine", { profileId });
     return null;
   } catch (err) {
     return String(err);
   }
 }
+
+// Adds a setup (ribbon Setup, D-66). Returns the new setup's id, or null when it was refused.
+export async function addSetup(): Promise<string | null> {
+  if (locked()) return null;
+  try {
+    const [id, summary] = await invoke<[string, SessionSummary]>("add_setup");
+    session.summary = summary;
+    return id;
+  } catch (err) {
+    notify(String(err));
+    return null;
+  }
+}
+
+// Deletes a setup and every operation in it (D-67). One undo step. The last setup is refused.
+// Returns the refusal, or null.
+export async function deleteSetup(id: string): Promise<string | null> {
+  if (locked()) return "Finish the operation card first (OK or Cancel).";
+  try {
+    session.summary = await invoke<SessionSummary>("delete_setup", { id });
+    return null;
+  } catch (err) {
+    return String(err);
+  }
+}
+
+// Applies a Setup card (D-66). One undo step. Returns the refusal, or null.
+export async function editSetup(edit: SetupEdit): Promise<string | null> {
+  if (locked()) return "Finish the operation card first (OK or Cancel).";
+  try {
+    session.summary = await invoke<SessionSummary>("edit_setup", { edit });
+    return null;
+  } catch (err) {
+    return String(err);
+  }
+}
+
+export async function editOperation(opId: string, edit: OperationEdit): Promise<string | null> {
+  try {
+    session.summary = await invoke<SessionSummary>("edit_operation", { opId, edit });
+    return null;
+  } catch (err) {
+    return String(err);
+  }
+}
+
+// Adds an operation of one strategy at the end of the program, in the setup given (the active one,
+// D-66; the first when none is given) (spec 8.2). Returns the new id, or null when the add was refused
+// (the reason is shown as a toast).
+export async function addOperation(strategyId: string, setupId?: string): Promise<string | null> {
+  if (locked()) return null;
+  try {
+    const [id, summary] = await invoke<[string, SessionSummary]>("add_operation", {
+      strategyId,
+      setupId: setupId ?? null,
+    });
+    session.summary = summary;
+    return id;
+  } catch (err) {
+    notify(String(err));
+    return null;
+  }
+}
+
+// The model's edges for the viewport and for picking (spec 8.4). Nothing is changed.
+export const modelEdges = () => invoke<EdgeView[]>("get_model_edges");
+
+// The toolpath of one operation as the packed binary (decode with toolpathCodec.ts). It is
+// derived from the project; it rejects with the reason when the operation has no toolpath.
+export const operationToolpath = (opId: string) => invoke<ArrayBuffer>("get_operation_toolpath", { opId });
+
+// The closed loop through a picked edge. The reason is thrown when the edge does not close.
+export const pickLoop = (edgeId: number) => invoke<LoopPick>("pick_loop", { edgeId });
+
+// "Set as default" and "Restore factory default" for one field (spec 8.4, D-31). Neither is an
+// undoable project edit.
+export const restoreUserDefault = (strategyId: string, key: string) =>
+  invoke<void>("restore_user_default", { strategyId, key });
+// Several fields of one strategy in one write (spec 9.1). A null value removes that field's default.
+export const setUserDefaults = (strategyId: string, entries: [string, unknown][]) =>
+  invoke<void>("set_user_defaults", { strategyId, entries });
+
+// UI state between sessions (spec 8.5): the card position and the operations view.
+export const uiState = () => invoke<UiState>("ui_state");
+export const setCardPosition = (x: number, y: number) => invoke<void>("set_card_position", { x, y });
+export const setOperationsView = (view: "sequence" | "by-tool") => invoke<void>("set_operations_view", { view });

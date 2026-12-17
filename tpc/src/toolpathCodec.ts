@@ -1,26 +1,34 @@
-// Decodes the binary preview packed by tpc_core::preview::pack.
-// Layout (little-endian): u32 cutCount, u32 rapidCount,
-// then f32[6] per cut segment, then f32[6] per rapid segment (from xyz, to xyz).
+// Decodes the binary toolpath packed by tpc_core::preview::pack (get_operation_toolpath).
+// Layout (little-endian): u32 segment count, then f32[9] per segment in program order:
+// from x, y, z; to x, y, z; feed (mm/min); rapid flag (1 or 0); block index.
 
-export interface DecodedToolpaths {
-  cuts: Float32Array;
-  rapids: Float32Array;
-  cutCount: number;
-  rapidCount: number;
+export const SEG_STRIDE = 9;
+
+export interface Toolpath {
+  count: number;
+  // SEG_STRIDE floats per segment, as above.
+  data: Float32Array;
+  // Number of distinct planner blocks (G-code blocks) in the path.
+  blockCount: number;
 }
 
-export function decodeToolpaths(buffer: ArrayBuffer): DecodedToolpaths {
+export function decodeToolpath(buffer: ArrayBuffer): Toolpath {
   const view = new DataView(buffer);
-  const cutCount = view.getUint32(0, true);
-  const rapidCount = view.getUint32(4, true);
-  const cutBytes = cutCount * 6 * 4;
-  const rapidBytes = rapidCount * 6 * 4;
-  const expected = 8 + cutBytes + rapidBytes;
+  const count = view.getUint32(0, true);
+  const expected = 4 + count * SEG_STRIDE * 4;
   if (buffer.byteLength !== expected) {
     throw new Error(`toolpath buffer is ${buffer.byteLength} bytes, expected ${expected}`);
   }
-  // Copy into aligned arrays: slice() gives each typed array its own buffer at offset 0.
-  const cuts = new Float32Array(buffer.slice(8, 8 + cutBytes));
-  const rapids = new Float32Array(buffer.slice(8 + cutBytes, expected));
-  return { cuts, rapids, cutCount, rapidCount };
+  // Copy into an aligned array: slice() gives the typed array its own buffer at offset 0.
+  const data = new Float32Array(buffer.slice(4, expected));
+  let blockCount = 0;
+  let last = -1;
+  for (let i = 0; i < count; i++) {
+    const block = data[i * SEG_STRIDE + 8];
+    if (block !== last) {
+      blockCount++;
+      last = block;
+    }
+  }
+  return { count, data, blockCount };
 }

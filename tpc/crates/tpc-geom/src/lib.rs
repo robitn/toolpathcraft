@@ -4,6 +4,7 @@
 //! Tessellation output is for display only. It is never used for collision or
 //! gouge checks (spec Section 5.1).
 
+pub mod edges;
 pub mod offset;
 
 pub use cadrum::{DVec3, Solid};
@@ -307,21 +308,24 @@ pub struct CircleEdge {
 /// The circular edges of the solids. An edge is circular when every sampled point on it is
 /// the same distance from the centre found through three of its points.
 pub fn circle_edges(solids: &[Solid]) -> Vec<CircleEdge> {
-    let mut out = Vec::new();
-    for edge in solids.iter().flat_map(|s| s.iter_edge()) {
-        let pts = edge.approximation_segments(Tessellation::default());
-        if pts.len() < 4 {
-            continue;
-        }
-        let n = pts.len() - 1;
-        let Some((centre, radius)) = circumcircle(pts[0], pts[n / 3], pts[2 * n / 3]) else {
-            continue;
-        };
-        if pts.iter().all(|p| ((*p - centre).length() - radius).abs() < 1e-4) {
-            out.push(CircleEdge { centre, radius });
-        }
+    solids
+        .iter()
+        .flat_map(|s| s.iter_edge())
+        .filter_map(|edge| circle_of(&edge.approximation_segments(Tessellation::default())))
+        .collect()
+}
+
+/// The circle that the sampled points of one edge lie on, or `None` when they do not all lie on
+/// one circle (a line, or a curve that is not circular).
+pub(crate) fn circle_of(pts: &[DVec3]) -> Option<CircleEdge> {
+    if pts.len() < 4 {
+        return None;
     }
-    out
+    let n = pts.len() - 1;
+    let (centre, radius) = circumcircle(pts[0], pts[n / 3], pts[2 * n / 3])?;
+    pts.iter()
+        .all(|p| ((*p - centre).length() - radius).abs() < 1e-4)
+        .then_some(CircleEdge { centre, radius })
 }
 
 /// Centre and radius of the circle through three points, or `None` if they are collinear.

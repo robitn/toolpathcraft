@@ -5,7 +5,7 @@
 // are not wired yet. Edit opens the operation card (M1b step 4).
 import { computed, ref } from "vue";
 import type { OperationStatus } from "../session";
-import { browser, isVisible, openEditor, selectOperation, toggleVisible } from "../browser";
+import { useBrowserStore } from "../browser";
 import iPocket from "../assets/ribbon-icons/14-pocket-placeholder.svg";
 import iContour from "../assets/ribbon-icons/13-contour-placeholder.svg";
 import iDrill from "../assets/ribbon-icons/03-drill-operations.svg";
@@ -16,6 +16,8 @@ import eyeOn from "../assets/icons/eye-on.svg";
 import eyeOff from "../assets/icons/eye-off.svg";
 import more from "../assets/icons/more.svg";
 import chev from "../assets/icons/chev.svg";
+
+const browser = useBrowserStore();
 
 const props = defineProps<{
   op: OperationStatus;
@@ -32,7 +34,7 @@ const expanded = ref(false);
 const menu = ref<{ x: number; y: number } | null>(null);
 
 const selected = computed(() => browser.selectedId === props.op.id);
-const shown = computed(() => isVisible(props.op.id));
+const shown = computed(() => browser.isVisible(props.op.id));
 const kindIcon = computed(() => {
   if (props.op.strategy.startsWith("pocket")) return iPocket;
   if (props.op.strategy.startsWith("drill")) return iDrill;
@@ -54,7 +56,7 @@ function onKey(e: KeyboardEvent) {
 }
 function openMenu(e: MouseEvent) {
   const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-  selectOperation(props.op.id);
+  browser.selectOperation(props.op.id);
   menu.value = { x: Math.min(r.left, window.innerWidth - 180), y: Math.min(r.bottom + 2, window.innerHeight - 260) };
   setTimeout(() => {
     window.addEventListener("click", closeMenu);
@@ -68,8 +70,8 @@ function openMenu(e: MouseEvent) {
     <div
       class="brow"
       :title="`${op.id} ${op.name}`"
-      @click="selectOperation(op.id)"
-      @dblclick="openEditor(op.id)"
+      @click="browser.selectOperation(op.id)"
+      @dblclick="browser.openEditor(op.id)"
     >
       <button
         class="ibtn chev"
@@ -90,7 +92,7 @@ function openMenu(e: MouseEvent) {
         class="ibtn"
         :title="shown ? 'Hide this toolpath' : 'Show this toolpath'"
         :aria-pressed="shown"
-        @click.stop="toggleVisible(op.id)"
+        @click.stop="browser.toggleVisible(op.id)"
       >
         <img :src="shown ? eyeOn : eyeOff" alt="" width="16" height="16" />
       </button>
@@ -109,10 +111,10 @@ function openMenu(e: MouseEvent) {
 
     <Teleport to="body">
       <div v-if="menu" class="ctx" role="menu" :style="{ left: menu.x + 'px', top: menu.y + 'px' }" @click.stop>
-        <button role="menuitem" @click="closeMenu(); openEditor(op.id)">Edit…</button>
+        <button role="menuitem" @click="closeMenu(); browser.openEditor(op.id)">Edit…</button>
         <button role="menuitem" disabled title="Rename is an undoable command; not wired yet">Rename</button>
         <button role="menuitem" disabled title="Duplicate is an undoable command; not wired yet">Duplicate</button>
-        <button role="menuitem" @click="closeMenu(); toggleVisible(op.id)">{{ shown ? "Hide" : "Show" }} toolpath</button>
+        <button role="menuitem" @click="closeMenu(); browser.toggleVisible(op.id)">{{ shown ? "Hide" : "Show" }} toolpath</button>
         <hr />
         <button role="menuitem" disabled title="Reorder is an undoable command; not wired yet">Move up</button>
         <button role="menuitem" disabled title="Reorder is an undoable command; not wired yet">Move down</button>

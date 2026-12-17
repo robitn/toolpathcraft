@@ -11,3 +11,5 @@ dirs = "7"
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2", "time"] }
 # MIT OR Apache-2.0; MIT is elected (CLAUDE.md licence rules). Already in the app tree.
 sha2 = "0.11.3"
+# MIT (crates.io, checked 2026-12-16). Bundled SQLite source is public domain. The user library (spec 9.1).
+rusqlite = { version = "0.44", features = ["bundled"] }

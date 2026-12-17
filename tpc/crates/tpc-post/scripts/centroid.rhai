@@ -4,6 +4,8 @@
 // formats the words. A unit value () means "do not write this axis or word".
 //
 // Checked against the local CNC12 mill manual (GandMcodes):
+//   G54 to G59 select the work offset (GandMcodes: E1 to E6 are equivalent); the setup's
+//     number is written after the header, before the first Z move.
 //   T<n> M6 with the T word before M6; G43 H<n> after it.
 //   G81 / G83 with R, Q, F; G98 for initial-point return; G80 cancels.
 //   I/J are incremental from the start point. R-format arcs are not written.
@@ -20,8 +22,12 @@ fn feed_word(f) {
     if f == () { "" } else { " F" + fmt_feed(f) }
 }
 
-fn program_start(clearance) {
-    "G21 G90 G17 G94\nG0 Z" + fmt3(clearance)
+fn program_start(clearance, n) {
+    "G21 G90 G17 G94\n" + work_offset(n) + "\nG0 Z" + fmt3(clearance)
+}
+
+fn work_offset(n) {
+    "G" + fmt_int(53 + n)
 }
 
 fn program_end() {

@@ -70,8 +70,13 @@ pub struct ClPoint {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
-    /// Start of program. Clearance Z is the first safe height.
-    ProgramStart { clearance_z: f64 },
+    /// Start of program. The first setup's work offset (`work_offset`, 1 is G54) is selected before
+    /// the first Z move, which goes to clearance Z in that frame. `origin` is that setup's origin in
+    /// the model frame, so a viewer can draw the points where the model is.
+    ProgramStart { clearance_z: f64, work_offset: u32, origin: [f64; 3] },
+    /// Select work coordinate system `number` (1 is G54, 6 is G59; spec 5.3, D-66). Points after
+    /// it are in that setup's WCS. The planner retracts to clearance first. `origin` as above.
+    WorkOffset { number: u32, origin: [f64; 3] },
     Point(ClPoint),
     /// G80: cancel the active canned cycle.
     CycleOff,
@@ -83,4 +88,24 @@ pub enum Event {
     CoolantOn,
     CoolantOff,
     ProgramEnd,
+}
+
+/// Move a motion's positions by `d`: the arc centre, and the canned-cycle XY and heights. The
+/// planner uses `-origin` to go from model to WCS, and a viewer uses `+origin` to come back.
+pub fn shift_motion(m: &Motion, d: [f64; 3]) -> Motion {
+    match m {
+        Motion::Rapid | Motion::Linear => m.clone(),
+        Motion::Arc { plane, cw, center, radius } => Motion::Arc {
+            plane: *plane,
+            cw: *cw,
+            center: [center[0] + d[0], center[1] + d[1], center[2] + d[2]],
+            radius: *radius,
+        },
+        Motion::Cycle(c) => Motion::Cycle(CannedCycle {
+            xy: [c.xy[0] + d[0], c.xy[1] + d[1]],
+            r_plane: c.r_plane + d[2],
+            z_bottom: c.z_bottom + d[2],
+            ..c.clone()
+        }),
+    }
 }

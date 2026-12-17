@@ -5,8 +5,13 @@
 //! when the project is closed.
 
 use crate::container::{sha256_hex, STEP_ENTRY};
-use crate::project::{settings_for, Document, Geometry, Loop, ModelCheck, Operation, Project, Source};
+use crate::import::fill_from_step;
+use crate::profile::MachineProfile;
+use crate::project::{
+    settings_for, wcs_number, Document, Geometry, Loop, MachineSnapshot, ModelCheck, Operation, Project, Setup, Source,
+};
 use crate::strategy::{self, Params};
+use crate::tool::Tool;
 use crate::update::{check_model_update, check_operation_model, read_solids};
 use serde_json::Value;
 
@@ -160,24 +165,99 @@ impl Command for SetParameter {
     }
 }
 
-/// Edit several parameters of one operation as one undo step (spec 8.4, D-39). A `None` value
-/// resets that field to its resolved default (project defaults, then built-in). Every change
-/// is checked before anything is written, so a refused change writes nothing. The edit is kept
-/// when the model check fails, as with `SetParameter` (D-57, D-58).
-#[derive(Debug)]
-pub struct EditParameters {
-    op_id: String,
-    changes: Vec<(String, Option<Value>)>,
-    old: Option<(Params, Option<ModelCheck>)>,
+/// What one operation edit changes. Each part is optional; at least one must be given.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct OpEdit {
+    /// Parameter changes. A `None` value resets that field to its resolved default.
+    pub changes: Vec<(String, Option<Value>)>,
+    /// The tool the operation uses: an id in the project's tool copies (spec 8.4).
+    pub tool_id: Option<String>,
+    /// A library tool to copy into the project first, when `tool_id` names it (spec 4.5). It is
+    /// copied only when the project has no tool with that id.
+    pub tool_copy: Option<Tool>,
+    /// Replacement picked geometry (spec 4.5). It must suit the strategy.
+    pub geometry: Option<Geometry>,
+    /// The preset chosen on the card (spec 4.3, D-62): the id of one of the tool's presets. `""` is the
+    /// Default preset (the built-in data), stored as its own choice. `None` leaves the choice as it is.
+    pub preset: Option<String>,
 }
 
-impl EditParameters {
-    pub fn new(op_id: &str, changes: Vec<(String, Option<Value>)>) -> Self {
-        Self { op_id: op_id.into(), changes, old: None }
+/// Edit an operation as one undo step (spec 8.4, D-39): parameters, tool and picked geometry
+/// together. `user` is the user layer for the operation's strategy (the user library, `library.db`, spec
+/// 4.4), used when a field is reset. Every change is checked before anything is written, so a
+/// refused edit writes nothing. The edit is kept when the model check fails, as with
+/// `SetParameter` (D-57, D-58).
+#[derive(Debug)]
+pub struct EditOperation {
+    op_id: String,
+    edit: OpEdit,
+    user: Option<Params>,
+    old: Option<(Operation, Vec<Tool>)>,
+}
+
+impl EditOperation {
+    pub fn new(op_id: &str, edit: OpEdit, user: Option<Params>) -> Self {
+        Self { op_id: op_id.into(), edit, user, old: None }
+    }
+
+    /// The operation as the edit leaves it. Tool copies go into the project first, so the tool and
+    /// its presets resolve. Parameter resets then use the tool and the preset the edit leaves, so a
+    /// reset returns to the preset's value (spec 4.3). The caller restores the tools on error.
+    fn next_operation(&self, p: &mut Project, before: &Operation, step: &[u8]) -> Result<Operation, String> {
+        let e = &self.edit;
+        let mut next = before.clone();
+        if let Some(copy) = &e.tool_copy {
+            if !p.tools.iter().any(|t| t.id == copy.id) {
+                p.tools.push(copy.clone());
+            }
+        }
+        if let Some(tool_id) = &e.tool_id {
+            next.tool_id = tool_id.clone();
+        }
+        let tool_changed = next.tool_id != before.tool_id;
+        match &e.preset {
+            Some(id) => {
+                if !id.is_empty() && !tool_has_preset(p, &next.tool_id, id) {
+                    return Err(format!("operation '{}': preset '{id}' is not a preset of tool '{}'", self.op_id, next.tool_id));
+                }
+                next.preset_id = Some(id.clone());
+            }
+            // A preset belongs to its tool, so a tool change drops a preset the new tool does not have.
+            // The Default preset belongs to no tool, so it stays.
+            None if tool_changed
+                && next.preset_id.as_deref().is_some_and(|id| !id.is_empty() && !tool_has_preset(p, &next.tool_id, id)) =>
+            {
+                next.preset_id = None;
+            }
+            None => {}
+        }
+        for (key, value) in &e.changes {
+            let (_, d, _) = p.field_context(&next, key)?;
+            let v = match value {
+                Some(v) => v.clone(),
+                None => p
+                    .resolved_default_with(&next, key, self.user.as_ref())?
+                    .ok_or_else(|| format!("'{key}' has no default to reset to"))?,
+            };
+            strategy::check_value(d, &v).map_err(|err| format!("'{key}': {err}"))?;
+            strategy::set_path(&mut next.strategy.parameters, key, v)?;
+        }
+        if let Some(g) = &e.geometry {
+            check_geometry_kind(&next, g)?;
+            next.geometry = g.clone();
+        }
+        let check = check_operation(p, &next).and_then(|()| stored_check_for(p, &next, step))?;
+        next.model_check = check;
+        Ok(next)
     }
 }
 
-impl Command for EditParameters {
+/// Whether a tool in the project holds a preset with this id.
+fn tool_has_preset(p: &Project, tool_id: &str, preset_id: &str) -> bool {
+    p.tools.iter().any(|t| t.id == tool_id && t.presets.iter().any(|x| x.id == preset_id))
+}
+
+impl Command for EditOperation {
     fn label(&self) -> String {
         format!("Edit {}", self.op_id)
     }
@@ -185,44 +265,30 @@ impl Command for EditParameters {
     fn apply(&mut self, doc: &mut Document) -> Result<(), String> {
         let p = &mut doc.project;
         let i = op_index(p, &self.op_id)?;
-        if self.changes.is_empty() {
-            return Err(format!("operation '{}': no parameters to edit", self.op_id));
+        let e = &self.edit;
+        if e.changes.is_empty() && e.tool_id.is_none() && e.geometry.is_none() && e.tool_copy.is_none() && e.preset.is_none() {
+            return Err(format!("operation '{}': nothing to edit", self.op_id));
         }
-        let op = p.operations[i].clone();
-        let mut next = op.strategy.parameters.clone();
-        for (key, value) in &self.changes {
-            let (_, d, _) = p.field_context(&op, key)?;
-            let v = match value {
-                Some(v) => v.clone(),
-                None => p
-                    .resolved_default(&op, key)?
-                    .ok_or_else(|| format!("'{key}' has no default to reset to"))?,
-            };
-            strategy::check_value(d, &v).map_err(|e| format!("'{key}': {e}"))?;
-            strategy::set_path(&mut next, key, v)?;
-        }
-        let before_check = op.model_check.clone();
-        p.operations[i].strategy.parameters = next;
-        let outcome = check_operation(p, &p.operations[i])
-            .and_then(|()| stored_check_for(p, &p.operations[i], &doc.step));
-        match outcome {
-            Err(e) => {
-                p.operations[i].strategy.parameters = op.strategy.parameters;
-                Err(e)
+        let before = p.operations[i].clone();
+        let tools_before = p.tools.clone();
+        let next = match self.next_operation(p, &before, &doc.step) {
+            Ok(next) => next,
+            Err(err) => {
+                doc.project.tools = tools_before;
+                return Err(err);
             }
-            Ok(check) => {
-                self.old = Some((op.strategy.parameters, before_check));
-                p.operations[i].model_check = check;
-                Ok(())
-            }
-        }
+        };
+        let p = &mut doc.project;
+        self.old = Some((before, tools_before));
+        p.operations[i] = next;
+        Ok(())
     }
 
     fn revert(&mut self, doc: &mut Document) {
         let p = &mut doc.project;
-        if let (Ok(i), Some((old, check))) = (op_index(p, &self.op_id), self.old.take()) {
-            p.operations[i].strategy.parameters = old;
-            p.operations[i].model_check = check;
+        if let (Ok(i), Some((old, tools))) = (op_index(p, &self.op_id), self.old.take()) {
+            p.operations[i] = old;
+            p.tools = tools;
         }
     }
 }
@@ -267,6 +333,239 @@ impl Command for ChangeTool {
     }
 }
 
+/// Choose the machine: the library profile is copied into the project as its snapshot (spec 7.2, D-22,
+/// D-65). The limits the project then holds are the ones the card and Post check. Undo restores the
+/// snapshot the project had.
+#[derive(Debug)]
+pub struct SetMachine {
+    profile_id: String,
+    profile: MachineProfile,
+    old: Option<MachineSnapshot>,
+}
+
+impl SetMachine {
+    pub fn new(profile_id: &str, profile: MachineProfile) -> Self {
+        Self { profile_id: profile_id.into(), profile, old: None }
+    }
+}
+
+impl Command for SetMachine {
+    fn label(&self) -> String {
+        "Set machine".into()
+    }
+
+    fn apply(&mut self, doc: &mut Document) -> Result<(), String> {
+        self.old = Some(doc.project.machine.clone());
+        doc.project.snapshot_machine(&self.profile_id, &self.profile);
+        Ok(())
+    }
+
+    fn revert(&mut self, doc: &mut Document) {
+        if let Some(old) = self.old.take() {
+            doc.project.machine = old;
+        }
+    }
+}
+
+/// Check a setup before it is added or replaced (spec 5.3, D-66): a name, a free id, a WCS slot
+/// G54 to G59 that no other setup uses, a finite origin, and a stock box with extent on every axis.
+/// `replacing` is the index of the setup being replaced, which is not a clash with itself.
+fn check_setup(p: &Project, s: &Setup, replacing: Option<usize>) -> Result<(), String> {
+    if s.id.trim().is_empty() {
+        return Err("a setup needs an id".into());
+    }
+    if s.name.trim().is_empty() {
+        return Err(format!("setup '{}' needs a name", s.id));
+    }
+    let others = || p.setups.iter().enumerate().filter(|(i, _)| Some(*i) != replacing).map(|(_, o)| o);
+    if let Some(o) = others().find(|o| o.id == s.id) {
+        return Err(format!("setup id '{}' is already in use by '{}'", s.id, o.name));
+    }
+    wcs_number(&s.wcs_slot).map_err(|e| format!("setup '{}': {e}", s.id))?;
+    if let Some(o) = others().find(|o| o.wcs_slot == s.wcs_slot) {
+        return Err(format!("setup '{}': {} is already used by setup '{}'", s.id, s.wcs_slot, o.id));
+    }
+    if s.wcs.origin.iter().any(|v| !v.is_finite()) {
+        return Err(format!("setup '{}': the origin must be a finite number", s.id));
+    }
+    // A zero box is allowed: an empty project has no model yet (D-68). Post refuses it (planner).
+    let (mn, mx) = (s.stock_box.min, s.stock_box.max);
+    if mx.iter().zip(mn.iter()).any(|(hi, lo)| hi < lo) {
+        return Err(format!("setup '{}': the stock box max is below its min", s.id));
+    }
+    Ok(())
+}
+
+/// Add a setup to the end of the project (spec 5.3, D-66). Undo removes it.
+#[derive(Debug)]
+pub struct AddSetup {
+    setup: Setup,
+}
+
+impl AddSetup {
+    pub fn new(setup: Setup) -> Self {
+        Self { setup }
+    }
+}
+
+impl Command for AddSetup {
+    fn label(&self) -> String {
+        "Add setup".into()
+    }
+
+    fn apply(&mut self, doc: &mut Document) -> Result<(), String> {
+        check_setup(&doc.project, &self.setup, None)?;
+        doc.project.setups.push(self.setup.clone());
+        Ok(())
+    }
+
+    fn revert(&mut self, doc: &mut Document) {
+        doc.project.setups.retain(|s| s.id != self.setup.id);
+    }
+}
+
+/// Replace a setup's name, WCS slot, origin, and stock box (spec 5.3, D-66). The caller builds the
+/// new setup from the old one, so the keys the app does not know are kept. Undo restores the old one.
+#[derive(Debug)]
+pub struct EditSetup {
+    setup: Setup,
+    before: Option<Setup>,
+}
+
+impl EditSetup {
+    pub fn new(setup: Setup) -> Self {
+        Self { setup, before: None }
+    }
+}
+
+impl Command for EditSetup {
+    fn label(&self) -> String {
+        "Edit setup".into()
+    }
+
+    fn apply(&mut self, doc: &mut Document) -> Result<(), String> {
+        let i = doc
+            .project
+            .setups
+            .iter()
+            .position(|s| s.id == self.setup.id)
+            .ok_or_else(|| format!("setup '{}' is not in the project", self.setup.id))?;
+        check_setup(&doc.project, &self.setup, Some(i))?;
+        self.before = Some(doc.project.setups[i].clone());
+        doc.project.setups[i] = self.setup.clone();
+        Ok(())
+    }
+
+    fn revert(&mut self, doc: &mut Document) {
+        if let Some(old) = self.before.take() {
+            if let Some(s) = doc.project.setups.iter_mut().find(|s| s.id == old.id) {
+                *s = old;
+            }
+        }
+    }
+}
+
+/// What a setup deletion took out, so undo can put it back where it was.
+#[derive(Debug)]
+struct RemovedSetup {
+    setup_index: usize,
+    setup: Setup,
+    /// The operations of the setup, with their positions in program order, in ascending order.
+    ops: Vec<(usize, Operation)>,
+}
+
+/// Delete a setup and every operation in it (spec 5.3, D-67). One undo step: undo puts the setup and
+/// its operations back at their old positions. The last setup can be deleted too (D-68): a project
+/// may have no setups.
+#[derive(Debug)]
+pub struct DeleteSetup {
+    id: String,
+    removed: Option<RemovedSetup>,
+}
+
+impl DeleteSetup {
+    pub fn new(id: &str) -> Self {
+        Self { id: id.into(), removed: None }
+    }
+}
+
+impl Command for DeleteSetup {
+    fn label(&self) -> String {
+        "Delete setup".into()
+    }
+
+    fn apply(&mut self, doc: &mut Document) -> Result<(), String> {
+        let p = &mut doc.project;
+        let setup_index = p
+            .setups
+            .iter()
+            .position(|s| s.id == self.id)
+            .ok_or_else(|| format!("setup '{}' is not in the project", self.id))?;
+        let ops: Vec<(usize, Operation)> = p
+            .operations
+            .iter()
+            .enumerate()
+            .filter(|(_, o)| o.setup_id == self.id)
+            .map(|(i, o)| (i, o.clone()))
+            .collect();
+        // Remove from the back, so the positions still to remove stay valid.
+        for (i, _) in ops.iter().rev() {
+            p.operations.remove(*i);
+        }
+        let setup = p.setups.remove(setup_index);
+        self.removed = Some(RemovedSetup { setup_index, setup, ops });
+        Ok(())
+    }
+
+    fn revert(&mut self, doc: &mut Document) {
+        let Some(r) = self.removed.take() else {
+            return;
+        };
+        let p = &mut doc.project;
+        p.setups.insert(r.setup_index.min(p.setups.len()), r.setup);
+        // Ascending original positions: each insert lands where the operation was.
+        for (i, op) in r.ops {
+            p.operations.insert(i.min(p.operations.len()), op);
+        }
+    }
+}
+
+/// Import a STEP file into a project that has no model yet (D-68). The model, its source, and the
+/// empty stock boxes are filled in one undo step. Undo restores the project as it was. A project
+/// that has a model is replaced by the import instead (the import command, not this one).
+#[derive(Debug)]
+pub struct ImportStep {
+    step: Vec<u8>,
+    original_name: String,
+    old: Option<Document>,
+}
+
+impl ImportStep {
+    pub fn new(step: Vec<u8>, original_name: &str) -> Self {
+        Self { step, original_name: original_name.into(), old: None }
+    }
+}
+
+impl Command for ImportStep {
+    fn label(&self) -> String {
+        "Import STEP".into()
+    }
+
+    fn apply(&mut self, doc: &mut Document) -> Result<(), String> {
+        // `fill_from_step` changes nothing when it fails, so the saved copy is only kept on success.
+        let before = doc.clone();
+        fill_from_step(doc, &self.step, &self.original_name)?;
+        self.old = Some(before);
+        Ok(())
+    }
+
+    fn revert(&mut self, doc: &mut Document) {
+        if let Some(old) = self.old.take() {
+            *doc = old;
+        }
+    }
+}
+
 /// Rename an operation. The name must not be blank.
 #[derive(Debug)]
 pub struct RenameOperation {
@@ -304,16 +603,23 @@ impl Command for RenameOperation {
     }
 }
 
-/// Insert a new operation at a position in program order. Its id must be free.
+/// Insert a new operation at a position in program order. Its id must be free. A library tool
+/// the project does not hold yet is copied in by the same step (`with_tool`), and undo removes it.
 #[derive(Debug)]
 pub struct InsertOperation {
     index: usize,
     op: Operation,
+    tool: Option<Tool>,
+    saved_tools: Option<Vec<Tool>>,
 }
 
 impl InsertOperation {
     pub fn new(index: usize, op: Operation) -> Self {
-        Self { index, op }
+        Self { index, op, tool: None, saved_tools: None }
+    }
+
+    pub fn with_tool(index: usize, op: Operation, tool: Tool) -> Self {
+        Self { index, op, tool: Some(tool), saved_tools: None }
     }
 }
 
@@ -330,10 +636,25 @@ impl Command for InsertOperation {
         if self.index > p.operations.len() {
             return Err(format!("insert index {} is past the end", self.index));
         }
-        check_operation(p, &self.op)?;
+        let tools_before = p.tools.clone();
+        if let Some(t) = &self.tool {
+            if !p.tools.iter().any(|x| x.id == t.id) {
+                p.tools.push(t.clone());
+            }
+        }
+        let checked = check_operation(p, &self.op).and_then(|()| stored_check_for(p, &self.op, &doc.step));
+        let check = match checked {
+            Ok(check) => check,
+            Err(err) => {
+                doc.project.tools = tools_before;
+                return Err(err);
+            }
+        };
+        let p = &mut doc.project;
         let mut op = self.op.clone();
-        op.model_check = stored_check_for(p, &op, &doc.step)?;
+        op.model_check = check;
         p.operations.insert(self.index, op);
+        self.saved_tools = Some(tools_before);
         Ok(())
     }
 
@@ -341,6 +662,9 @@ impl Command for InsertOperation {
         let p = &mut doc.project;
         if let Ok(i) = op_index(p, &self.op.id) {
             p.operations.remove(i);
+        }
+        if let Some(tools) = self.saved_tools.take() {
+            p.tools = tools;
         }
     }
 }
@@ -685,13 +1009,18 @@ mod tests {
         assert_eq!(st.undo_label(), None);
     }
 
+    /// A parameter-only edit of OP01, as the card sends it.
+    fn edit_changes(changes: Vec<(String, Option<Value>)>) -> EditOperation {
+        EditOperation::new("OP01", OpEdit { changes, ..Default::default() }, None)
+    }
+
     #[test]
-    fn edit_parameters_is_one_undo_step_and_undo_restores_exactly() {
+    fn edit_is_one_undo_step_and_undo_restores_exactly() {
         let mut p = f1();
         let before = bytes(&p);
         let mut st = CommandStack::new();
         let changes = vec![("feedXY".to_string(), Some(json!(900.0))), ("stepover".to_string(), Some(json!(2.0)))];
-        st.execute(&mut p, Box::new(EditParameters::new("OP01", changes))).unwrap();
+        st.execute(&mut p, Box::new(edit_changes(changes))).unwrap();
         assert_eq!(p.project.operations[0].strategy.parameters["feedXY"], 900.0);
         assert_eq!(p.project.operations[0].strategy.parameters["stepover"], 2.0);
         assert_eq!(st.undo_label(), Some("Edit OP01".to_string()));
@@ -700,24 +1029,24 @@ mod tests {
     }
 
     #[test]
-    fn edit_parameters_refuses_a_bad_value_and_writes_nothing() {
+    fn edit_refuses_a_bad_value_and_writes_nothing() {
         let mut p = f1();
         let before = bytes(&p);
         let mut st = CommandStack::new();
         let changes = vec![("stepover".to_string(), Some(json!(2.0))), ("feedXY".to_string(), Some(json!("fast")))];
-        let err = st.execute(&mut p, Box::new(EditParameters::new("OP01", changes))).unwrap_err();
+        let err = st.execute(&mut p, Box::new(edit_changes(changes))).unwrap_err();
         assert!(err.contains("feedXY"), "the failing field is named: {err}");
         assert_eq!(bytes(&p), before, "the valid change in the same batch is not written either");
         assert_eq!(st.undo_label(), None);
     }
 
     #[test]
-    fn edit_parameters_refuses_an_empty_batch_and_an_undeclared_key() {
+    fn edit_refuses_an_empty_batch_and_an_undeclared_key() {
         let mut p = f1();
         let mut st = CommandStack::new();
-        assert!(st.execute(&mut p, Box::new(EditParameters::new("OP01", vec![]))).is_err());
+        assert!(st.execute(&mut p, Box::new(edit_changes(vec![]))).is_err());
         let changes = vec![("noSuchKey".to_string(), Some(json!(1)))];
-        assert!(st.execute(&mut p, Box::new(EditParameters::new("OP01", changes))).is_err());
+        assert!(st.execute(&mut p, Box::new(edit_changes(changes))).is_err());
         assert_eq!(st.undo_label(), None);
     }
 
@@ -726,10 +1055,59 @@ mod tests {
         let mut p = f1();
         let default = p.project.resolved_default(&p.project.operations[0], "stepover").unwrap().unwrap();
         let mut st = CommandStack::new();
-        st.execute(&mut p, Box::new(EditParameters::new("OP01", vec![("stepover".into(), Some(json!(2.0)))]))).unwrap();
-        st.execute(&mut p, Box::new(EditParameters::new("OP01", vec![("stepover".into(), None)]))).unwrap();
+        st.execute(&mut p, Box::new(edit_changes(vec![("stepover".into(), Some(json!(2.0)))]))).unwrap();
+        st.execute(&mut p, Box::new(edit_changes(vec![("stepover".into(), None)]))).unwrap();
         assert_eq!(p.project.operations[0].strategy.parameters["stepover"], default);
         assert_eq!(st.undo_label(), Some("Edit OP01".to_string()));
+    }
+
+    #[test]
+    fn tool_and_geometry_change_in_one_edit_is_one_undo_step() {
+        let mut p = f1();
+        let before = bytes(&p);
+        // OP02 is the F1 contour. A library tool the project does not hold yet is copied in by the
+        // same edit, and the new outline is picked on the model.
+        let op = p.project.operations[1].clone();
+        let mut copy = p.project.tools.iter().find(|t| t.id == op.tool_id).unwrap().clone();
+        copy.id = "t-spare".into();
+        copy.number = 99;
+        let other = copy.id.clone();
+        let mut st = CommandStack::new();
+        let edit = OpEdit {
+            tool_id: Some(other.clone()),
+            tool_copy: Some(copy),
+            geometry: Some(rim_outline()),
+            ..Default::default()
+        };
+        st.execute(&mut p, Box::new(EditOperation::new("OP02", edit, None))).unwrap();
+        assert_eq!(p.project.operations[1].tool_id, other);
+        assert!(p.project.tools.iter().any(|t| t.id == other), "the copied tool is in the project");
+        assert_eq!(st.undo_label(), Some("Edit OP02".to_string()));
+        assert_eq!(st.undo(&mut p).as_deref(), Some("Edit OP02"));
+        assert_eq!(bytes(&p), before, "one undo restores the tool, the copied tool and the geometry together");
+    }
+
+    #[test]
+    fn an_edit_with_nothing_in_it_is_refused() {
+        let mut p = f1();
+        let mut st = CommandStack::new();
+        let nothing = OpEdit::default();
+        assert!(st.execute(&mut p, Box::new(EditOperation::new("OP01", nothing, None))).is_err());
+        assert_eq!(st.undo_label(), None);
+    }
+
+    #[test]
+    fn a_reset_takes_the_user_layer_before_the_built_in_value() {
+        let p = f1();
+        let op = &p.project.operations[0];
+        let user = json!({ "stepover": 1.25 }).as_object().unwrap().clone();
+        let with_user = p.project.resolved_default_with(op, "stepover", Some(&user)).unwrap();
+        // The project defaults are checked first. The F1 project sets none for stepover, so the
+        // user layer is the value a reset takes.
+        if p.project.defaults_for(&op.strategy.id).unwrap().and_then(|d| d.get("stepover")).is_none() {
+            assert_eq!(with_user, Some(json!(1.25)));
+        }
+        assert_ne!(p.project.resolved_default(op, "stepover").unwrap(), Some(json!(1.25)));
     }
 
     #[test]
@@ -738,7 +1116,7 @@ mod tests {
         let before = bytes(&p);
         let mut st = CommandStack::new();
         let reset = vec![("noSuchKey".to_string(), None)];
-        assert!(st.execute(&mut p, Box::new(EditParameters::new("OP01", reset))).is_err());
+        assert!(st.execute(&mut p, Box::new(edit_changes(reset))).is_err());
         assert_eq!(bytes(&p), before);
     }
 
@@ -814,6 +1192,218 @@ mod tests {
         st.undo(&mut p);
         assert_eq!(bytes(&p), original);
         assert!(st.execute(&mut p, Box::new(RenameOperation::new("OP01", "  "))).is_err());
+    }
+
+    /// F1 with one preset on OP01's tool: 100 m/min and 0.08 mm per tooth, which on the 6 mm, two-flute
+    /// cutter gives 5305 rpm, 849 mm/min and 283 mm/min Feed Z.
+    fn f1_with_a_preset() -> Document {
+        use crate::tool::Preset;
+        let mut d = f1();
+        let tool_id = d.project.operations[0].tool_id.clone();
+        let tool = d.project.tools.iter_mut().find(|t| t.id == tool_id).unwrap();
+        tool.presets.push(Preset {
+            id: "alu".into(),
+            name: "Aluminium".into(),
+            material: "6061".into(),
+            surface_speed: 100.0,
+            chip_load: 0.08,
+            extra: Default::default(),
+        });
+        d
+    }
+
+    fn preset_edit(id: &str) -> OpEdit {
+        OpEdit { preset: Some(id.into()), ..Default::default() }
+    }
+
+    fn set_speed(rpm: Option<f64>) -> OpEdit {
+        OpEdit { changes: vec![("spindleRpm".into(), rpm.map(|v| json!(v)))], ..Default::default() }
+    }
+
+    #[test]
+    fn a_chosen_preset_is_stored_and_a_reset_of_the_speed_returns_to_it() {
+        let mut p = f1_with_a_preset();
+        // A project default for the speed: a preset overrides it, and the Default preset does not use it.
+        p.project.defaults.insert("pocket.contour_parallel".into(), json!({ "spindleRpm": 8000 }));
+        let mut st = CommandStack::new();
+        let chosen = OpEdit {
+            preset: Some("alu".into()),
+            changes: vec![
+                ("spindleRpm".into(), Some(json!(5305.0))),
+                ("feedXY".into(), Some(json!(849.0))),
+                ("feedZ".into(), Some(json!(283.0))),
+            ],
+            ..Default::default()
+        };
+        st.execute(&mut p, Box::new(EditOperation::new("OP01", chosen, None))).unwrap();
+        assert_eq!(p.project.operations[0].preset_id.as_deref(), Some("alu"));
+        // The stored speed is typed over, then reset: the reset goes to the preset's speed, not the built-in one.
+        st.execute(&mut p, Box::new(EditOperation::new("OP01", set_speed(Some(9000.0)), None))).unwrap();
+        st.execute(&mut p, Box::new(EditOperation::new("OP01", set_speed(None), None))).unwrap();
+        assert_eq!(p.project.operations[0].strategy.parameters["spindleRpm"], 5305.0);
+        // The Default preset is its own choice (an empty id). A reset of the speed goes to the built-in
+        // value, 10610 rpm on the 6 mm cutter, not to the project default of 8000 (owner, 2026-12-16).
+        st.execute(&mut p, Box::new(EditOperation::new("OP01", preset_edit(""), None))).unwrap();
+        assert_eq!(p.project.operations[0].preset_id.as_deref(), Some(""));
+        st.execute(&mut p, Box::new(EditOperation::new("OP01", set_speed(Some(9000.0)), None))).unwrap();
+        st.execute(&mut p, Box::new(EditOperation::new("OP01", set_speed(None), None))).unwrap();
+        assert_eq!(p.project.operations[0].strategy.parameters["spindleRpm"], 10610.0);
+    }
+
+    #[test]
+    fn a_preset_that_is_not_on_the_tool_is_refused_and_nothing_changes() {
+        let mut p = f1_with_a_preset();
+        let before = bytes(&p);
+        let mut st = CommandStack::new();
+        assert!(st.execute(&mut p, Box::new(EditOperation::new("OP01", preset_edit("no-such"), None))).is_err());
+        assert_eq!(bytes(&p), before);
+    }
+
+    #[test]
+    fn a_tool_change_drops_a_preset_the_new_tool_does_not_have_and_undo_restores_it() {
+        let mut p = f1_with_a_preset();
+        let mut st = CommandStack::new();
+        st.execute(&mut p, Box::new(EditOperation::new("OP01", preset_edit("alu"), None))).unwrap();
+        let with_preset = bytes(&p);
+        let mut spare = p.project.tools.iter().find(|t| t.id == "t1-6mm-flat").unwrap().clone();
+        spare.id = "t-spare".into();
+        spare.number = 99;
+        spare.presets.clear();
+        let edit = OpEdit { tool_id: Some("t-spare".into()), tool_copy: Some(spare), ..Default::default() };
+        st.execute(&mut p, Box::new(EditOperation::new("OP01", edit, None))).unwrap();
+        assert_eq!(p.project.operations[0].tool_id, "t-spare");
+        assert_eq!(p.project.operations[0].preset_id, None);
+        assert_eq!(st.undo(&mut p).as_deref(), Some("Edit OP01"));
+        assert_eq!(bytes(&p), with_preset, "one undo restores the preset, the tool and the copied tool");
+    }
+
+    #[test]
+    fn an_edit_above_the_machine_spindle_limit_is_refused_and_nothing_changes() {
+        let mut d = f1();
+        d.project.machine.snapshot.max_spindle_rpm = Some(8000.0);
+        let before = bytes(&d);
+        let mut st = CommandStack::new();
+        let too_fast = OpEdit { changes: vec![("spindleRpm".into(), Some(json!(9000.0)))], ..Default::default() };
+        let err = st.execute(&mut d, Box::new(EditOperation::new("OP01", too_fast, None))).unwrap_err();
+        assert!(err.contains("above the machine's maximum"), "{err}");
+        assert_eq!(bytes(&d), before);
+        let at_limit = OpEdit { changes: vec![("spindleRpm".into(), Some(json!(8000.0)))], ..Default::default() };
+        st.execute(&mut d, Box::new(EditOperation::new("OP01", at_limit, None))).unwrap();
+        assert_eq!(d.project.operations[0].strategy.parameters["spindleRpm"], 8000.0);
+    }
+
+    #[test]
+    fn set_machine_copies_the_profile_into_the_project_and_undo_restores_the_old_one() {
+        let mut d = f1();
+        let before = bytes(&d);
+        let mut chosen = d.project.machine.snapshot.clone();
+        chosen.max_spindle_rpm = Some(8000.0);
+        chosen.max_feed_mm_min = Some(900.0);
+        let mut st = CommandStack::new();
+        st.execute(&mut d, Box::new(SetMachine::new("shop-mill", chosen.clone()))).unwrap();
+        assert_eq!(d.project.machine.profile_id, "shop-mill");
+        assert_eq!(d.project.machine.snapshot, chosen, "the whole profile is copied, limits included");
+        assert_eq!(st.undo_label(), Some("Set machine".to_string()));
+        assert_eq!(st.undo(&mut d).as_deref(), Some("Set machine"));
+        assert_eq!(bytes(&d), before, "undo puts the project's own machine back");
+    }
+
+    #[test]
+    fn a_setup_is_added_and_edited_with_its_slot_checked_and_undo_restores_each_step() {
+        let mut d = f1();
+        let before = bytes(&d);
+        let mut st = CommandStack::new();
+        let mut s2 = d.project.setups[0].clone();
+        s2.id = "S2".into();
+        s2.name = "Back".into();
+        s2.wcs_slot = "G55".into();
+        st.execute(&mut d, Box::new(AddSetup::new(s2.clone()))).unwrap();
+        assert_eq!(d.project.setups.len(), 2);
+        assert_eq!(st.undo_label(), Some("Add setup".to_string()));
+
+        // A second setup cannot take G54, which S1 uses, and a slot outside G54 to G59 is refused.
+        let mut clash = s2.clone();
+        clash.wcs_slot = "G54".into();
+        assert!(st.execute(&mut d, Box::new(EditSetup::new(clash))).unwrap_err().contains("G54"));
+        let mut far = s2.clone();
+        far.wcs_slot = "G60".into();
+        assert!(st.execute(&mut d, Box::new(EditSetup::new(far))).is_err());
+        assert_eq!(d.project.setups[1].wcs_slot, "G55", "a refused edit changes nothing");
+
+        let mut moved = s2.clone();
+        moved.wcs.origin = [25.0, 10.0, 0.0];
+        moved.stock_box.max[0] = 120.0;
+        st.execute(&mut d, Box::new(EditSetup::new(moved.clone()))).unwrap();
+        assert_eq!(d.project.setups[1], moved);
+        assert_eq!(st.undo(&mut d).as_deref(), Some("Edit setup"));
+        assert_eq!(d.project.setups[1], s2, "undo restores the setup before the edit");
+        assert_eq!(st.undo(&mut d).as_deref(), Some("Add setup"));
+        assert_eq!(bytes(&d), before, "undo of the add leaves the project as it was");
+    }
+
+    #[test]
+    fn delete_setup_takes_its_operations_and_undo_puts_them_back_in_place() {
+        let mut d = f1();
+        let mut st = CommandStack::new();
+        let mut s2 = d.project.setups[0].clone();
+        s2.id = "S2".into();
+        s2.name = "Back".into();
+        s2.wcs_slot = "G55".into();
+        st.execute(&mut d, Box::new(AddSetup::new(s2))).unwrap();
+        // OP02 is in the second setup, so the operations of S1 are on both sides of it.
+        d.project.operations[1].setup_id = "S2".into();
+        let before_delete = bytes(&d);
+
+        st.execute(&mut d, Box::new(DeleteSetup::new("S1"))).unwrap();
+        assert_eq!(d.project.setups.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), vec!["S2"]);
+        assert_eq!(d.project.operations.iter().map(|o| o.id.as_str()).collect::<Vec<_>>(), vec!["OP02"]);
+        assert_eq!(st.undo_label(), Some("Delete setup".to_string()));
+
+        assert_eq!(st.undo(&mut d).as_deref(), Some("Delete setup"));
+        assert_eq!(bytes(&d), before_delete, "undo restores the setup and its operations as they were");
+        assert_eq!(st.redo(&mut d).unwrap().as_deref(), Some("Delete setup"));
+        assert_eq!(d.project.operations.len(), 1, "redo deletes them again");
+    }
+
+    #[test]
+    fn the_last_setup_can_be_deleted_and_undo_brings_it_back() {
+        let mut d = f1();
+        let before = bytes(&d);
+        let mut st = CommandStack::new();
+        st.execute(&mut d, Box::new(DeleteSetup::new("S1"))).unwrap();
+        assert!(d.project.setups.is_empty() && d.project.operations.is_empty(), "a project may have no setups (D-68)");
+        st.undo(&mut d);
+        assert_eq!(bytes(&d), before);
+    }
+
+    #[test]
+    fn a_setup_with_an_empty_stock_box_is_accepted_and_an_inverted_one_is_refused() {
+        let mut d = f1();
+        let mut st = CommandStack::new();
+        let mut s2 = d.project.setups[0].clone();
+        s2.id = "S2".into();
+        s2.name = "Two".into();
+        s2.wcs_slot = "G55".into();
+        s2.stock_box.min = [0.0; 3];
+        s2.stock_box.max = [0.0; 3];
+        st.execute(&mut d, Box::new(AddSetup::new(s2.clone()))).unwrap();
+        s2.stock_box.max = [-1.0, 0.0, 0.0];
+        assert!(st.execute(&mut d, Box::new(EditSetup::new(s2))).is_err());
+    }
+
+    #[test]
+    fn import_step_fills_an_empty_project_and_undo_empties_it_again() {
+        let profile = f1().project.machine.snapshot.clone();
+        let mut d = Document { project: crate::import::new_empty_project("centroid-cnc12", &profile), step: Vec::new() };
+        let before = bytes(&d);
+        let step = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/f1/f1-fusion.step")).unwrap();
+        let mut st = CommandStack::new();
+        st.execute(&mut d, Box::new(ImportStep::new(step.clone(), "f1-fusion.step"))).unwrap();
+        assert_eq!(d.step, step);
+        assert_eq!(d.project.setups.len(), 1);
+        assert_eq!(st.undo_label(), Some("Import STEP".to_string()));
+        st.undo(&mut d);
+        assert_eq!(bytes(&d), before);
     }
 
     #[test]

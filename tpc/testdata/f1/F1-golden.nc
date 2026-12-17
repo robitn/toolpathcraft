@@ -2,6 +2,7 @@
 ; spec D-17 (no M9 before M6), and D-21 (crescent loops). Not generated from planner output.
 ; Units mm, absolute, XY plane, feed mm/min.
 G21 G90 G17 G94
+G54
 G0 Z25.000
 
 ; --- OP01 pocket with island, T1 (6.0 mm flat endmill) ---

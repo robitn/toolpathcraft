@@ -7,10 +7,10 @@ import fit from "../assets/icons/nav-fit.svg";
 import grid from "../assets/icons/disp-grid.svg";
 import axes from "../assets/icons/disp-axes.svg";
 import part from "../assets/icons/disp-part.svg";
+import toolpath from "../assets/icons/disp-toolpath.svg";
 import type { DisplayKey, NavMode } from "../viewport/scene";
 
-// Ported from the mockup's ViewportBar.vue. Stock and toolpath toggles are left out until
-// their data exists (Stock is S2; toolpaths come with the browser tree and playback).
+// Ported from the mockup's ViewportBar.vue. The stock toggle is left out until Stock (S2).
 const emit = defineEmits<{
   mode: [mode: NavMode];
   fit: [];
@@ -34,8 +34,9 @@ const items: { id: DisplayKey; icon: string; tip: string }[] = [
   { id: "grid", icon: grid, tip: "Grid" },
   { id: "axes", icon: axes, tip: "Axes" },
   { id: "part", icon: part, tip: "Part" },
+  { id: "toolpath", icon: toolpath, tip: "Toolpath" },
 ];
-const shown = reactive<Record<DisplayKey, boolean>>({ grid: true, axes: true, part: true });
+const shown = reactive<Record<DisplayKey, boolean>>({ grid: true, axes: true, part: true, toolpath: true });
 function toggle(id: DisplayKey) {
   shown[id] = !shown[id];
   emit("display", id, shown[id]);

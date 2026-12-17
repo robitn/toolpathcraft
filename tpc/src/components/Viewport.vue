@@ -3,6 +3,9 @@ import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { decodeMesh } from "../meshCodec";
 import { session } from "../session";
+import { clickEdge, highlighted, loadEdges, picking } from "../picking";
+import { cursor } from "../playback";
+import { drawnLayers } from "../toolpaths";
 import { createScene, type Angles, type DisplayKey, type NavMode, type Projection, type Vec3, type ViewportScene } from "../viewport/scene";
 import ViewCube from "./ViewCube.vue";
 import ViewportBar from "./ViewportBar.vue";
@@ -23,11 +26,20 @@ async function loadModel() {
     notice.value = "No project open";
     return;
   }
+  if (!session.summary.hasModel) {
+    // An empty project (D-68) has no model to show yet.
+    scn.setMesh(null);
+    notice.value = "No model yet. Import a STEP file.";
+    return;
+  }
   try {
     const buffer = await invoke<ArrayBuffer>("get_model_mesh");
+    // The viewport may have unmounted while the mesh was on its way.
+    if (!scn) return;
     scn.setMesh(decodeMesh(buffer));
     notice.value = "";
   } catch (err) {
+    if (!scn) return;
     scn.setMesh(null);
     notice.value = String(err);
   }
@@ -40,6 +52,11 @@ onMounted(() => {
   });
   cube.value = scn.angles();
   void loadModel();
+  scn.setEdges(picking.edges);
+  scn.setPicking(picking.enabled, picking.enabled ? (id) => void clickEdge(id) : null);
+  scn.setHighlight(highlighted());
+  scn.setToolpaths(drawnLayers.value);
+  scn.setCursor(cursor.value);
 });
 
 onBeforeUnmount(() => {
@@ -48,7 +65,31 @@ onBeforeUnmount(() => {
   scn = null;
 });
 
-watch(() => session.summary, () => void loadModel());
+watch(() => session.summary, () => {
+  void loadModel();
+  // The edges belong to the model that is open. They are read again while picking is on.
+  picking.edges = [];
+  if (picking.enabled) void loadEdges();
+});
+
+// Picking (spec 8.4, D-63): the edges show while the card's Geometry tab is open. A click on a
+// visible edge picks it. The picks themselves are staged in picking.ts.
+watch(
+  () => picking.enabled,
+  async (on) => {
+    scn?.setPicking(on, on ? (id) => void clickEdge(id) : null);
+    if (on && picking.edges.length === 0) await loadEdges();
+  },
+);
+watch(
+  () => picking.edges,
+  (edges) => scn?.setEdges(edges),
+);
+watch(highlighted, (h) => scn?.setHighlight(h), { deep: true });
+
+// Toolpaths (spec 8.2): the drawn operations, and the playback cursor on the selected path.
+watch(drawnLayers, (layers) => scn?.setToolpaths(layers));
+watch(cursor, (p) => scn?.setCursor(p));
 
 function pick(dir: Vec3) {
   scn?.setViewDir(dir);

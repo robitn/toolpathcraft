@@ -9,6 +9,33 @@
 
 ---
 
+## Entry 53 — 2026-12-17
+
+**Summary:** The owner closed the licence questions from Entry 52. CLAUDE.md now allows `CC0-1.0` and carries an exception for Tauri's window runtime (`tao` and `dpi`). The OCCT licence was checked against the build, and the copyright line keeps `robitn`. With these decisions, every crate linked into the desktop build is now covered by the rules.
+
+**Decisions (owner, 2026-12-17)**
+* `CC0-1.0` is on the allow-list in CLAUDE.md. This covers `tiny-keccak`, which comes in through `const-random` and `ahash`.
+* Exception for Tauri's window runtime. `tao` (Apache-2.0 only) and `dpi` (Apache-2.0 AND MIT) may be linked into the main binary. The exception covers only these two crates. It rests on the project publishing source only, and it must be reviewed before any binary is distributed.
+* The copyright holder stays `robitn`, in `LICENSE` and in `tauri.conf.json`.
+
+**Checks**
+* OCCT (through `cadrum` 0.9.3). `cadrum` is MIT. The OCCT 8.0.2 build in `tpc/target` ships `LICENSE_LGPL_21.txt` and `OCCT_LGPL_EXCEPTION.txt` (Open CASCADE exception, version 1.0), which matches the allowed entry in CLAUDE.md. `cadrum`'s README says that distributors must let users rebuild and relink OCCT. Publishing source only meets that, because users build the app themselves.
+* `smartstring` 1.0.1 is MPL-2.0 or later, and MPL-2.0 is on the list. No change needed.
+* `sync_wrapper` 1.0.3 is Apache-2.0 only, but it comes in only for Android and iOS, through `reqwest`. It is not in any desktop build, so no rule applies to it.
+* The audit in Entry 52 covers macOS, Windows, and Linux desktop builds. It checks normally linked crates from `tpc-app`.
+
+**Commits**
+* One commit on `main` holds `CLAUDE.md` and this entry. It was pushed to `origin/main`.
+
+**Open items**
+* Carried from Entry 51: the D-64 and D-70 decisions, the spec's missing v4.52 revision header, and the machine profile without spindle or feed limits.
+* Carried from Entry 50: whether `Scrapbook/*.rs` in the remote's older history needs removing.
+* Not run: the Windows build check (OD-7).
+* `cargo-about` is still installed in `~/.cargo/bin`. It is not in the repository. Say if you want it removed.
+* Commit `f3c56c0`'s subject says "first push". It is pushed history, so it was left as it is. Entry 52 has the correction.
+
+---
+
 ## Entry 52 — 2026-12-17
 
 **Summary:** The project now has an MIT license, a README note that it is published as source only, and license fields in the manifests (`da9e876`). This push sends `06b4a39` (Entry 51's work), `da9e876`, and this entry to GitHub. The previous push was at Entry 50. Two Apache-licensed crates (`tao` and `dpi`) and one CC0 crate (`tiny-keccak`) are linked into every desktop build and sit outside the allow-list in CLAUDE.md. The owner has not yet decided on them.

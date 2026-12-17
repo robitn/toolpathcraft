@@ -11,7 +11,7 @@
 
 ## Entry 52 — 2026-12-17
 
-**Summary:** The project now has an MIT license, a README note that it is published as source only, and license fields in the manifests (`da9e876`). This is the first push to GitHub: `06b4a39` (Entry 51's work), `da9e876`, and this entry. Two Apache-licensed crates (`tao` and `dpi`) and one CC0 crate (`tiny-keccak`) are linked into every desktop build and sit outside the allow-list in CLAUDE.md. The owner has not yet decided on them.
+**Summary:** The project now has an MIT license, a README note that it is published as source only, and license fields in the manifests (`da9e876`). This push sends `06b4a39` (Entry 51's work), `da9e876`, and this entry to GitHub. The previous push was at Entry 50. Two Apache-licensed crates (`tao` and `dpi`) and one CC0 crate (`tiny-keccak`) are linked into every desktop build and sit outside the allow-list in CLAUDE.md. The owner has not yet decided on them.
 
 **Work completed**
 1. **License.** `LICENSE` at the repo root is MIT, copyright 2026 robitn. The name is taken from the git user name, and the owner has not confirmed it.

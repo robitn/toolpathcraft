@@ -319,6 +319,43 @@ export async function closeProject(discard: boolean): Promise<void> {
   }
 }
 
+// Close from the title bar (D-73). A clean project closes at once. A project with unsaved edits
+// asks first: Save, Don't Save, or Cancel. The dialog is CloseDialog.vue.
+export const closePrompt = reactive({ open: false, busy: false });
+
+export async function requestClose(): Promise<void> {
+  if (!session.summary || locked()) return;
+  if (!session.summary.dirty) {
+    await closeProject(false);
+    return;
+  }
+  closePrompt.open = true;
+}
+
+// Save, then close. The save is the same as Save (a project with no file goes through Save As).
+// A cancelled Save As or a failed save leaves the project open and the prompt showing.
+export async function saveAndClose(): Promise<void> {
+  closePrompt.busy = true;
+  try {
+    await saveProject();
+    if (session.summary && !session.summary.dirty) {
+      closePrompt.open = false;
+      await closeProject(false);
+    }
+  } finally {
+    closePrompt.busy = false;
+  }
+}
+
+export async function discardAndClose(): Promise<void> {
+  closePrompt.open = false;
+  await closeProject(true);
+}
+
+export function cancelClose(): void {
+  closePrompt.open = false;
+}
+
 // The fields of one operation, resolved for its setup and tool. Nothing is written.
 export function operationFields(opId: string): Promise<OperationFields> {
   return invoke<OperationFields>("operation_fields", { opId });

@@ -38,6 +38,7 @@ const LABEL: Record<string, string> = {
   stepdown: "Stepdown",
   stepover: "Stepover",
   stockToLeave: "Stock to leave",
+  cutDirection: "Cut direction",
   "heights.clearance": "Clearance",
   "heights.retract": "Retract",
   "heights.feed": "Feed to height",

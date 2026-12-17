@@ -9,6 +9,58 @@
 
 ---
 
+## Entry 54 — 2026-12-17
+
+**Summary:** The owner's cut-direction, retract, and close decisions are in the planner, the post, and the UI, with the spec at v4.60. The v4.53–v4.57 in-app checks ran on scratch projects, and almost all of them pass. During the checks, an Update model Apply on the open F1 project overwrote `tpc/testdata/f1/f1.tpc` with an invalid model. It was restored from HEAD, and the workspace tests pass again. The work and this entry are one commit on `main`, not pushed.
+
+**Decisions (owner, 2026-12-17)**
+* **D-71, cut direction.** Climb is the default. Under M3, pocket outer walls and crescents are clockwise, islands are counter-clockwise, and contours are counter-clockwise. Conventional reverses every loop. The card's Passes tab has a `cutDirection` dropdown (climb or conventional) for contour and pocket. The start vertex is the largest x, then the lowest y, as a tie-breaker only. F1's OP01 stays on climb.
+* **D-72, retract after each canned cycle.** The program writes a `G0 Z` to clearance after every G81 or G83, although G98 already returns Z. The rapid after a cycle is therefore always explicit.
+* **D-73, close with unsaved edits.** A dialog replaces the two-click discard: Save, Don't Save, or Cancel. D-69 had kept the second click as an architect's call.
+
+**Work completed**
+1. **Cut direction.** `tpc-geom/src/offset.rs` (`Material`, `pocket_levels_sided`, `orient_for_cut`). `tpc-core/src/strategy.rs` (`CutDirection`, the `cutDirection` parameter; unknown values are refused). `tpc-core/src/plan.rs` (orientation applied to each loop). `OperationPanel.vue` (label).
+2. **Retract.** `tpc-post/src/lib.rs`: `CycleOff` forgets Z, so the next rapid writes its own Z. New test `a_rapid_after_a_cycle_writes_its_z_retract`. The F1 golden gains a `G0 Z25.000` after OP03, and keeps the one before M9.
+3. **F1 golden.** `F1-golden.nc` and `F1.md` were rewritten from the F1.md rules, not from the planner's output. OP01 pocket is climb. OP02 contour is counter-clockwise from (23, -10). The strict golden test passes, 97 of 97 segments.
+4. **Close dialog.** `session.ts` (`requestClose`, `saveAndClose`, `discardAndClose`, `cancelClose`). New `CloseDialog.vue`. `TitleBar.vue` (the two-click arm is removed). `App.vue` mounts the dialog. Save uses the Save path, and the project closes only once the save is written. A project with no model has Save greyed, with the reason.
+5. **Spec.** v4.58 to v4.60 revision notes. D-71, D-72, and D-73 added. D-69 updated.
+
+**Checks**
+* **Cut direction in the app.** The Passes tab shows the cut-direction dropdown with climb and conventional. A Post from the UI with the new emitter has the same motion as the golden, 97 of 97 segments. It was saved to `/private/tmp`.
+* **Close dialog in the app.** A dirty empty project shows the dialog with Save greyed. Cancel keeps the project open. Don't Save closes it. A project with a model was saved to `/private/tmp/close-dialog-test.tpc` and then closed.
+* **M1b v4.53–v4.57, in-app, on scratch projects. Nothing was saved to `testdata`.**
+  * v4.53. Setup adds a folder, and it becomes the active setup. The Edit card has name, WCS, origin, stock box, and machine. WCS is unique: OK refused G54 for a second setup, with "G54 is already used by setup 'S1'".
+  * v4.54. Delete from the folder menu runs at once, with the toast "Deleted Setup 2. Undo restores it." Undo restores it. The window stops at 1270 × 900 when shrunk. Its previous size was restored afterwards.
+  * v4.55. An empty project shows "No setups yet. Use Setup on the ribbon." Save As is refused with "Import a STEP file before saving: the project has no model yet." Post and Update model are greyed in the empty project. Import STEP into a project with two setups kept both, added no S1, and filled both empty stock boxes. The last setup can be deleted.
+  * v4.56. Delete runs at once, with no dialog, and is undoable.
+  * v4.57. A new setup, added with no setups left and a model loaded, takes the model's bounding box.
+  * D-70. A drill plunge line continues past the top face onto the solid's front face. That fits depth test off. It is one screenshot, so it is a visual check, not a measured one.
+  * Not checked: operations added while a setup is active go to that setup. A setup's operations coming back as one undo step. No test setup had operations.
+* **Tests.** `cargo test --workspace --no-fail-fast` after the restore: tpc-app 31, tpc-core 184, f4 5, f5 2, tpc-geom 39, tpc-post 3, golden_f1 2. All pass. `cargo clippy --workspace --all-targets` shows no warnings. `npm run build` exits 0.
+
+**Incident: `tpc/testdata/f1/f1.tpc` was overwritten**
+* **Cause.** An Update model Apply on the open F1 project, against `m0_block_ap214.step`, saved the container (D-56). The file was saved at 13:52 with a different embedded STEP, and all four operations marked invalid. Earlier notes in this session said the file was unchanged. That was wrong.
+* **Recovery.** The working-tree version from before 13:52 was not kept, and I had no copy. The file was restored from HEAD on the owner's instruction. The workspace tests failed against the overwritten file (tpc-core 22, tpc-app 6, f4 4, f5 2, golden_f1 2) and pass against HEAD.
+* **Lesson.** Apply writes the open project. Test Apply on a scratch copy only.
+
+**Observations**
+* The Setup card shows float noise in the stock box, for example −30.0000001, and a max Z of 1e-7. The stock is slightly larger than the model. It is harmless, but visible. Rounding the bounding box would remove it.
+
+**Commits**
+* One commit on `main`, not pushed.
+
+**Open items**
+* D-73's wording, the Save default and Enter, and the greyed Save with no model are architect's calls pending owner confirmation.
+* D-72's extra `G0 Z25.000` between OP03 and OP04 is flagged for owner confirmation.
+* The cut-direction dropdown shows the raw values "climb" and "conventional". The owner earlier described "Climb / Conventional". Decide on the labels.
+* Carried from Entry 53: the D-64 decision (refuse or warn on the spindle limit), D-70 owner confirmation (now implemented), and the spec's missing v4.52 revision header.
+* Not checked in the app: operations added to the active setup, and a setup's operations coming back as one undo step.
+* Scratch files outside the repo: `/private/tmp/close-dialog-test.tpc` and `/private/tmp/f1-ui-climb.nc`. Say if you want them removed.
+* The dev app (`tpc-app`) and vite, started in this session, are still running.
+* No library records were created in this session. The earlier records, T3 "6mm flat endmill (F1 test)" and T4 "3.3mm drill (F1 test)", are kept.
+
+---
+
 ## Entry 53 — 2026-12-17
 
 **Summary:** The owner closed the licence questions from Entry 52. CLAUDE.md now allows `CC0-1.0` and carries an exception for Tauri's window runtime (`tao` and `dpi`). The OCCT licence was checked against the build, and the copyright line keeps `robitn`. With these decisions, every crate linked into the desktop build is now covered by the rules.

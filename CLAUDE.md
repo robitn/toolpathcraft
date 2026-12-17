@@ -28,6 +28,12 @@ ToolpathCraft is a standalone 2.5D and 3+1 milling CAM application (Tauri v2 + R
 * Do not delete files without confirming first.
 * Report unverified claims as unverified. Do not present a guess as a checked fact.
 
+## Owner's libraries and test runs (owner decision, 2026-12-17)
+* While testing or building in the app, create whatever the work needs without asking: tools, machines, workholding (vises, clamps), fixtures, setups and test projects. Keep them. Do not remove them afterwards.
+* Say what was created in the final report or History entry so the owner can see it.
+* This license covers creating records only. Deleting or overwriting existing records or files still needs confirmation first.
+* Do not save test projects into `testdata/` or commit them unless asked.
+
 ## Licensing & Dependency Rules
 
 - **Project License:** This application is licensed under `MIT`.

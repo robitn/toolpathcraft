@@ -205,7 +205,7 @@ impl<'a> Emitter<'a> {
             f,
         ];
         let lines = self.dialect.call("drill", args)?;
-        // G98 returns to the initial point, so Z is unchanged.
+        // G98 returns Z to the initial point. The emitter does not rely on that: see CycleOff.
         self.pos[0] = xy[0];
         self.pos[1] = xy[1];
         self.push(lines);
@@ -252,6 +252,10 @@ pub fn emit(events: &[Event], profile: &MachineProfile, dialect: &Dialect) -> Re
             }
             Event::CycleOff => {
                 let lines = dialect.call("cycle_off", vec![])?;
+                // G98 returns Z to the initial level, which the planner's rapid to clearance
+                // already matches. The program writes that rapid anyway (spec 7.1, D-27), so
+                // the modal Z is forgotten and the next rapid writes its Z.
+                e.pos[2] = f64::NAN;
                 e.push(lines);
             }
             Event::ToolChange { number } => {
@@ -286,7 +290,7 @@ pub fn emit(events: &[Event], profile: &MachineProfile, dialect: &Dialect) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tpc_core::ir::{ClPoint, FeedMode, Motion};
+    use tpc_core::ir::{CannedCycle, ClPoint, CycleKind, FeedMode, Motion};
     use tpc_core::profile::G0Interpolation;
 
     fn rapid(x: f64, y: f64, z: f64) -> Event {
@@ -339,6 +343,60 @@ mod tests {
         let next = lines[at + 1..].join(" ");
         assert!(next.contains("X10.000") && next.contains("Y0.000") && next.contains("Z5.000"), "{next}");
     }
+    #[test]
+    fn a_rapid_after_a_cycle_writes_its_z_retract() {
+        // The planner's rapid to clearance after a cycle is written even though G98 already
+        // returned Z to clearance. Without this the program has no retract before M9.
+        let profile = MachineProfile {
+            dialect: "centroid.rhai".into(),
+            g0_interpolation: G0Interpolation::PerAxis,
+            clearance_z: Some(25.0),
+            z_max_mm: None,
+            rapid_feed: None,
+            max_spindle_rpm: None,
+            max_feed_mm_min: None,
+            name: None,
+            retract_style: None,
+            travel_mm: None,
+            home_mm: None,
+            spindle_nose: None,
+            a_axis: None,
+            rotary_center_mm: None,
+            retract_margin_mm: None,
+            flute_margin_mm: None,
+            angle_tolerance_deg: None,
+            grid_mm: None,
+            units: "mm".into(),
+            allowed_strategies: tpc_core::strategy::s1_strategy_ids(),
+            extra: Default::default(),
+        };
+        let cycle = Event::Point(ClPoint {
+            setup: "S1".into(),
+            pos: [0.0, 0.0, -8.0],
+            a_deg: None,
+            motion: Motion::Cycle(CannedCycle {
+                kind: CycleKind::G81,
+                xy: [0.0, 0.0],
+                r_plane: 5.0,
+                z_bottom: -8.0,
+                peck: None,
+                feed: 150.0,
+            }),
+            feed: FeedMode::UnitsPerMin(150.0),
+            op: "OP".into(),
+        });
+        let events = vec![
+            Event::ProgramStart { clearance_z: 25.0, work_offset: 1, origin: [0.0; 3] },
+            rapid(0.0, 0.0, 25.0),
+            cycle,
+            Event::CycleOff,
+            rapid(0.0, 0.0, 25.0),
+        ];
+        let lines = emit(&events, &profile, &Dialect::centroid_cnc12()).unwrap();
+        assert_eq!(lines.last().map(String::as_str), Some("G0 Z25.000"), "{lines:?}");
+        assert_eq!(lines[lines.len() - 2], "G80", "{lines:?}");
+    }
+
     #[test]
     fn per_axis_z_only_rapid_is_one_move() {
         // No XY change means nothing to clear, so the move is a single Z move

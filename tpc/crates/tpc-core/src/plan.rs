@@ -19,9 +19,11 @@
 use crate::ir::*;
 use crate::project::{settings_for, wcs_number, Geometry, Operation, Project, Setup};
 use crate::profile::G0Interpolation;
-use crate::strategy::{Coolant, Kind, OpSettings};
+use crate::strategy::{Coolant, CutDirection, Kind, OpSettings};
 use crate::tool::{Tool, ToolKind, ToolLibrary};
-use tpc_geom::offset::{closed_pline, loop_segments, offset_outward, pocket_levels, Pline, Seg2};
+use tpc_geom::offset::{
+    closed_pline, loop_segments, offset_outward, orient_for_cut, pocket_levels_sided, Material, Pline, Seg2,
+};
 
 const MAX_POCKET_LEVELS: usize = 1000;
 const TOL: f64 = 1e-9;
@@ -276,21 +278,28 @@ fn loops_for_op(op: &Operation, s: &OpSettings, tool: &Tool) -> Result<(Vec<Plin
     let stock_to_leave = s.stock_to_leave.ok_or_else(|| format!("operation '{}' needs stockToLeave", op.id))?;
     let offset_r = tool_r + stock_to_leave;
 
-    let loops: Vec<Pline> = match s.kind {
+    let uncut: Vec<(Pline, Material)> = match s.kind {
         Kind::Pocket => {
             let stepover = s.stepover.ok_or_else(|| format!("operation '{}' needs stepover", op.id))?;
             let mut islands = Vec::new();
             for isl in &g.islands {
                 islands.push(closed_pline(&to_verts(&isl.vertices))?);
             }
-            pocket_levels(&outline, &islands, offset_r, stepover, MAX_POCKET_LEVELS)?
+            pocket_levels_sided(&outline, &islands, offset_r, stepover, MAX_POCKET_LEVELS)?
                 .into_iter()
                 .flatten()
                 .collect()
         }
-        Kind::Contour => offset_outward(&outline, offset_r)?,
+        // The contour's tool sits outside the part, so the uncut material is inside the loop.
+        Kind::Contour => offset_outward(&outline, offset_r)?.into_iter().map(|p| (p, Material::Inside)).collect(),
         Kind::Drill => unreachable!("drill is planned separately"),
     };
+    // Climb unless the operation says conventional (spec 5.2, D-71).
+    let climb = s.cut_direction != Some(CutDirection::Conventional);
+    let loops: Vec<Pline> = uncut
+        .iter()
+        .map(|(pl, material)| orient_for_cut(pl, *material, climb))
+        .collect::<Result<_, _>>()?;
 
     let depth_top = s.depth_top.ok_or_else(|| format!("operation '{}' needs depthTop", op.id))?;
     let depth_bottom = s.depth_bottom.ok_or_else(|| format!("operation '{}' needs depthBottom", op.id))?;

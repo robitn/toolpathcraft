@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
-import { session, undo, redo, openProject, importStep, saveProject, saveProjectAs, closeProject } from "../session";
+import { computed } from "vue";
+import { session, undo, redo, openProject, importStep, saveProject, saveProjectAs, requestClose } from "../session";
 import { useBrowserStore } from "../browser";
 import { startUpdateModel } from "../updateModel";
 
@@ -18,27 +18,6 @@ const docName = computed(() => {
 });
 
 const invalidCount = computed(() => summary.value?.operations.filter((op) => !op.valid).length ?? 0);
-
-// Close with unsaved edits takes two clicks: the first arms it, the second discards the edits.
-const closeArmed = ref(false);
-let armTimer: ReturnType<typeof setTimeout> | undefined;
-
-function onClose() {
-  if (!summary.value) return;
-  if (!summary.value.dirty) {
-    void closeProject(false);
-    return;
-  }
-  if (!closeArmed.value) {
-    closeArmed.value = true;
-    clearTimeout(armTimer);
-    armTimer = setTimeout(() => (closeArmed.value = false), 4000);
-    return;
-  }
-  closeArmed.value = false;
-  clearTimeout(armTimer);
-  void closeProject(true);
-}
 
 const modelStatus = computed(() => {
   if (!summary.value) return "";
@@ -73,9 +52,9 @@ const modelStatus = computed(() => {
       >Save As…</button>
       <button
         :disabled="!summary"
-        :title="summary?.dirty ? (closeArmed ? 'Click again to discard the unsaved edits and close' : 'The project has unsaved edits. Click, then click again to discard them and close.') : 'Close the project'"
-        @click="onClose"
-      >{{ closeArmed ? "Discard & close" : "Close" }}</button>
+        :title="summary?.dirty ? 'Close the project. Unsaved edits ask first: Save, Don\'t Save, or Cancel.' : 'Close the project'"
+        @click="requestClose"
+      >Close</button>
     </div>
     <div class="edit-btns">
       <button

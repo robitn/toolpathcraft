@@ -209,6 +209,7 @@ const NOT_BELOW_STOCK_TOP: Bound = Bound { rule: Rule::StockTop, exclusive: fals
 const COOLANT_VALUES: &[&str] = &["flood", "off"];
 const CYCLE_VALUES: &[&str] = &["G81", "G83"];
 const LEAD_IN_VALUES: &[&str] = &["none", "arc", "line"];
+const CUT_DIRECTION_VALUES: &[&str] = &["climb", "conventional"];
 
 // Common groups (spec 4.4, "Common groups").
 
@@ -248,6 +249,9 @@ const CONTOUR_PASSES: &[Decl] = &[
     Decl { key: "stockToLeave", group: "Passes", ty: Ty::Length, unit: "mm",
         default: Some(Dflt::Num(Rule::Lit(0.0))), min: Some(NOT_BELOW_ZERO), max: None, visible: None,
         help: "Material left for a later pass." },
+    Decl { key: "cutDirection", group: "Passes", ty: Ty::Enum(CUT_DIRECTION_VALUES), unit: "", default: Some(Dflt::Str("climb")),
+        min: None, max: None, visible: None,
+        help: "Climb: the material is on the left of travel, which is climb under M3. Pocket outer loops are clockwise, islands counter-clockwise, and contours counter-clockwise. Conventional reverses every loop (spec 5.2, D-71)." },
 ];
 
 const POCKET_PASSES: &[Decl] = &[
@@ -260,6 +264,9 @@ const POCKET_PASSES: &[Decl] = &[
     Decl { key: "stockToLeave", group: "Passes", ty: Ty::Length, unit: "mm",
         default: Some(Dflt::Num(Rule::Lit(0.0))), min: Some(NOT_BELOW_ZERO), max: None, visible: None,
         help: "Material left for a later pass." },
+    Decl { key: "cutDirection", group: "Passes", ty: Ty::Enum(CUT_DIRECTION_VALUES), unit: "", default: Some(Dflt::Str("climb")),
+        min: None, max: None, visible: None,
+        help: "Climb: the material is on the left of travel, which is climb under M3. Pocket outer loops are clockwise, islands counter-clockwise, and contours counter-clockwise. Conventional reverses every loop (spec 5.2, D-71)." },
 ];
 
 const LINKING: &[Decl] = &[
@@ -518,6 +525,13 @@ pub enum Coolant {
     Off,
 }
 
+/// Direction the mill cuts around each loop (spec 5.2, D-71). Climb is the default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CutDirection {
+    Climb,
+    Conventional,
+}
+
 /// Typed values the planner uses. Built from validated parameters only.
 #[derive(Debug, Clone, PartialEq)]
 pub struct OpSettings {
@@ -536,6 +550,8 @@ pub struct OpSettings {
     pub stepover: Option<f64>,
     pub stock_to_leave: Option<f64>,
     pub lead_in: Option<String>,
+    /// Mill operations only (spec 5.2, D-71).
+    pub cut_direction: Option<CutDirection>,
     // Drill.
     pub cycle: Option<String>,
     pub peck: Option<f64>,
@@ -555,6 +571,13 @@ pub fn settings(s: &Strategy, p: &Params) -> Result<OpSettings, String> {
         Some("off") => Coolant::Off,
         _ => return Err("parameter 'coolant' is missing or not flood or off".into()),
     };
+    // An operation saved before cutDirection existed has no key. It plans as the built-in default.
+    let cut_direction = match (mill, text("cutDirection").as_deref()) {
+        (false, _) => None,
+        (true, Some("conventional")) => Some(CutDirection::Conventional),
+        (true, Some("climb") | None) => Some(CutDirection::Climb),
+        (true, Some(_)) => return Err("parameter 'cutDirection' is not climb or conventional".into()),
+    };
     Ok(OpSettings {
         kind: s.kind,
         feed_xy: need("feedXY")?,
@@ -570,6 +593,7 @@ pub fn settings(s: &Strategy, p: &Params) -> Result<OpSettings, String> {
         stepover: if s.kind == Kind::Pocket { Some(need("stepover")?) } else { None },
         stock_to_leave: if mill { Some(need("stockToLeave")?) } else { None },
         lead_in: if s.kind == Kind::Contour { text("leadIn") } else { None },
+        cut_direction,
         cycle: if drill { text("cycle") } else { None },
         peck: if drill { num("peck") } else { None },
         dwell: if drill { num("dwell") } else { None },
@@ -595,7 +619,7 @@ mod tests {
     fn full_pocket() -> Params {
         params(json!({
             "depthTop": 0, "depthBottom": -4, "stepdown": 2, "stepover": 2.4, "stockToLeave": 0,
-            "feedXY": 1200, "feedZ": 400, "spindleRpm": 12000, "coolant": "flood",
+            "cutDirection": "climb", "feedXY": 1200, "feedZ": 400, "spindleRpm": 12000, "coolant": "flood",
             "heights": { "clearance": 25, "retract": 5, "feed": 5 }
         }))
     }
@@ -727,5 +751,39 @@ mod tests {
         assert_eq!(s.stepover, Some(2.4));
         assert_eq!(s.clearance, 25.0);
         assert_eq!(s.cycle, None);
+        assert_eq!(s.cut_direction, Some(CutDirection::Climb));
+    }
+
+    #[test]
+    fn cut_direction_is_climb_by_default_and_conventional_on_request() {
+        // Built-in default (D-71): a pocket with no key in its layers resolves to climb.
+        let mut p = Params::new();
+        fill(pocket(), CTX, &mut p, None, None).unwrap();
+        assert_eq!(p["cutDirection"], "climb");
+
+        let mut conv = full_pocket();
+        conv.insert("cutDirection".into(), json!("conventional"));
+        assert_eq!(settings(pocket(), &conv).unwrap().cut_direction, Some(CutDirection::Conventional));
+
+        // An operation saved before the key existed plans as climb.
+        let mut old = full_pocket();
+        old.remove("cutDirection");
+        assert_eq!(settings(pocket(), &old).unwrap().cut_direction, Some(CutDirection::Climb));
+
+        // Drills have no cut direction.
+        let drill = strategy("drill.cycle").unwrap();
+        let mut d = params(json!({
+            "cycle": "G81", "zBottom": -8, "feedXY": 150, "feedZ": 150, "spindleRpm": 2000, "coolant": "flood",
+            "heights": { "clearance": 25, "retract": 5, "feed": 5 }
+        }));
+        d.insert("cutDirection".into(), json!("climb"));
+        assert_eq!(settings(drill, &d).unwrap().cut_direction, None);
+    }
+
+    #[test]
+    fn cut_direction_outside_climb_and_conventional_is_rejected() {
+        let mut p = full_pocket();
+        p.insert("cutDirection".into(), json!("up"));
+        assert!(validate(pocket(), CTX, &p).unwrap_err().contains("cutDirection"));
     }
 }

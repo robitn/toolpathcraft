@@ -111,10 +111,34 @@ pub fn pocket_levels(
     stepover: f64,
     max_levels: usize,
 ) -> Result<Vec<Vec<Pline>>, String> {
+    Ok(pocket_levels_sided(outer, islands, tool_radius, stepover, max_levels)?
+        .into_iter()
+        .map(|level| level.into_iter().map(|(pl, _)| pl).collect())
+        .collect())
+}
+
+/// The side of a tool-centre loop that holds uncut material, which the tool cuts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Material {
+    /// Inside the loop: a pocket island, or the part inside a contour.
+    Inside,
+    /// Outside the loop: the pocket wall, or a crescent between the wall and an island.
+    Outside,
+}
+
+/// `pocket_levels`, with the uncut side of each loop. A crescent piece is cut
+/// from the wall side, so it is `Outside` like the wall loop it came from.
+pub fn pocket_levels_sided(
+    outer: &Pline,
+    islands: &[Pline],
+    tool_radius: f64,
+    stepover: f64,
+    max_levels: usize,
+) -> Result<Vec<Vec<(Pline, Material)>>, String> {
     if stepover.is_nan() || stepover <= 0.0 {
         return Err("stepover must be positive".into());
     }
-    let mut levels: Vec<Vec<Pline>> = Vec::new();
+    let mut levels: Vec<Vec<(Pline, Material)>> = Vec::new();
     for k in 0..max_levels {
         let d = tool_radius + k as f64 * stepover;
         let mut regions: Vec<(Pline, Vec<Pline>)> = offset_inward(outer, d)?
@@ -156,8 +180,8 @@ pub fn pocket_levels(
         }
         let mut loops = Vec::new();
         for (p, holes) in regions {
-            loops.push(p);
-            loops.extend(holes);
+            loops.push((p, Material::Outside));
+            loops.extend(holes.into_iter().map(|h| (h, Material::Inside)));
         }
         if loops.is_empty() {
             break;
@@ -165,6 +189,43 @@ pub fn pocket_levels(
         levels.push(loops);
     }
     Ok(levels)
+}
+
+/// Orient a loop for cutting and choose its start vertex (spec 5.2, D-71).
+///
+/// Climb (the default) puts the material on the left of travel, which is climb
+/// under M3 (clockwise spindle). That gives a counter-clockwise loop when the
+/// material is inside, and a clockwise loop when it is outside. Conventional
+/// reverses the direction. The start is the vertex with the largest x, and the
+/// lowest y on a tie. This is a tie-breaker that makes the output deterministic.
+pub fn orient_for_cut(pl: &Pline, material: Material, climb: bool) -> Result<Pline, String> {
+    const TIE: f64 = 1e-9;
+    let want_ccw = (material == Material::Inside) == climb;
+    let is_ccw = match pl.orientation() {
+        PlineOrientation::CounterClockwise => true,
+        PlineOrientation::Clockwise => false,
+        PlineOrientation::Open => return Err("cut orientation needs a closed loop".into()),
+    };
+    let mut work = pl.clone();
+    if is_ccw != want_ccw {
+        work.invert_direction_mut();
+    }
+    let mut verts: Vec<(f64, f64, f64)> = (0..work.vertex_count())
+        .map(|i| {
+            let v = work.at(i);
+            (v.x, v.y, v.bulge)
+        })
+        .collect();
+    let start = (1..verts.len()).fold(0, |best, i| {
+        let (b, c) = (verts[best], verts[i]);
+        if c.0 > b.0 + TIE || ((c.0 - b.0).abs() <= TIE && c.1 < b.1 - TIE) {
+            i
+        } else {
+            best
+        }
+    });
+    verts.rotate_left(start);
+    closed_pline(&verts)
 }
 
 #[cfg(test)]
@@ -221,6 +282,50 @@ mod tests {
         assert_eq!(levels[1].len(), 2, "two crescent loops at level 1");
         for c in &levels[1] {
             assert!(c.area() > 0.0);
+        }
+    }
+
+    fn flat_loops() -> Vec<(Pline, Material)> {
+        pocket_levels_sided(&f1_outer(), &[f1_island()], 3.0, 2.4, 10).unwrap().into_iter().flatten().collect()
+    }
+
+    #[test]
+    fn climb_makes_pocket_walls_clockwise_and_islands_counter_clockwise() {
+        // Under M3 climb puts the material on the left of travel (spec 5.2, D-71).
+        for (pl, material) in flat_loops() {
+            let climb = orient_for_cut(&pl, material, true).unwrap();
+            let want = match material {
+                Material::Outside => PlineOrientation::Clockwise,
+                Material::Inside => PlineOrientation::CounterClockwise,
+            };
+            assert_eq!(climb.orientation(), want, "{material:?} loop");
+        }
+    }
+
+    #[test]
+    fn conventional_reverses_every_loop_and_keeps_its_area() {
+        for (pl, material) in flat_loops() {
+            let climb = orient_for_cut(&pl, material, true).unwrap();
+            let conv = orient_for_cut(&pl, material, false).unwrap();
+            assert_ne!(climb.orientation(), conv.orientation());
+            // area() is signed, so compare magnitudes.
+            let (a, b, c) = (climb.area().abs(), conv.area().abs(), pl.area().abs());
+            assert!((a - b).abs() < 1e-9 * (1.0 + a) && (a - c).abs() < 1e-9 * (1.0 + a));
+        }
+    }
+
+    #[test]
+    fn the_start_does_not_depend_on_the_input_start_vertex() {
+        // Largest x, then lowest y. The same loop given from two start vertices gives one result.
+        let a = closed_pline(&[(-15.0, 10.0, 0.0), (15.0, 10.0, 0.0), (15.0, -10.0, 0.0), (-15.0, -10.0, 0.0)]).unwrap();
+        let b = closed_pline(&[(15.0, 10.0, 0.0), (15.0, -10.0, 0.0), (-15.0, -10.0, 0.0), (-15.0, 10.0, 0.0)]).unwrap();
+        let oa = orient_for_cut(&a, Material::Outside, true).unwrap();
+        let ob = orient_for_cut(&b, Material::Outside, true).unwrap();
+        let v0 = oa.at(0);
+        assert!((v0.x - 15.0).abs() < 1e-9 && (v0.y + 10.0).abs() < 1e-9, "start {v0:?}");
+        for i in 0..4 {
+            let (x, y) = (oa.at(i).x, oa.at(i).y);
+            assert!((x - ob.at(i).x).abs() < 1e-9 && (y - ob.at(i).y).abs() < 1e-9, "vertex {i}");
         }
     }
 }

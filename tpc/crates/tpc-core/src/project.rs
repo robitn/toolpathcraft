@@ -640,7 +640,9 @@ mod tests {
         assert_eq!(lp.tools.tools.len(), 2);
         assert_eq!(lp.profile.g0_interpolation, crate::profile::G0Interpolation::PerAxis);
         assert_eq!(lp.project.machine.profile_id, "centroid-cnc12");
-        assert!(lp.warnings.is_empty(), "{:?}", lp.warnings);
+        // The F1 file predates cutDirection (D-71), so each operation reports it as filled from
+        // the built-in default. Nothing else may be filled.
+        assert!(lp.warnings.iter().all(|w| w.contains("cutDirection (built-in)")), "{:?}", lp.warnings);
     }
 
     #[test]

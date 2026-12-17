@@ -11,10 +11,11 @@ import MachineProfileDialog from "./components/MachineProfileDialog.vue";
 import MachineChooserDialog from "./components/MachineChooserDialog.vue";
 import SetupDialog from "./components/SetupDialog.vue";
 import UpdateModelDialog from "./components/UpdateModelDialog.vue";
+import CloseDialog from "./components/CloseDialog.vue";
 import { updateModel } from "./updateModel";
 import { useManagersStore } from "./managers";
 import { useBrowserStore } from "./browser";
-import { session, dismissToast, openProject, redo, refreshSession, saveProject, saveProjectAs, uiState, undo } from "./session";
+import { closePrompt, session, dismissToast, openProject, redo, refreshSession, saveProject, saveProjectAs, uiState, undo } from "./session";
 
 const browser = useBrowserStore();
 const managers = useManagersStore();
@@ -70,6 +71,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
     <MachineChooserDialog v-if="managers.open === 'machineChoice'" />
     <SetupDialog v-if="managers.open === 'setup'" />
     <UpdateModelDialog v-if="updateModel.preview" />
+    <CloseDialog v-if="closePrompt.open" />
     <div v-if="session.toast" class="toast" @click="dismissToast">{{ session.toast }}</div>
   </div>
 </template>

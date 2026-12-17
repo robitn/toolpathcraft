@@ -172,6 +172,9 @@ fn f1_plan_has_expected_structure() {
     assert!(text.contains("G98 G81 X-26.000 Y0.000 Z-8.000 R5.000 F150"));
     assert!(text.contains("G98 G83 X26.000 Y0.000 Z-8.000 R5.000 Q2.000 F150"));
     assert_eq!(text.matches("G80").count(), 2, "G80 after each cycle");
+    // Each cycle is followed by a Z retract to clearance, then M9 (spec 7.1, D-27).
+    assert_eq!(text.matches("G80\nG0 Z25.000").count(), 2, "retract after each cycle");
+    assert!(text.ends_with("G80\nG0 Z25.000\nM9\nM5\nM30"), "program end");
     assert!(out.first().unwrap().starts_with("G21 G90 G17 G94"));
     assert_eq!(out.last().unwrap(), "M30");
 }

@@ -58,6 +58,8 @@ const storedToolId = ref("");
 const stagedTool = ref<string | null>(null);
 const loadError = ref("");
 const staged = ref<Record<string, Staged>>({});
+// Fields whose user default is removed on OK, from "Restore factory default" (spec 8.4, D-31).
+const stagedRestores = ref<string[]>([]);
 const tab = ref("");
 const error = ref("");
 const busy = ref(false);
@@ -77,6 +79,7 @@ const groups = computed(() =>
 const stagedCount = computed(
   () =>
     Object.keys(staged.value).length +
+    stagedRestores.value.length +
     (stagedTool.value !== null && stagedTool.value !== storedToolId.value ? 1 : 0) +
     (presetChanged.value ? 1 : 0) +
     (picking.touched ? 1 : 0),
@@ -395,20 +398,19 @@ async function setTabDefault() {
   });
 }
 
-// "Restore factory default" removes the user default for the field (spec 8.4, D-31). The
-// operation itself does not change.
-async function restoreFactory(f: FieldStatus) {
-  if (!op.value) return;
-  const strategy = op.value.strategy;
-  const label = LABEL[f.key] ?? f.key;
-  askDefault(`Remove the user default for ${label} on ${strategy}? It returns to the built-in value.`, "Restore factory", async () => {
-    await restoreUserDefault(strategy, f.key);
-    await refreshFields();
-  });
+// "Restore factory default" stages the removal of the field's user default (spec 8.4, D-31). OK
+// writes it after the operation's edit, and Cancel drops it. A second click unstages it. The
+// operation itself does not change, and the removal is not undoable.
+function restoreFactory(f: FieldStatus) {
+  stagedRestores.value = stagedRestores.value.includes(f.key)
+    ? stagedRestores.value.filter((k) => k !== f.key)
+    : [...stagedRestores.value, f.key];
+  error.value = "";
 }
 
 async function ok() {
-  if (!opId.value) return;
+  if (!opId.value || !op.value) return;
+  const strategy = op.value.strategy;
   // Only changes that differ from what is stored are sent. An unchanged field makes no undo step.
   const changes: ParamChange[] = [];
   for (const [key, s] of Object.entries(staged.value)) {
@@ -424,18 +426,35 @@ async function ok() {
   if (stagedTool.value !== null && stagedTool.value !== storedToolId.value) edit.toolId = stagedTool.value;
   if (presetChanged.value && stagedPreset.value !== undefined) edit.presetId = stagedPreset.value;
   if (picking.touched) edit.geometry = pickedGeometry();
-  if (changes.length === 0 && !edit.toolId && !edit.geometry && edit.presetId === undefined) {
+  const hasEdit = changes.length > 0 || !!edit.toolId || !!edit.geometry || edit.presetId !== undefined;
+  if (!hasEdit && stagedRestores.value.length === 0) {
     browser.closeEditor();
     return;
   }
   busy.value = true;
-  const refusal = await editOperation(opId.value, edit);
-  busy.value = false;
-  // A refusal keeps the card open with every staged value, so the field can be fixed.
-  if (refusal) {
-    error.value = refusal;
+  if (hasEdit) {
+    const refusal = await editOperation(opId.value, edit);
+    // A refusal keeps the card open with every staged value, so the field can be fixed. No default
+    // is removed then.
+    if (refusal) {
+      busy.value = false;
+      error.value = refusal;
+      return;
+    }
+  }
+  // The staged restores are written after the edit. Each leaves the list once written, so a failed
+  // write can be retried with OK.
+  try {
+    for (const key of [...stagedRestores.value]) {
+      await restoreUserDefault(strategy, key);
+      stagedRestores.value = stagedRestores.value.filter((k) => k !== key);
+    }
+  } catch (err) {
+    busy.value = false;
+    error.value = String(err);
     return;
   }
+  busy.value = false;
   browser.closeEditor();
 }
 
@@ -454,6 +473,7 @@ watch(
   async (id) => {
     fields.value = [];
     staged.value = {};
+    stagedRestores.value = [];
     stagedTool.value = null;
     stagedPreset.value = undefined;
     error.value = "";
@@ -665,7 +685,10 @@ const pickHint = computed(() =>
             <button
               v-if="f.user !== null && f.user !== undefined"
               class="ibtn"
-              title="Restore factory default: remove the user default for this field"
+              :class="{ pending: stagedRestores.includes(f.key) }"
+              :title="stagedRestores.includes(f.key)
+                ? 'Restore factory default is staged: OK removes the user default. Click again to keep it.'
+                : 'Restore factory default: stage the removal of the user default for this field. OK removes it.'"
               @click.prevent="restoreFactory(f)"
             >⟲</button>
           </span>
@@ -734,6 +757,7 @@ const pickHint = computed(() =>
 .opf input.over-limit { color: #ff5c5c; font-weight: 600; }
 .over-msg { margin: 0; padding: 6px 10px 2px 26px; color: #ff5c5c; font-size: 12px; }
 .ibtn { padding: 0 4px; min-width: 0; }
+.ibtn.pending { font-weight: 700; text-decoration: underline; }
 .save-icon { display: inline-flex; align-items: center; padding: 0 2px; }
 .tab-default { display: flex; justify-content: flex-start; padding: 8px 0 2px; }
 .tab-default-btn { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }

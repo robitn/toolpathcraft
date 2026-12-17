@@ -9,6 +9,42 @@
 
 ---
 
+## Entry 57 — 2026-12-17
+
+**Summary:** "Restore factory default" is staged on the operation card like other edits. The button stages the removal of a field's user default, OK writes it after the operation's edit, and Cancel drops it. This closes the gap that Entry 56 recorded, and Entry 56's explanation of that gap was wrong: the write never touched the undo stack. The spec is at v4.62.
+
+**Decisions (owner, 2026-12-17)**
+* **Restore factory default is staged.** Owner direction, in reply to Entry 56's open item. The write to `userDefaults` is no longer at once. The confirmation bar is dropped for this button, because OK is now the confirmation. This is an architect's call, pending owner confirmation.
+* **The save buttons are not staged.** "Make this change the default" and "Make this tab the default" still write at once, as v4.45 says. Not asked for; say if they should be staged too.
+
+**Correction to Entry 56**
+* Entry 56 said a strategy reset that saves at once could leave a new operation in place after Cancel, because the undo label would change. That was wrong. The restore writes `userDefaults` in `library.db` through `restore_user_default`. It is not a project edit and never touches the session undo stack, so `discardNewOperation` still found "Insert operation" on top and removed the add. The problem was that the restore happened before OK, not that it affected undo.
+
+**Work completed**
+1. **`tpc/src/components/OperationPanel.vue`.**
+   * New `stagedRestores` list of field keys. `restoreFactory(f)` toggles a key in the list. It no longer opens the confirmation bar.
+   * `stagedCount` counts staged restores, so the footer reads "N staged. Not applied until OK."
+   * `ok()` now returns early only when there is no operation edit and no staged restore. It sends the operation edit first, as before. A refusal keeps the card open and removes nothing. Then it calls `restore_user_default` for each staged key, and removes each key from the list once it is written. A failed write keeps the card open, and a second OK retries the rest.
+   * The list is cleared when the card's operation changes, so Cancel and Escape drop it.
+   * The restore button shows as pending (bold, underlined) while staged, and its tooltip says so. A second click unstages it.
+2. **Spec.** v4.62 revision note. The Section 8.4 bullet "Restore factory default" now says it is staged from v4.62. The "Not staged" bullet is replaced by "Staged from v4.62". The D-31 row notes the change.
+
+**Checks**
+* `npx vue-tsc --noEmit` reports no errors. `npm run build` passed.
+* **Not checked in the app.** Restoring a factory default removes a record from the owner's `library.db`, and the owner's rule is that deleting existing records needs confirmation first. The staging, the OK order, and the Cancel path are checked by reading the code only.
+
+**Commits**
+* Committed with this entry on `main` and pushed to `origin`.
+
+**Open items**
+* Owner: confirm the staged restore and the dropped confirmation bar (architect's call).
+* Owner: say whether the two save buttons should also be staged. They still write at once, as v4.45 says.
+* Not checked in the app: the staged restore (see Checks). Needs the owner's OK, since it touches an existing user default.
+* Carried from Entry 56: the Windows build check (OD-7), skipped at the owner's instruction; the sandbox file and scratch files; the dev app still running.
+* Carried from Entry 55: the Open guard wording; Import STEP refused while dirty (D-68 (b)); the D-73 wording; the Save default; D-72's extra `G0 Z25.000`; the raw cut-direction labels; D-64 refuse or warn; D-70 confirmation; the missing v4.52 revision header.
+
+---
+
 ## Entry 56 — 2026-12-17
 
 **Summary:** Cancel on a newly added operation's card now removes the add, and OK keeps it. The stock box rounds kernel noise to 1 µm, so the Setup card shows the model's real extent. The M1b exit checks for Apply with failures, operations in an active setup, and one-step undo of a setup's operations passed in the app on a sandbox copy. The Windows build check (OD-7) was skipped at the owner's instruction. The spec is unchanged at v4.61.

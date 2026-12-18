@@ -3,6 +3,7 @@
 // beyond the last summary the backend returned.
 import { reactive } from "vue";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { useBrowserStore } from "./browser";
 
@@ -294,11 +295,65 @@ export async function saveProjectAs(): Promise<void> {
 // Post (spec 4.6, D-59): the checks run in the backend first, then the program is written to a
 // file the user chooses. A refusal names the failed checks and writes nothing. The checks can
 // refresh stored results before a refusal, so the summary is read again.
+// The clearance check before Post (D-78): the program's clearance and the operations that differ
+// from it. The dialog lists them; Proceed posts at the program clearance.
+export interface ClearanceWarning {
+  opId: string;
+  name: string;
+  clearance: number;
+  setupStandard: number;
+}
+export interface ClearanceCheck {
+  programClearance: number;
+  warnings: ClearanceWarning[];
+}
+
+export const clearancePrompt = reactive<{ open: boolean; busy: boolean; check: ClearanceCheck | null }>({
+  open: false,
+  busy: false,
+  check: null,
+});
+
 export async function postProgram(): Promise<void> {
   if (!session.summary || locked()) return;
+  let check: ClearanceCheck;
+  try {
+    check = await invoke<ClearanceCheck>("clearance_check");
+  } catch (err) {
+    notify(String(err));
+    return;
+  }
+  if (check.warnings.length) {
+    clearancePrompt.check = check;
+    clearancePrompt.open = true;
+    return;
+  }
+  await postAndSave(false);
+}
+
+// Proceed on the clearance warning: post at the program clearance. The project is not changed.
+export async function proceedPost(): Promise<void> {
+  clearancePrompt.busy = true;
+  try {
+    await postAndSave(true);
+  } finally {
+    clearancePrompt.busy = false;
+    clearancePrompt.open = false;
+    clearancePrompt.check = null;
+  }
+}
+
+export function cancelPost(): void {
+  if (clearancePrompt.busy) return;
+  clearancePrompt.open = false;
+  clearancePrompt.check = null;
+}
+
+// Post, then save the program to a path the user picks. `proceed` plans at the program clearance.
+async function postAndSave(proceed: boolean): Promise<void> {
   let program: string;
   try {
-    const [text, summary] = await invoke<[string, SessionSummary]>("post_project");
+    const [text, summary] = await invoke<[string, SessionSummary]>("post_project", { proceed });
     program = text;
     session.summary = summary;
   } catch (err) {
@@ -342,7 +397,8 @@ export async function closeProject(discard: boolean): Promise<void> {
 // Close and Open with unsaved edits (D-73). A clean project goes ahead at once. A project with
 // unsaved edits asks first: Save, Don't Save, or Cancel. The dialog is CloseDialog.vue. `next` says
 // what follows the answer.
-export const closePrompt = reactive<{ open: boolean; busy: boolean; next: "close" | "open" }>({
+// next: what the prompt goes on to. "quit" is the window close or Cmd+Q (D-79).
+export const closePrompt = reactive<{ open: boolean; busy: boolean; next: "close" | "open" | "quit" }>({
   open: false,
   busy: false,
   next: "close",
@@ -366,7 +422,9 @@ export async function saveAndContinue(): Promise<void> {
     await saveProject();
     if (!session.summary || session.summary.dirty) return;
     closePrompt.open = false;
-    if (closePrompt.next === "close") {
+    if (closePrompt.next === "quit") {
+      await invoke("quit_app");
+    } else if (closePrompt.next === "close") {
       await closeProject(false);
     } else {
       const path = await pickProjectFile();
@@ -382,6 +440,11 @@ export async function saveAndContinue(): Promise<void> {
 export async function discardAndContinue(): Promise<void> {
   closePrompt.busy = true;
   try {
+    if (closePrompt.next === "quit") {
+      closePrompt.open = false;
+      await invoke("quit_app");
+      return;
+    }
     if (closePrompt.next === "close") {
       closePrompt.open = false;
       await closeProject(true);
@@ -395,6 +458,15 @@ export async function discardAndContinue(): Promise<void> {
   } finally {
     closePrompt.busy = false;
   }
+}
+
+// The window close or Cmd+Q with unsaved edits: the backend holds the exit and asks here (D-79).
+export function listenForQuitRequests(): Promise<() => void> {
+  return listen("quit-requested", () => {
+    if (closePrompt.open) return;
+    closePrompt.next = "quit";
+    closePrompt.open = true;
+  });
 }
 
 export function cancelPrompt(): void {

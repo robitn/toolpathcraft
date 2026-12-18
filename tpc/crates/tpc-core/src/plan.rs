@@ -465,6 +465,71 @@ impl Planner {
     }
 }
 
+/// One operation whose clearance Z is not the program's (spec 4.4, D-78).
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClearanceWarning {
+    pub op_id: String,
+    pub name: String,
+    pub clearance: f64,
+    /// The clearance the operation's setup gives by default.
+    pub setup_standard: f64,
+}
+
+/// The clearance Z check before Post (D-78). `program_clearance` is the highest standard clearance
+/// of the setups that hold operations, the one height the program can use for every operation (M1).
+/// `warnings` names each operation whose own clearance differs from it.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClearanceCheck {
+    pub program_clearance: f64,
+    pub warnings: Vec<ClearanceWarning>,
+}
+
+pub fn clearance_check(project: &Project) -> Result<ClearanceCheck, String> {
+    let profile = &project.machine.snapshot;
+    let mut rows = Vec::with_capacity(project.operations.len());
+    for op in &project.operations {
+        let setup = project
+            .setups
+            .iter()
+            .find(|s| s.id == op.setup_id)
+            .ok_or_else(|| format!("operation '{}' references unknown setupId '{}'", op.id, op.setup_id))?;
+        let tool = project
+            .tools
+            .iter()
+            .find(|t| t.id == op.tool_id)
+            .ok_or_else(|| format!("operation '{}' references unknown toolId '{}'", op.id, op.tool_id))?;
+        let settings = crate::project::settings_for(op, setup, tool, profile)?;
+        rows.push((op, crate::strategy::standard_clearance(setup.stock_box.max[2], &crate::project::machine_of(profile)), settings.clearance));
+    }
+    if rows.is_empty() {
+        return Err("project has no operations".into());
+    }
+    let program_clearance = rows.iter().map(|(_, std, _)| *std).fold(f64::NEG_INFINITY, f64::max);
+    let warnings = rows
+        .iter()
+        .filter(|(_, _, clearance)| (clearance - program_clearance).abs() > TOL)
+        .map(|(op, std, clearance)| ClearanceWarning {
+            op_id: op.id.clone(),
+            name: op.name.clone(),
+            clearance: *clearance,
+            setup_standard: *std,
+        })
+        .collect();
+    Ok(ClearanceCheck { program_clearance, warnings })
+}
+
+/// A copy of the project in which every operation's clearance is `clearance`. Post plans this copy
+/// when the user proceeds past the clearance warning. The project itself is not changed (D-78).
+pub fn with_program_clearance(project: &Project, clearance: f64) -> Result<Project, String> {
+    let mut copy = project.clone();
+    for op in &mut copy.operations {
+        crate::strategy::set_path(&mut op.strategy.parameters, "heights.clearance", serde_json::Value::from(clearance))?;
+    }
+    Ok(copy)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -519,6 +584,29 @@ mod tests {
         let changes = ev.iter().filter(|e| matches!(e, Event::ToolChange { .. })).count();
         assert_eq!(changes, 2);
         assert_eq!(ev.last(), Some(&Event::ProgramEnd));
+    }
+
+    #[test]
+    fn clearance_check_is_quiet_when_every_operation_is_at_the_program_clearance() {
+        let (p, _) = f1();
+        let c = clearance_check(&p).unwrap();
+        assert_eq!(c.program_clearance, 25.0, "F1's stock top is 0, so the standard is 25 above it");
+        assert!(c.warnings.is_empty(), "{:?}", c.warnings);
+    }
+
+    #[test]
+    fn an_operation_off_the_program_clearance_is_named_and_proceeding_plans_at_the_program_clearance() {
+        let (mut p, t) = f1();
+        set_param(&mut p.operations[1], "heights.clearance", Value::from(40.0));
+        let c = clearance_check(&p).unwrap();
+        assert_eq!(c.program_clearance, 25.0);
+        assert_eq!(c.warnings.len(), 1, "{:?}", c.warnings);
+        assert_eq!(c.warnings[0].op_id, p.operations[1].id);
+        assert_eq!(c.warnings[0].clearance, 40.0);
+        assert!(plan(&p, &t).unwrap_err().contains("must share one clearance"));
+        let copy = with_program_clearance(&p, c.program_clearance).unwrap();
+        assert!(plan(&copy, &t).is_ok(), "the copy plans");
+        assert_eq!(p.operations[1].strategy.parameters["heights"]["clearance"], 40.0, "the project is unchanged");
     }
 
     #[test]

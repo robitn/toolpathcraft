@@ -8,7 +8,8 @@ mod library_commands;
 mod project_commands;
 
 use std::path::{Path, PathBuf};
-use tauri::{Manager, PhysicalPosition, PhysicalSize, WebviewWindow, WindowEvent};
+use std::sync::atomic::{AtomicBool, Ordering};
+use tauri::{Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow, WindowEvent};
 use tpc_core::ir::Event;
 use tpc_core::plan::plan;
 use tpc_core::profile::MachineProfile;
@@ -112,6 +113,37 @@ fn save_window_on_close(win: &WebviewWindow, dir: PathBuf) {
     });
 }
 
+/// The event that asks the frontend to show the save prompt before the app quits (D-79).
+const QUIT_REQUEST_EVENT: &str = "quit-requested";
+
+/// Set by `quit_app` once the user has saved or chosen Don't Save. The exit is then let through.
+static QUIT_CONFIRMED: AtomicBool = AtomicBool::new(false);
+
+fn has_unsaved_edits(app: &tauri::AppHandle) -> bool {
+    app.try_state::<project_commands::SessionState>()
+        .is_some_and(|s| project_commands::has_unsaved_edits(s.inner()))
+}
+
+/// Closing the window with unsaved edits asks first (D-79). The close is held until the prompt
+/// answers, and `quit_app` then exits.
+fn guard_window_close(win: &WebviewWindow, app: tauri::AppHandle) {
+    win.on_window_event(move |event| {
+        if let WindowEvent::CloseRequested { api, .. } = event {
+            if !QUIT_CONFIRMED.load(Ordering::SeqCst) && has_unsaved_edits(&app) {
+                api.prevent_close();
+                let _ = app.emit(QUIT_REQUEST_EVENT, ());
+            }
+        }
+    });
+}
+
+/// Called by the save prompt once the edits are saved or dropped. Lets the exit through.
+#[tauri::command]
+fn quit_app(app: tauri::AppHandle) {
+    QUIT_CONFIRMED.store(true, Ordering::SeqCst);
+    app.exit(0);
+}
+
 fn main() {
     tauri::Builder::default()
         .setup(|app| {
@@ -120,6 +152,7 @@ fn main() {
             if let Some(win) = app.get_webview_window("main") {
                 restore_window(&win, &dir);
                 save_window_on_close(&win, dir);
+                guard_window_close(&win, app.handle().clone());
             }
             Ok(())
         })
@@ -162,6 +195,8 @@ fn main() {
             project_commands::update_model,
             project_commands::close_project,
             project_commands::post_project,
+            project_commands::clearance_check,
+            quit_app,
             project_commands::write_program,
             library_commands::get_tool_library,
             library_commands::get_default_preset,
@@ -171,6 +206,15 @@ fn main() {
             library_commands::save_machine_profile,
             library_commands::delete_machine_profile,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running ToolpathCraft");
+        .build(tauri::generate_context!())
+        .expect("error while building ToolpathCraft")
+        .run(|app, event| {
+            // Cmd+Q (ExitRequested) asks the same question as closing the window (D-79).
+            if let tauri::RunEvent::ExitRequested { api, .. } = event {
+                if !QUIT_CONFIRMED.load(Ordering::SeqCst) && has_unsaved_edits(app) {
+                    api.prevent_exit();
+                    let _ = app.emit(QUIT_REQUEST_EVENT, ());
+                }
+            }
+        });
 }

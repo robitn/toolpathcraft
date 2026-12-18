@@ -141,7 +141,9 @@ impl Session {
     /// model. Stored results that are out of date are replaced in one undoable step. If any
     /// operation fails, nothing is planned and every failed check is listed. Otherwise the
     /// program is planned.
-    pub fn plan_for_post(&mut self) -> Result<Vec<Event>, String> {
+    /// Run the checks and plan the program. With `proceed`, the user has accepted the clearance
+    /// warning (D-78): the program is planned at the program clearance, and the project is not changed.
+    pub fn plan_for_post(&mut self, proceed: bool) -> Result<Vec<Event>, String> {
         let solids = read_solids(&self.doc.step)?;
         let report = check_model_update(&self.doc.project, &solids, &solids)?;
         let stale = report.ops.iter().any(|o| {
@@ -165,6 +167,11 @@ impl Session {
             tools: self.doc.project.tools.clone(),
             extra: Default::default(),
         };
+        if proceed {
+            let clearance = crate::plan::clearance_check(&self.doc.project)?.program_clearance;
+            let copy = crate::plan::with_program_clearance(&self.doc.project, clearance)?;
+            return plan(&copy, &tools);
+        }
         plan(&self.doc.project, &tools)
     }
 
@@ -356,7 +363,7 @@ mod tests {
         // F1's stored checks say every operation is valid, but this model lowers the bottom to Z -6,
         // so OP03 (zBottom -8) now fails. Only the stored result is stale.
         let mut s = Session::new_unsaved(Document { project: f1_doc().project, step: step_bytes("f4/f4-d-shallow-bottom.step") });
-        let err = s.plan_for_post().unwrap_err();
+        let err = s.plan_for_post(false).unwrap_err();
         assert!(err.contains("OP03") && err.contains("depth bottom"), "{err}");
         assert!(s.document().project.operations[2].model_check.is_some(), "the fresh result is stored");
         assert_eq!(s.undo_label().as_deref(), Some("Check model"));
@@ -366,7 +373,7 @@ mod tests {
     #[test]
     fn post_of_a_valid_project_plans_and_adds_no_undo_step() {
         let mut s = Session::new_unsaved(f1_doc());
-        let events = s.plan_for_post().unwrap();
+        let events = s.plan_for_post(false).unwrap();
         assert!(!events.is_empty());
         assert_eq!(s.undo_label(), None, "nothing was out of date, so nothing was stored");
     }
@@ -374,7 +381,7 @@ mod tests {
     #[test]
     fn undoing_the_check_restores_the_stale_result() {
         let mut s = Session::new_unsaved(Document { project: f1_doc().project, step: step_bytes("f4/f4-d-shallow-bottom.step") });
-        let _ = s.plan_for_post();
+        let _ = s.plan_for_post(false);
         s.undo();
         assert_eq!(s.document().project.operations[2].model_check, None);
     }

@@ -216,7 +216,7 @@ pub struct LoadedProject {
     pub warnings: Vec<String>,
 }
 
-fn machine_of(profile: &MachineProfile) -> strategy::Machine {
+pub(crate) fn machine_of(profile: &MachineProfile) -> strategy::Machine {
     strategy::Machine {
         clearance_z: profile.clearance_z,
         max_spindle_rpm: profile.max_spindle_rpm,

@@ -73,6 +73,12 @@ pub(crate) const DRILL_CHIP_LOAD: f64 = 0.05;
 const Z_FEED_FRACTION: f64 = 1.0 / 3.0;
 const CLEARANCE_ABOVE_STOCK: f64 = 25.0;
 
+/// The clearance an operation gets by default on a setup (spec 4.4): the stock top plus the
+/// profile's `clearance_z`, or 25 mm above the stock top when the profile has none.
+pub fn standard_clearance(stock_top: f64, machine: &Machine) -> f64 {
+    stock_top + machine.clearance_z.unwrap_or(CLEARANCE_ABOVE_STOCK)
+}
+
 /// The built-in cutting data for a mill or a drill: (surface speed in m/min, chip load in mm per tooth).
 pub fn built_in_cutting(drill: bool) -> (f64, f64) {
     if drill {
@@ -120,7 +126,7 @@ impl Rule {
             Rule::StockBottom => c.stock_bottom,
             // The profile's clearance is a height above the stock top, so a model that sits high in the
             // STEP's frame still has clearance above retract (v4.63).
-            Rule::Clearance => c.stock_top + c.machine.clearance_z.unwrap_or(CLEARANCE_ABOVE_STOCK),
+            Rule::Clearance => standard_clearance(c.stock_top, &c.machine),
             Rule::SpindleRpm => built_in_linked(c).spindle_rpm,
             Rule::FeedXY => built_in_linked(c).feed_xy,
             Rule::FeedZ => built_in_linked(c).feed_z,

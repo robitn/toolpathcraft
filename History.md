@@ -9,6 +9,45 @@
 
 ---
 
+## Entry 61 — 2026-12-18
+
+**Summary:** Post now checks each operation's clearance Z before it plans, and names the operations that differ from the program clearance, with Cancel or Proceed (D-78). Closing the window or quitting with unsaved edits asks to save, as the in-app Close already did (D-79). The spec is at v4.68. A temporary CSS rule makes input boxes light grey so the number spinner arrows show.
+
+**Decisions**
+* **Post warns about clearance and can proceed (D-78, spec v4.67).** Architect's call, pending owner confirmation. Post needs one clearance Z for the whole program (the M1 rule). The program clearance is the highest standard clearance of the setups that hold operations: stock top plus the profile's `clearance_z`, or 25 mm when unset (4.4). Operations that differ are listed. Proceed plans a copy of the project at the program clearance. The project itself keeps each operation's own value and is not changed.
+* **Quit with unsaved edits asks first (D-79, spec v4.68).** Architect's call, pending owner confirmation. Window close and Cmd+Q are held while the project has unsaved edits, and show the D-73 dialog worded "before quitting". The in-app Close button is unchanged.
+
+**Work completed**
+1. **Clearance warning before Post** (`tpc-core/src/plan.rs`, `session.rs`, `project.rs`, `strategy.rs`). `clearance_check` returns the program clearance and the operations whose clearance differs from it. `with_program_clearance` makes the copy that Proceed plans. `plan_for_post` takes a `proceed` flag. The default clearance rule now lives in one function, `standard_clearance`, which the card's default also uses. Tests: `clearance_check_is_quiet_when_every_operation_is_at_the_program_clearance` and `an_operation_off_the_program_clearance_is_named_and_proceeding_plans_at_the_program_clearance`.
+2. **Tauri and dialog for Post** (`project_commands.rs`, `main.rs`, `session.ts`, `ClearanceDialog.vue`, `App.vue`). `clearance_check` is a new command, and `post_project` takes `proceed`. Post checks first and opens the dialog when operations differ. Proceed posts at the program clearance, and Cancel posts nothing.
+3. **Quit with unsaved edits** (`src-tauri/src/main.rs`, `project_commands.rs`, `session.ts`, `App.vue`, `CloseDialog.vue`). The window's close request and `ExitRequested` are held with `prevent_close` and `prevent_exit` while the project is dirty. The backend emits `quit-requested`, and the frontend shows the dialog. Save and Don't Save call `quit_app`, which sets a flag and exits. Test: `the_quit_prompt_is_for_unsaved_edits_only`.
+4. **Temporary input style** (`tpc/src/styles.css`). Input boxes have a light grey background and dark text, so the number spinner arrows show. The rule is marked temporary in the file.
+5. **Spec.** v4.67 (D-78) and v4.68 (D-79) revision notes, with rows in the decided table.
+
+**Checks**
+* `cargo test -p tpc-core`: 193 passed.
+* `cargo test -p tpc-app`: 35 passed, 1 ignored (already ignored before this entry).
+* `vue-tsc --noEmit` clean. `vite build` passes.
+
+**Not verified in the app**
+* The Post clearance dialog.
+* Window close and Cmd+Q with unsaved edits.
+* Whether the `core:default` permission covers the `listen` call for `quit-requested`. If the quit dialog never appears, check this first.
+
+The app was running in another session on port 1420, so no app checks were run in this session.
+
+**Records created**
+* None. No tools, machines, setups or projects were created or saved in this session.
+
+**Open**
+* **Clearance**: the owner confirms the 25 mm rule and the highest-default rule for several setups (D-78). Whether operations may keep their own clearance in one program is undecided. That would need a planner change.
+* **Quit**: the owner confirms D-79. Test the close and Cmd+Q paths in the app.
+* **Stock** (carried from Entry 60): the owner chooses one of the three options.
+* **Temporary input style**: remove it when the spinner fix is made.
+* **Spec**: D-77, D-78 and D-79 and the v4.66 to v4.68 notes await the owner's confirmation.
+
+---
+
 ## Entry 60 — 2026-12-18
 
 **Summary:** The stock box no longer flickers over the model: its faces and edges are pulled towards the camera, as the model's edge lines already were. A toolpath refusal caused by two tools on one T number now has a remedy: the Tool Library dialog refreshes the project's tool copies from the library (D-77). The spec gets a table of contents with explicit section anchors, and revision v4.66.

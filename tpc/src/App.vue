@@ -12,10 +12,11 @@ import MachineChooserDialog from "./components/MachineChooserDialog.vue";
 import SetupDialog from "./components/SetupDialog.vue";
 import UpdateModelDialog from "./components/UpdateModelDialog.vue";
 import CloseDialog from "./components/CloseDialog.vue";
+import ClearanceDialog from "./components/ClearanceDialog.vue";
 import { updateModel } from "./updateModel";
 import { useManagersStore } from "./managers";
 import { useBrowserStore } from "./browser";
-import { closePrompt, session, dismissToast, openProject, redo, refreshSession, saveProject, saveProjectAs, uiState, undo } from "./session";
+import { clearancePrompt, closePrompt, listenForQuitRequests, session, dismissToast, openProject, redo, refreshSession, saveProject, saveProjectAs, uiState, undo } from "./session";
 
 const browser = useBrowserStore();
 const managers = useManagersStore();
@@ -44,14 +45,19 @@ function onKey(e: KeyboardEvent) {
   }
 }
 
+let unlistenQuit: (() => void) | null = null;
 onMounted(() => {
   window.addEventListener("keydown", onKey);
+  void listenForQuitRequests().then((fn) => (unlistenQuit = fn));
   void refreshSession();
   // The card position and the operations view come back from the last session (spec 8.5).
   uiState().then((ui) => browser.applyUiState(ui), () => {});
 });
 
-onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
+onBeforeUnmount(() => {
+  window.removeEventListener("keydown", onKey);
+  unlistenQuit?.();
+});
 </script>
 
 <template>
@@ -72,6 +78,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
     <SetupDialog v-if="managers.open === 'setup'" />
     <UpdateModelDialog v-if="updateModel.preview" />
     <CloseDialog v-if="closePrompt.open" />
+    <ClearanceDialog v-if="clearancePrompt.open" />
     <div v-if="session.toast" class="toast" @click="dismissToast">{{ session.toast }}</div>
   </div>
 </template>

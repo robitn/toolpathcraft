@@ -9,7 +9,9 @@ const name = computed(() => {
   return path ? (path.split(/[\\/]/).pop() ?? path) : "Untitled";
 });
 const canSave = computed(() => !!session.summary?.hasModel);
-const action = computed(() => (closePrompt.next === "open" ? "opening another project" : "closing"));
+const action = computed(() =>
+  closePrompt.next === "open" ? "opening another project" : closePrompt.next === "quit" ? "quitting" : "closing",
+);
 
 // Escape is Cancel, as in the other dialogs. Save is the default button and takes focus on open.
 function onKey(e: KeyboardEvent) {

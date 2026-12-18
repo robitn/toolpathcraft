@@ -22,6 +22,10 @@ input, select {
   background: #171b20; border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px; min-width: 0;
 }
 input:disabled, select:disabled { color: var(--dis); }
+/* Temporary: input boxes are light grey, so the number spinner arrows show. On the dark field they
+   were invisible. Remove when a proper fix for the spinners is made. */
+input { background: #d4d8dd; color: #1a1f25; border-color: #9aa3ad; }
+input:disabled { color: #6b7480; }
 .muted { color: var(--muted); }
 .small { font-size: 11px; }
 .spacer { flex: 1; }

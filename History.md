@@ -41,7 +41,7 @@
 
 **Checks**
 * The UI build and post are verified by the app's own result and by reading the posted file. The first comparison was the line-by-line modal `cmp.py` plus reading. It was replaced by the cut-shape test (item 4), and the UI output passes that test. Code changed in this session: `f3c2d15` (stock box focus, committed) and the golden test file (item 4, uncommitted).
-* Not done in this session: the Windows build check (OD-7), which cannot run on this Mac. Undo/Redo and the Update model report were done later; see "Later in the session" below.
+* Not done in this session: the Windows build check (OD-7), which cannot run on this Mac. The owner then removed it from M1 (D-76, see "Later in the session"). Undo/Redo and the Update model report were done later.
 
 **Created (owner's test records, in `TPC_SandBucket`, not in `testdata/`)**
 * `F1-walkthrough.tpc` and `F1-walkthrough.nc`: a copy of the F1 fixture, opened and posted from the first pass.
@@ -56,6 +56,7 @@
 * **Plan file.** `~/.claude/plans/functional-crunching-breeze.md` describes the same work as Entry 58 items 6 to 8. It is stale. Deleted on the owner's OK.
 * **Dev app restarted** when the test file changed, so the applied in-app model was discarded. The saved `F1-ui.tpc` was not affected.
 * **Checks:** `cargo test --workspace` passes with the new test.
+* **Windows removed from M1 (owner direction, 2026-12-17: "Remove Windows from M1.").** The Windows build check (OD-7) is not part of the M1 exit or the M1b exit. It is done after M1, with macOS first. Windows stays a target. Spec v4.65: revision note, Section 12 exit lines, the OD-7 row, Section 13.3 D-76 (new), and the two Windows notes that named the M1 check. Earlier revision notes are kept as history.
 
 **Open items**
 * Owner: whether the default tool and feeds on a new card should follow the tool when it changes.

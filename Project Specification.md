@@ -1,4 +1,4 @@
-# ToolpathCraft — Technical Specification (v4.64)
+# ToolpathCraft — Technical Specification (v4.65)
 
 > **Status:** Active. Standalone CAM application for a single user. Replaces the Fusion-based design (archived in `archive/Project Specification - Fusion Archive (v2.2).md`).
 > **Project name:** `ToolpathCraft` (alias `tpc`)
@@ -7,7 +7,9 @@
 > **Current focus:** milling. Lathe turning is deferred (OD-10).
 > **Decisions:** Section 13. Open items are listed in Section 13.1.
 
-**Revision notes (v4.64, 2026-12-17):**
+**Revision notes (v4.65, 2026-12-17):**
+- **The Windows build check is not part of M1 (12, 13.2 OD-7, D-76).** Owner direction, 2026-12-17: "Remove Windows from M1." The M1 exit and the M1b exit no longer include the Windows build check. Windows stays a target (Section 10, OD-7), and its build check is done after M1, with macOS first as before. The M1b exit criteria are otherwise unchanged. Earlier notes that name the Windows check at M1b exit are kept as history.
+
 - **The golden comparison checks the cut shape, not the line-by-line motion (11.2, D-75).** Owner direction, 2026-12-17. The F1 island written by the app (three 120° arcs from a 3-vertex circle, starting at its largest-x vertex) cuts the same circle as the golden (two half-circles from (6, 0)). The old index-based comparison counted 65 differences from that one shift. The comparison now reduces both programs to the cut: each XY feed move as a directed piece at its Z level with its feed, arcs broken at fixed 15° angles, collinear lines that run the same way joined, and drill cycles compared by their parameters. Rapids, plunges, the loop start point, the piece order and tool numbers are not compared. The golden test (`f1_matches_golden`) and the posted-file check (`f1_compare_posted_file`, ignored, reads `F1_COMPARE_FILE`) use this rule. The exact tolerances (0.001 mm, 15°) were confirmed by the owner, 2026-12-17.
 - **Loop check is XY-projected; depths fill from the model; the work zero starts at the stock top (4.4, 4.6 check 2, 5.3, 8.4, D-66 amended, D-74).** Owner direction, 2026-12-17, after a contour picked on the part's bottom edge produced no toolpath. The 3D check put each loop vertex at `depthTop` and measured it against the model's edges, so a loop on any edge not at `depthTop` failed, although the planner cuts only the loop's XY. (1) Check 2 now measures each vertex in the XY plane against the model's edges projected onto XY, at any height, within 0.01 mm. Checks 3 to 5 are unchanged. (2) When an outline is picked on the operation card, Depth bottom that still holds its built-in value and has nothing staged takes the lowest height of the picked edges, so a pocket picked on its floor cuts to the floor. Depth top stays at the stock top. A value the user set stays. The card says so in a toast. (An earlier draft filled Depth top and Depth bottom from the model's box; it cut a pocket to the model's bottom.) (3) A new project, or a setup with an empty stock box that takes a model, puts its work zero at the stock top (X and Y stay at the STEP's zero). An origin the user already set, and existing projects, are not changed. Architect's call, pending owner confirmation: the owner was unsure about the origin default.
 - **Default clearance is above the stock top (4.4).** The default `heights.clearance` was the profile's `clearance_z` used as a model-frame height, while retract is stock top + 5. A model whose stock top is above 20 mm (the STEP's own zero) gave clearance below retract, so the planner refused every operation of the three strategies, and the row still showed a green check. The default is now stock top + `clearance_z`. Operations already stored keep their values. A planner refusal of a valid operation now shows as a toast for the selected operation.
@@ -496,7 +498,7 @@ Owned by ToolpathCraft. No Fusion field names (D-2).
 
 **Location (D-22, amended 2026-12-16):** the library is a SQLite database, `library.db`, in the OS user folder, not in a project. Tools, machine profiles, and `userDefaults` are tables in it (Section 9.1):
 * macOS: `~/Library/Application Support/ToolpathCraft/library.db`
-* Windows: `%APPDATA%\ToolpathCraft\library.db` (not yet verified; to be confirmed at the Windows build check, OD-7)
+* Windows: `%APPDATA%\ToolpathCraft\library.db` (not yet verified; to be confirmed at the Windows build check after M1, D-76)
 
 The folder name is set explicitly. Tauri's default app data folder is named after the bundle identifier (`app.tpc.desktop`), so the code must set the path itself. This was checked in the Tauri 2.13 source, not tested on a machine.
 A project does not reference the library by path. It keeps a snapshot of each tool it uses (Section 4.5).
@@ -1193,7 +1195,7 @@ Every 3+1 program is dry-run on the machine (air cut, spindle off, or stock remo
 | Debug build / one-line rebuild | 18 s / 0.45 s | not measured |
 | Crates in the tree | 115 | not counted |
 | C or C++ compiled | None on macOS arm64 (`cc` is not in the tree for this target) | Prebuilt OCCT binary downloaded by `cadrum` |
-| Windows, Linux | `cargo check` passes for `x86_64-pc-windows-msvc` and `x86_64-unknown-linux-gnu`. Link and run **not tested** | Windows not verified (OD-7) |
+| Windows, Linux | `cargo check` passes for `x86_64-pc-windows-msvc` and `x86_64-unknown-linux-gnu`. Link and run **not tested** | Windows not verified (D-76, after M1) |
 
 **Licence audit against `CLAUDE.md` Build Sources**
 * Every crate is from crates.io. No Git, path, or prebuilt-binary dependencies. All `monstertruck-*` crates are Apache-2.0.
@@ -1228,7 +1230,7 @@ Every 3+1 program is dry-run on the machine (air cut, spindle off, or stock remo
 * **Status (v3.10, M1 rework to 4.4):** not committed. Done: the user folder, profile and tool-library snapshots, settings and UI state (D-22). Done: strategy declarations and four-layer defaults (`strategy.rs`), load-time fill and validation, unknown keys kept at every level, the typed view the planner reads, and `new_operation`. F1 is split into one G81 and one G83 operation (OP03, OP04). No migrations exist yet: a lower `schemaVersion` is refused, not migrated. Presets are read by `load_preset` but the app does not call it yet. Not done: the operation dialog (8.4), and writing presets (S2). The golden is regenerated (11.2). The golden test passes after the two planner defects in 11.2 were fixed. Startup errors show only in the terminal, not in a dialog.
 * **Code check (v4.14, 2026-12-13, by grep, not by running tests):** `tpc/crates/` holds `tpc-core`, `tpc-geom`, and `tpc-post` only. `tpc-bridge` and `tpc-sim` do not exist yet, which matches the staging. The code still reads `project.tpc.json`, still has `face_name` (`project.rs`, `plan.rs`), and has no `arc_format` setting (D-45). The v4.2 to v4.14 UI items (Sections 8.2 to 8.9) are not built. `src/` holds only `App.vue` and the mesh and toolpath codecs.
 * Exit: F1 golden test passes (Section 11.2). F4 model-update fixtures pass (Section 11.1). F5 AP214 fixture reads (Section 11.1). The UI exit is the M1b exit below.
-* Windows build check at M1 exit (OD-7), which is the M1b exit.
+* The Windows build check is not part of M1 or the M1b exit (D-76, OD-7). It is done after M1.
 * **M1 staging (v4.22, D-52).** M1 runs in two stages. The UI mockup is ported in M1b, not before.
   * **M1a — engine.** Everything in the M1 list above except the real UI: the `.tpc` container, STEP import, `Update model…` checks, strategy declarations and defaults, the contour, pocket and drill planners, the Rhai post engine with the Centroid dialect, and the undo/redo command stack in `tpc-core` (D-35). The Tauri commands for these exist and are callable from the frontend. **Gate to start M1b:** the F1 golden test passes (Section 11.2), the F4 and F5 fixtures pass (Section 11.1), and the command stack passes its unit tests. Reason: porting the mockup onto invented toolpaths and a JS-only state would be thrown away. With the gate passed, the port binds to real data.
   * **M1b — UI port (the "meld").** The mockup is a design reference and is frozen at the gate: no new mockup features, and design changes go to the spec. Port rules:
@@ -1237,7 +1239,7 @@ Every 3+1 program is dry-run on the machine (air cut, spindle off, or stock remo
     * Order: (1) shell, layout, ribbon, icons and CSS; (2) viewport, View Cube and viewport bar on the real mesh IPC; (3) browser tree and `BrowserItem` on real operations; (4) operation card; (5) playback bar on the real toolpath IPC (`toolpathCodec.ts`); (6) tool library and machine profile managers; (7) undo/redo and Update model report.
     * The icons, CSS, `ViewCube.vue`, `ViewportBar.vue` and `BrowserItem.vue` are expected to carry over with little change. Playback timing in `playback.js` is reused with real block feeds.
     * After the M1b exit, the local `Scrapbook/ui-mockup/` (not in the repository) is archived or removed. The owner confirms which.
-  * **M1b exit:** the UI drives F1 end to end: open a STEP, add contour, pocket and drill operations, edit them through cards, see the toolpaths, post, and the output matches the golden `.nc`. Undo/Redo and the Update model report work in the UI. The Windows build check (OD-7) is at the M1b exit.
+  * **M1b exit:** the UI drives F1 end to end: open a STEP, add contour, pocket and drill operations, edit them through cards, see the toolpaths, post, and the output matches the golden `.nc`. Undo/Redo and the Update model report work in the UI. The Windows build check is not part of this exit (D-76).
 
 **M1.5 — MCP server (v4.0, Section 9.4)**
 * Local MCP server in the app: open a STEP, create setups and operations, run model-update checks, generate and post a program.
@@ -1282,7 +1284,7 @@ Every 3+1 program is dry-run on the machine (air cut, spindle off, or stock remo
 | **OD-4** | Stock model and collision in S2 | Voxel heightfield, 0.1 mm grid. | Section 5.5. |
 | **OD-5** | Pocketing strategies in S1 | Contour-parallel only. | Section 5.2. Zig-zag and adaptive are deferred. |
 | **OD-6** | Geometry input in S1 | Explicit selection. | D-8. No feature recognition in S1. |
-| **OD-7** | Platform order | macOS first. | Windows build check at M1 exit. |
+| **OD-7** | Platform order | macOS first. Decided (D-76): the Windows build check is not part of M1 and is done after M1. | Windows build check after M1 (D-76). |
 | **OD-3** | Live SolidCraft sync | Withdrawn in v4.0 (D-24). The STEP file is the only input. |  |
 | **OD-8** | SolidCraft repo pin | Withdrawn in v4.0 (D-24). No SolidCraft dependency. | Section 14.1. |
 | **OD-9** | Overlap with SolidCraft's planned CAM | Withdrawn in v4.0 (D-24). The overlap no longer applies to a companion design. | Section 14.2. |
@@ -1371,6 +1373,7 @@ Every 3+1 program is dry-run on the machine (air cut, spindle off, or stock remo
 | **D-73** | Owner direction, 2026-12-17. Closing a project with unsaved edits asks first, in a dialog: "Save changes to <name> before closing?" with Don't Save, Cancel, and Save (default). Save writes the project as Save does and closes once it is written; a cancelled Save As keeps the dialog open. Don't Save discards the edits and closes. Cancel and Escape keep the project open. A project with no model is not saved, so Save is greyed with its reason. Clean projects close at once. Replaces the second click of D-69. From v4.61, Open… and Ctrl/Cmd+O ask the same way before the file dialog opens (see v4.61). Architect's calls, pending owner confirmation: the wording, the Save default and Enter, and the greyed Save with no model. |
 | **D-74** | Owner direction, 2026-12-17. A contour picked on any model edge, including the bottom edge, gets a toolpath. (1) Check 2 of Section 4.6 is XY-projected: a loop vertex must lie within 0.01 mm, in XY, of an edge of the model projected onto the XY plane, at any Z. The previous reading placed the vertex at `depthTop` in 3D, which rejected loops the planner could cut. (2) Picking an outline sets Depth bottom to the lowest height of the picked edges when it still holds its built-in value; Depth top is unchanged. The owner's pocket test (2026-12-17) cut to the model's bottom under the earlier rule. (3) The work zero starts at the stock top for a new project or an empty-stock setup, so the program's Z0 is the top of the part (amends D-66, which started the origin at the model's zero). The stock stays the model's bounding box and the heights stay derived from the stock top. Architect's call, pending owner confirmation: (3), because the owner was unsure. |
 | **D-75** | Owner direction, 2026-12-17. The golden comparison (11.2) checks the cut shape, not the motion line by line. A circle or straight edge may be written in a different number of commands, and a loop may start at a different vertex, so long as the cut is the same. Both programs are reduced to their XY feed moves at each Z level, with arcs split at fixed 15° angles and collinear lines joined, and the drill cycles are compared by their parameters. The F1 golden stays hand-written; the app's output is checked against it by this rule, and the test and the posted-file check use the same rule. The owner's F1 build (2026-12-17) produced an island of three 120° arcs from its largest-x vertex, and the golden writes two half-circles from (6, 0). The cut is the same, so the rule accepts both. Owner confirmed the 15° arc step and the 0.001 mm tolerance, 2026-12-17. |
+| **D-76** | Owner direction, 2026-12-17: "Remove Windows from M1." The Windows build check (OD-7) is not part of M1 or of the M1b exit (Section 12). It is done after M1, with macOS first as before. Windows stays a target (Section 10). Earlier notes that name the Windows check at M1 or M1b exit are kept as history. Section 14's Windows cargo-check record is unchanged. |
 
 ---
 

@@ -9,6 +9,51 @@
 
 ---
 
+## Entry 59 — 2026-12-17
+
+**Summary:** The F1 fixture was built through the UI for the first time: four operations on a new project, all valid, posted, and compared with the golden. Compared by cut shape (D-75), the UI output matches the golden. The pocket island is the same circle written in a different number of arcs, and the tool numbers differ because the project library numbers its tools differently. The session also committed the stock-box focus change and changed the golden test to compare cut shape.
+
+**Decisions**
+* **The golden comparison checks the cut shape, not the motion line by line (D-75, spec v4.64).** Owner direction, 2026-12-17. A circle or straight edge may be written in a different number of commands, and a loop may start at a different vertex, so long as the cut is the same. The F1 golden is unchanged.
+* Owner's earlier answers still apply: rim pick left as is (Depth bottom from a top-edge pick is the model top), and the stock box focus behaviour as in `f3c2d15`.
+
+**Work completed**
+1. **Stock box while its Setup row has focus** (`f3c2d15`, committed and pushed). `browser.ts` holds `stockHidden` and `setStockShown`. The setup row takes focus and hides the box on blur. A row's ⋯ menu keeps it shown.
+2. **F1 built in the UI** on `TPC_SandBucket/F1-ui.tpc` (imported from `f1-fusion.step`, setup "Top", WCS G54):
+   * OP01 Pocket 1: T3 6 mm flat endmill, feed XY 1200, feed Z 400, spindle 12000, flood. Outline on the pocket's near rim (Z 0), Depth bottom typed -4, island on the cylinder top rim, Depth top 0, stepdown 2, stepover 2.4, climb. Clearance 25, retract 5, feed to height 5.
+   * OP02 Contour 1: T3, feed XY 1200, feed Z 400, spindle 12000. Outline on the boss's front-left outer rim, Depth bottom typed -4, Depth top 0, stepdown 2, climb. Feed to height 5.
+   * OP03 Drill 1: T4 3.3 mm drill, feed Z 150, spindle 2000, G81, one point at (−26, 0), Z bottom -8, clearance 25, retract 5.
+   * OP04 Drill 2: T4, feed Z 150, spindle 2000, G83, one point at (26, 0), Z bottom -8, peck 2, clearance 25, retract 5.
+   * All four rows show green, and their toolpaths draw.
+3. **Post** from the UI to `TPC_SandBucket/F1-ui.nc`, then compared with `testdata/f1/F1-golden.nc`:
+   * The drill blocks match: `G98 G81` at X-26 and `G98 G83` at X26 with Q2, R5, Z-8, F150, S2000, and `G80` after each.
+   * The outer rectangle, both crescents and the contour match.
+   * The pocket island is the same circle but starts at (3, −5.196) and is written as three 120° arcs. The golden starts at (6, 0) with two half-circles. The planner applies D-71 to the vertices it has, so the cut is the same. The earlier line-by-line compare (`cmp.py`) reported 65 differences from segment 9 on, all caused by this one index shift. Under the cut-shape rule the output matches (see item 4).
+   * Tool numbers: T3 for the 6 mm and T4 for the drill, where the golden has T1 and T2. G43 H follows the same numbers.
+   * Header, footer, M-codes and tool numbers are not compared (spec 11.2).
+4. **Golden test by cut shape** (`tpc/crates/tpc-post/tests/golden_f1.rs`, D-75). Replaces the index-based comparison. Each XY feed move is a directed piece at its Z level with its feed, arcs are split at fixed 15° angles, and collinear lines that run the same way are joined. Drill cycles are compared by parameters. Two fixes found while testing the rule: a grid point on an arc end is not a new break, and 0° and 360° are one break. Checks: `f1_matches_golden` passes on the fixture output; the posted-file check (`f1_compare_posted_file`, ignored, reads `F1_COMPARE_FILE`) reports `F1-ui.nc` and `F1-walkthrough.nc` as matching; two altered copies of the golden fail (a drill depth -8 to -7, and a cutting move X -12 to -12.5). `cargo test -p tpc-post` passes. Spec v4.64 (11.2, D-75) and `testdata/f1/F1.md`'s checks list are updated.
+
+**Observations (not fixed)**
+* A tool change on the card does not refresh stepover, stepdown or the speed defaults. They still reflect the previous tool (2.54 and 2.116667 for the 6.35 mm tool). They had to be set by hand.
+* Changing the spindle recalculates the linked feeds (feed XY and feed Z). Feed values set before the spindle must be entered again afterwards.
+* The drill card's tool default is T2 (5 mm twist drill). The drill cycle ignores Feed XY, so it was left at its recalculated value.
+* A rim pick sets Depth bottom to Z 0, which cuts nothing for a pocket. Already open; owner left it as it is.
+
+**Checks**
+* The UI build and post are verified by the app's own result and by reading the posted file. The first comparison was the line-by-line modal `cmp.py` plus reading. It was replaced by the cut-shape test (item 4), and the UI output passes that test. Code changed in this session: `f3c2d15` (stock box focus, committed) and the golden test file (item 4, uncommitted).
+* Not done in this session: Undo and Redo in the UI, the Update model report in the UI, and the Windows build check (OD-7). None of these were tested.
+
+**Created (owner's test records, in `TPC_SandBucket`, not in `testdata/`)**
+* `F1-walkthrough.tpc` and `F1-walkthrough.nc`: a copy of the F1 fixture, opened and posted from the first pass.
+* `F1-ui.tpc` and `F1-ui.nc`: the UI build described above.
+
+**Open items**
+* Owner: whether the default tool and feeds on a new card should follow the tool when it changes.
+* Still open from Entry 58: a pick on a top edge, and whether Hide should hide the selected operation.
+* Not committed.
+
+---
+
 ## Entry 58 — 2026-12-17
 
 **Summary:** A contour picked on the part's bottom edge now gets a toolpath. The loop check is XY-projected, picking an outline sets Depth bottom to the picked edge's height, and the work zero starts at the stock top. A saved lead-in default also blocked new contours silently, and it is recorded below. The session also wired operation Delete, drew the stock box, reworked edge picking, and made failures visible.

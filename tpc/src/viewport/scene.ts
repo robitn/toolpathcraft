@@ -67,6 +67,15 @@ const PICK_PX = 10;
 // A ray to an edge point may stop this much short of it and still count as unhidden, in mm.
 const OCCLUSION_TOL_MM = 0.2;
 
+// Overlays that lie on the model's faces (the stock faces and edges, the model's edge lines) are
+// pulled towards the camera. The default stock is the model's box, so its faces coincide with the
+// part's, and the depth test alone flickers there.
+function pullTowardCamera(m: THREE.Material) {
+  m.polygonOffset = true;
+  m.polygonOffsetFactor = -1;
+  m.polygonOffsetUnits = -4;
+}
+
 const VIEWS: Record<ViewName, Vec3> = {
   top: [0, 0, 1],
   bottom: [0, 0, -1],
@@ -217,10 +226,8 @@ export function createScene(container: HTMLElement): ViewportScene {
     if (onTop) {
       m.depthTest = false;
     } else {
-      // Lines sit on the faces they bound. Pull them towards the camera so they are not hidden.
-      m.polygonOffset = true;
-      m.polygonOffsetFactor = -1;
-      m.polygonOffsetUnits = -4;
+      // Lines sit on the faces they bound.
+      pullTowardCamera(m);
     }
     return new THREE.LineSegments(g, m);
   }
@@ -295,22 +302,23 @@ export function createScene(container: HTMLElement): ViewportScene {
       box.visible = b.visible !== false;
       const geo = new THREE.BoxGeometry(size[0], size[1], size[2]);
       const centre: Vec3 = [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2];
-      const faces = new THREE.Mesh(
-        geo,
-        new THREE.MeshBasicMaterial({
-          color: STOCK_COLOR,
-          transparent: true,
-          opacity: 0.12,
-          depthWrite: false,
-          side: THREE.DoubleSide,
-        }),
-      );
+      const faceMat = new THREE.MeshBasicMaterial({
+        color: STOCK_COLOR,
+        transparent: true,
+        opacity: 0.12,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      pullTowardCamera(faceMat);
+      const faces = new THREE.Mesh(geo, faceMat);
       faces.position.set(...centre);
-      const edges = new THREE.LineSegments(
-        new THREE.EdgesGeometry(geo),
-        new THREE.LineBasicMaterial({ color: STOCK_COLOR, transparent: true, opacity: 0.7, depthWrite: false }),
-      );
+      faces.renderOrder = 0;
+      const edgeMat = new THREE.LineBasicMaterial({ color: STOCK_COLOR, transparent: true, opacity: 0.7, depthWrite: false });
+      pullTowardCamera(edgeMat);
+      const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo), edgeMat);
       edges.position.set(...centre);
+      // The faces and edges share a centre, so their order is set here, not left to the sort's tie-break.
+      edges.renderOrder = 1;
       box.add(faces, edges);
       stockLayer.add(box);
     }

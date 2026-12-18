@@ -1,18 +1,25 @@
 <script setup lang="ts">
-// The Setup card (spec 8.5, D-66). Edit... on a setup folder opens it: the setup's name, its work
-// coordinate system (G54 to G59), its origin, its stock box, and the project's machine. The origin
-// and the stock box are in the model frame, in mm. OK applies the card as one undo step. A refused
-// value keeps the card open and says why. The machine is the project's, not the setup's (D-65), so
-// its row opens the machine chooser.
+// The Setup card (spec 8.5, D-66, D-80). Edit... on a setup folder opens it: the setup's name, its
+// work coordinate system (G54 to G59), its origin, its stock box, and the project's machine. The
+// origin and the stock box are in the model frame, in mm. The stock box is a relative size box
+// (the model plus offsets, following the model) or a fixed size box (min and max). OK applies the
+// card as one undo step. A refused value keeps the card open and says why. The machine is the
+// project's, not the setup's (D-65), so its row opens the machine chooser.
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { editSetup, session } from "../session";
-import type { SetupEdit } from "../session";
+import type { SetupEdit, StockAnchor, StockMode } from "../session";
 import { useBrowserStore } from "../browser";
 import { useManagersStore } from "../managers";
 import NumField from "./NumField.vue";
 
 const WCS_SLOTS = ["G54", "G55", "G56", "G57", "G58", "G59"];
 const AXES = ["X", "Y", "Z"];
+const SIZE_LABELS = ["Width (X)", "Depth (Y)", "Height (Z)"];
+const ANCHORS: { value: StockAnchor; label: string }[] = [
+  { value: "center", label: "Center" },
+  { value: "min", label: "Min" },
+  { value: "max", label: "Max" },
+];
 
 const browser = useBrowserStore();
 const managers = useManagersStore();
@@ -26,8 +33,14 @@ const operationCount = computed(
 const name = ref("");
 const slot = ref("G54");
 const origin = ref<number[]>([0, 0, 0]);
-const stockMin = ref<number[]>([0, 0, 0]);
-const stockMax = ref<number[]>([0, 0, 0]);
+const stockMode = ref<StockMode>("fixed");
+const stockSize = ref<number[]>([0, 0, 0]);
+const stockAnchor = ref<StockAnchor[]>(["center", "center", "center"]);
+const stockOffset = ref<number[]>([0, 0, 0]);
+const sideOffset = ref(0);
+const topOffset = ref(0);
+const bottomOffset = ref(0);
+const roundUp = ref(0);
 const error = ref("");
 const busy = ref(false);
 
@@ -41,10 +54,20 @@ onMounted(() => {
   name.value = s.name;
   slot.value = s.wcsSlot;
   origin.value = [...s.origin];
-  stockMin.value = [...s.stockMin];
-  stockMax.value = [...s.stockMax];
+  stockMode.value = s.stockMode;
+  stockSize.value = [...s.stockSize];
+  stockAnchor.value = [...s.stockAnchor];
+  stockOffset.value = [...s.stockOffset];
+  sideOffset.value = s.sideOffset;
+  topOffset.value = s.topOffset;
+  bottomOffset.value = s.bottomOffset;
+  roundUp.value = s.roundUp;
 });
 onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
+
+function setAnchor(i: number, e: Event) {
+  stockAnchor.value[i] = (e.target as HTMLSelectElement).value as StockAnchor;
+}
 
 // Escape is Cancel, as in the managers.
 function onKey(e: KeyboardEvent) {
@@ -74,8 +97,14 @@ async function ok() {
     name: name.value.trim(),
     wcsSlot: slot.value,
     origin: [origin.value[0], origin.value[1], origin.value[2]],
-    stockMin: [stockMin.value[0], stockMin.value[1], stockMin.value[2]],
-    stockMax: [stockMax.value[0], stockMax.value[1], stockMax.value[2]],
+    stockMode: stockMode.value,
+    sideOffset: sideOffset.value,
+    topOffset: topOffset.value,
+    bottomOffset: bottomOffset.value,
+    roundUp: roundUp.value,
+    stockSize: [stockSize.value[0], stockSize.value[1], stockSize.value[2]],
+    stockAnchor: [stockAnchor.value[0], stockAnchor.value[1], stockAnchor.value[2]],
+    stockOffset: [stockOffset.value[0], stockOffset.value[1], stockOffset.value[2]],
   };
   const refusal = await editSetup(edit);
   busy.value = false;
@@ -130,31 +159,59 @@ async function ok() {
         </section>
 
         <section>
-          <div class="sec">Stock box (model mm)</div>
-          <div class="sec2">Min</div>
-          <div class="row3">
-            <NumField
-              v-for="(a, i) in AXES"
-              :key="'min' + a"
-              :label="a"
-              unit="mm"
-              :step="0.1"
-              :model-value="stockMin[i]"
-              @update:modelValue="setAt(stockMin, i, $event)"
-            />
-          </div>
-          <div class="sec2">Max</div>
-          <div class="row3">
-            <NumField
-              v-for="(a, i) in AXES"
-              :key="'max' + a"
-              :label="a"
-              unit="mm"
-              :step="0.1"
-              :model-value="stockMax[i]"
-              @update:modelValue="setAt(stockMax, i, $event)"
-            />
-          </div>
+          <div class="sec">Stock</div>
+          <label class="field">
+            <span class="lbl">Mode</span>
+            <select v-model="stockMode">
+              <option value="relative" :disabled="!session.summary?.hasModel">Relative size box</option>
+              <option value="fixed">Fixed size box</option>
+            </select>
+          </label>
+
+          <template v-if="stockMode === 'relative'">
+            <div class="row3">
+              <NumField label="Side" unit="mm" :step="0.1" :model-value="sideOffset" @update:modelValue="sideOffset = $event" />
+              <NumField label="Top" unit="mm" :step="0.1" :model-value="topOffset" @update:modelValue="topOffset = $event" />
+              <NumField label="Bottom" unit="mm" :step="0.1" :model-value="bottomOffset" @update:modelValue="bottomOffset = $event" />
+            </div>
+            <NumField label="Round up to" unit="mm" :step="0.1" :model-value="roundUp" @update:modelValue="roundUp = $event" />
+            <div class="muted small">
+              The box is the model's bounding box plus these offsets (side on each side in X and Y; top and bottom in Z). It follows the model when the model is updated. Zero is no offset.
+            </div>
+          </template>
+
+          <template v-else>
+            <div class="size-grid">
+              <span class="muted small">Size</span>
+              <span class="muted small">Model position</span>
+              <span class="muted small">Offset</span>
+              <template v-for="(a, i) in AXES" :key="'fixed' + a">
+                <NumField
+                  :label="SIZE_LABELS[i]"
+                  unit="mm"
+                  :step="0.1"
+                  :model-value="stockSize[i]"
+                  @update:modelValue="setAt(stockSize, i, $event)"
+                />
+                <label class="field">
+                  <span class="lbl">Position</span>
+                  <select :value="stockAnchor[i]" @change="setAnchor(i, $event)">
+                    <option v-for="p in ANCHORS" :key="p.value" :value="p.value">{{ p.label }}</option>
+                  </select>
+                </label>
+                <NumField
+                  label="Offset"
+                  unit="mm"
+                  :step="0.1"
+                  :model-value="stockOffset[i]"
+                  @update:modelValue="setAt(stockOffset, i, $event)"
+                />
+              </template>
+            </div>
+            <div class="muted small">
+              The box keeps this size. Its position is measured from the model's min, centre or max on each axis, plus the offset. It follows the model when the model is updated.
+            </div>
+          </template>
         </section>
 
         <section>
@@ -169,7 +226,6 @@ async function ok() {
 
         <section class="greyed">
           <div class="trow dis" title="Workholding / fixture library. S2 (OD-16); not built.">Work holding <span class="muted small">S2</span></div>
-          <div class="trow dis" title="Offset between the stock and the part. Not decided yet.">Stock offset <span class="muted small">tbd</span></div>
         </section>
 
       </div>
@@ -195,6 +251,10 @@ async function ok() {
 .row3 :deep(.field) { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .row3 :deep(.field input) { flex: 1; min-width: 0; width: 100%; }
 .machine-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.size-grid { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 0.8fr); gap: 6px 10px; align-items: center; }
+.size-grid :deep(.field) { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.size-grid :deep(.field input), .size-grid :deep(.field select) { flex: 1; min-width: 0; width: 100%; }
+.size-grid :deep(.field .unit) { min-width: 0; }
 .err-line { padding: 6px 14px; }
 .greyed { opacity: 0.6; }
 .greyed .trow { display: flex; gap: 8px; align-items: baseline; }

@@ -18,7 +18,8 @@ use tpc_core::import::{self, new_project_from_step};
 use tpc_core::preview::pack;
 use tpc_core::toolpath::operation_segments;
 use tpc_core::profile::MachineProfile;
-use tpc_core::project::{Geometry, Operation, Project, Setup, StockBox, Wcs};
+use tpc_core::project::{Anchor, Geometry, Operation, Placement, Project, Setup, StockBox, StockMode, Wcs};
+use tpc_core::stock::card_placement;
 use tpc_core::session::Session;
 use tpc_core::strategy::Params;
 use tpc_core::tool::{default_preset, Tool, ToolKind, ToolLibrary};
@@ -90,6 +91,16 @@ pub struct SetupStatus {
     pub origin: [f64; 3],
     pub stock_min: [f64; 3],
     pub stock_max: [f64; 3],
+    pub stock_mode: StockMode,
+    pub side_offset: f64,
+    pub top_offset: f64,
+    pub bottom_offset: f64,
+    pub round_up: f64,
+    /// The stock's width, depth and height, and where it sits on the model (D-80). A relative box
+    /// shows the place it has now, so the card can switch it to fixed without a jump.
+    pub stock_size: [f64; 3],
+    pub stock_anchor: [Anchor; 3],
+    pub stock_offset: [f64; 3],
 }
 
 /// One operation's checks in a preview. `failedChecks` is empty when `valid` is true.
@@ -158,16 +169,28 @@ fn summarize(s: &Session) -> SessionSummary {
             }
         })
         .collect();
+    let model = s.model_bounds();
     let setups = project
         .setups
         .iter()
-        .map(|st| SetupStatus {
-            id: st.id.clone(),
-            name: st.name.clone(),
-            wcs_slot: st.wcs_slot.clone(),
-            origin: st.wcs.origin,
-            stock_min: st.stock_box.min,
-            stock_max: st.stock_box.max,
+        .map(|st| {
+            let card = card_placement(&st.stock_box, model);
+            SetupStatus {
+                id: st.id.clone(),
+                name: st.name.clone(),
+                wcs_slot: st.wcs_slot.clone(),
+                origin: st.wcs.origin,
+                stock_min: st.stock_box.min,
+                stock_max: st.stock_box.max,
+                stock_mode: st.stock_box.mode,
+                side_offset: st.stock_box.side_offset,
+                top_offset: st.stock_box.top_offset,
+                bottom_offset: st.stock_box.bottom_offset,
+                round_up: st.stock_box.round_up,
+                stock_size: card.size,
+                stock_anchor: card.anchor,
+                stock_offset: card.offset,
+            }
         })
         .collect();
     SessionSummary {
@@ -840,14 +863,16 @@ pub fn add_setup_in(slot: &mut Option<Session>) -> Result<(String, SessionSummar
         let project = &s.document().project;
         // The stock box is the first setup's. With no setup, it is the model's box when a model is
         // loaded, and empty until one is imported (D-68).
-        let (stock_min, stock_max) = match project.setups.first() {
-            Some(template) => (template.stock_box.min, template.stock_box.max),
+        // A new setup takes the first setup's stock box, mode and offsets included (D-66, D-80).
+        let stock_box = match project.setups.first() {
+            Some(template) => template.stock_box.clone(),
             None if !s.document().step.is_empty() => {
                 let stock = import::model_stock(&s.document().step)?;
-                (stock.min, stock.max)
+                StockBox::relative(stock.min, stock.max)
             }
-            None => ([0.0; 3], [0.0; 3]),
+            None => StockBox::fixed([0.0; 3], [0.0; 3]),
         };
+        let stock_max = stock_box.max;
         let n = project
             .setups
             .iter()
@@ -871,11 +896,7 @@ pub fn add_setup_in(slot: &mut Option<Session>) -> Result<(String, SessionSummar
                 z: [0.0, 0.0, 1.0],
                 extra: Default::default(),
             },
-            stock_box: StockBox {
-                min: stock_min,
-                max: stock_max,
-                extra: Default::default(),
-            },
+            stock_box,
             extra: Default::default(),
         }
     };
@@ -899,8 +920,14 @@ pub struct SetupEdit {
     pub name: String,
     pub wcs_slot: String,
     pub origin: [f64; 3],
-    pub stock_min: [f64; 3],
-    pub stock_max: [f64; 3],
+    pub stock_mode: StockMode,
+    pub side_offset: f64,
+    pub top_offset: f64,
+    pub bottom_offset: f64,
+    pub round_up: f64,
+    pub stock_size: [f64; 3],
+    pub stock_anchor: [Anchor; 3],
+    pub stock_offset: [f64; 3],
 }
 
 /// Apply a Setup card. One undo step. A refused value changes nothing and is returned as the error.
@@ -917,8 +944,17 @@ pub fn edit_setup_in(slot: &mut Option<Session>, edit: SetupEdit) -> Result<Sess
     setup.name = edit.name;
     setup.wcs_slot = edit.wcs_slot;
     setup.wcs.origin = edit.origin;
-    setup.stock_box.min = edit.stock_min;
-    setup.stock_box.max = edit.stock_max;
+    // The stock's min and max are worked out from the model in the core (D-80). The card gives the
+    // mode, the offsets of a relative box, and the size and place of a fixed one.
+    setup.stock_box.mode = edit.stock_mode;
+    setup.stock_box.side_offset = edit.side_offset;
+    setup.stock_box.top_offset = edit.top_offset;
+    setup.stock_box.bottom_offset = edit.bottom_offset;
+    setup.stock_box.round_up = edit.round_up;
+    setup.stock_box.placement = match edit.stock_mode {
+        StockMode::Fixed => Some(Placement { size: edit.stock_size, anchor: edit.stock_anchor, offset: edit.stock_offset }),
+        StockMode::Relative => None,
+    };
     s.execute(Box::new(EditSetup::new(setup)))?;
     Ok(summarize(s))
 }
@@ -1364,8 +1400,14 @@ mod tests {
             name: "Back".into(),
             wcs_slot: "G56".into(),
             origin: [25.0, 10.0, 0.0],
-            stock_min: added.stock_min,
-            stock_max: added.stock_max,
+            stock_mode: StockMode::Fixed,
+            side_offset: 0.0,
+            top_offset: 0.0,
+            bottom_offset: 0.0,
+            round_up: 0.0,
+            stock_size: std::array::from_fn(|i| added.stock_max[i] - added.stock_min[i]),
+            stock_anchor: [Anchor::Center; 3],
+            stock_offset: [0.0; 3],
         };
         let s = edit_setup_in(&mut slot, edit.clone()).unwrap();
         let back = s.setups.iter().find(|x| x.id == "S2").unwrap();

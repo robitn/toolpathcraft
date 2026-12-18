@@ -26,6 +26,13 @@ export interface OperationStatus {
   failedChecks: string[];
 }
 
+// How a stock box is set (D-80). A relative box is the model's box plus the offsets, and follows
+// the model. A fixed box keeps its stored min and max.
+export type StockMode = "fixed" | "relative";
+
+// Where a fixed box sits on the model, per axis (D-80): from the model's min, its centre, or its max.
+export type StockAnchor = "min" | "center" | "max";
+
 // One setup (D-66). The origin and the stock box are in the model frame, in mm.
 export interface SetupStatus {
   id: string;
@@ -34,16 +41,32 @@ export interface SetupStatus {
   origin: [number, number, number];
   stockMin: [number, number, number];
   stockMax: [number, number, number];
+  stockMode: StockMode;
+  sideOffset: number;
+  topOffset: number;
+  bottomOffset: number;
+  roundUp: number;
+  // The stock's width, depth and height, and where it sits on the model (D-80).
+  stockSize: [number, number, number];
+  stockAnchor: [StockAnchor, StockAnchor, StockAnchor];
+  stockOffset: [number, number, number];
 }
 
-// The Setup card's values, as the backend takes them (edit_setup).
+// The Setup card's values, as the backend takes them (edit_setup). The stock's min and max are
+// worked out from the model in the core, so the card does not send them.
 export interface SetupEdit {
   id: string;
   name: string;
   wcsSlot: string;
   origin: [number, number, number];
-  stockMin: [number, number, number];
-  stockMax: [number, number, number];
+  stockMode: StockMode;
+  sideOffset: number;
+  topOffset: number;
+  bottomOffset: number;
+  roundUp: number;
+  stockSize: [number, number, number];
+  stockAnchor: [StockAnchor, StockAnchor, StockAnchor];
+  stockOffset: [number, number, number];
 }
 
 export interface SessionSummary {

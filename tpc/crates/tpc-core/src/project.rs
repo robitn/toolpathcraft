@@ -85,12 +85,99 @@ pub struct Wcs {
     pub extra: Extra,
 }
 
+/// How a setup's stock box is set (spec 8.5, D-80). A fixed box has a size and a place on the model.
+/// A relative box is the model's bounding box plus the offsets, and follows the model. A file
+/// without a mode is fixed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StockMode {
+    #[default]
+    Fixed,
+    Relative,
+}
+
+impl StockMode {
+    pub fn is_fixed(&self) -> bool {
+        matches!(self, StockMode::Fixed)
+    }
+}
+
+/// Where a fixed box sits on the model, on one axis (D-80): from the model's min, its centre, or
+/// its max. The box is placed by the offset from that point.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Anchor {
+    Min,
+    #[default]
+    Center,
+    Max,
+}
+
+/// A fixed box's size and place (D-80): the width, depth and height in mm, and per axis the anchor
+/// on the model and the offset from it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Placement {
+    pub size: [f64; 3],
+    pub anchor: [Anchor; 3],
+    pub offset: [f64; 3],
+}
+
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct StockBox {
+    /// The min and max in the model frame, in mm. Derived from the mode, the model and the
+    /// offsets or placement; the planner and the viewport read these.
     pub min: [f64; 3],
     pub max: [f64; 3],
+    #[serde(default, skip_serializing_if = "StockMode::is_fixed")]
+    pub mode: StockMode,
+    /// Fixed boxes only (D-80). None is a box stored as min and max alone, from a file written
+    /// before sizes: it is sized from its min and max on the first resolve with a model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placement: Option<Placement>,
+    /// Relative boxes only: added to each side in X and Y, in mm (D-80).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub side_offset: f64,
+    /// Relative boxes only: added above the model's top, in mm (D-80).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub top_offset: f64,
+    /// Relative boxes only: added below the model's bottom, in mm (D-80).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub bottom_offset: f64,
+    /// Relative boxes only: each axis grows to a multiple of this step, in mm; 0 is off (D-80).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub round_up: f64,
     #[serde(flatten)]
     pub extra: Extra,
+}
+
+impl StockBox {
+    /// A fixed box stored as min and max alone (see `placement`). Its placement is set on the first
+    /// resolve with a model.
+    pub fn fixed(min: [f64; 3], max: [f64; 3]) -> Self {
+        Self {
+            min,
+            max,
+            mode: StockMode::Fixed,
+            placement: None,
+            side_offset: 0.0,
+            top_offset: 0.0,
+            bottom_offset: 0.0,
+            round_up: 0.0,
+            extra: Extra::new(),
+        }
+    }
+
+    /// A relative box with no offsets: it is the model's bounding box (D-55, D-80). The min and max
+    /// are the model's, and they are recomputed when the model changes.
+    pub fn relative(min: [f64; 3], max: [f64; 3]) -> Self {
+        Self { mode: StockMode::Relative, ..Self::fixed(min, max) }
+    }
 }
 
 /// The work coordinate system number of a setup's WCS slot: G54 is 1 and G59 is 6 (spec 5.3, D-66).

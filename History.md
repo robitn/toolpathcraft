@@ -9,6 +9,44 @@
 
 ---
 
+## Entry 63 — 2026-12-18
+
+**Summary:** The Setup card's stock has two modes, as in Fusion. A relative size box is the model's bounding box plus side, top and bottom offsets, with round up to nearest, and it follows the model when the model is updated. A fixed size box is a width, depth and height, and for each axis a model position (Center, Min or Max) with an offset; it keeps its size and follows its position when the model is updated. The Mode choice replaces the greyed "Stock offset (tbd)" row (D-80, spec v4.69 and v4.70).
+
+**Decisions**
+* **Two stock modes (D-80, spec v4.69).** Owner direction, 2026-12-18: "2 modes is plenty."
+* **Fixed box by size and model position (D-80, spec v4.70).** Owner direction, 2026-12-18, after a recommendation to adopt Fusion's width, depth and height with a model position: "yes, go ahead". The box follows its position on Update model, and keeps its size. A file's fixed box, stored as min and max alone, keeps its place: it is sized from its own place when the file is opened.
+* **Architect's calls, pending owner confirmation (D-80).** A relative box needs a model. Offsets and sizes must be zero or more. Round-up growth is split equally between the two sides. A fixed box with a size needs a model; an empty project's zero box needs none. The position choices are Center, Min and Max, and Fusion's full list has not been checked. The card does not show the model's dimensions yet. A relative stock shows its current place in the card, so switching it to fixed does not move it.
+
+**Work completed**
+1. **Stock fields** (`tpc-core/src/project.rs`). `StockBox` has `mode` (`fixed` or `relative`), `placement` (fixed only: `size`, `anchor` and `offset` per axis), and `sideOffset`, `topOffset`, `bottomOffset`, `roundUp` (relative only). A box with no placement is a file's min-and-max box. The new keys are written only when used.
+2. **Stock module** (`tpc-core/src/stock.rs`, new). `relative_box` and `fixed_box` compute the box from the model. `placement_of_box` gives a box's size and centre offset, which converts a file's box and gives the card its view of a relative box. `resolve` and `resolve_project` set min and max from the mode, the model and the stock's values; with no model, a zero box is left alone.
+3. **Session** (`tpc-core/src/session.rs`). The model's bounds are cached and kept in step with each execute, undo and redo, so the card does not read the STEP again. Opening a file resolves its stock boxes; the file stays clean.
+4. **Edit setup and add setup** (`command.rs`). Both resolve the stock from the model before the setup is checked. A relative stock, or a fixed box with a size, with no model is refused. Update model resolves each stock to the new model, and undo restores the old stock.
+5. **Import** (`import.rs`). A new project's setup and a setup filled by Import STEP are relative with zero offsets.
+6. **Tauri** (`project_commands.rs`). Each setup in the summary carries its size, anchor and offset for the card. The edit takes mode, offsets, size, anchor and offset; min and max are no longer sent.
+7. **Setup card** (`SetupDialog.vue`, `session.ts`). Mode: Relative size box or Fixed size box. Fixed shows Width (X), Depth (Y) and Height (Z), each with a Position (Center, Min or Max) and an Offset. Relative shows Side, Top, Bottom and Round up to, with a note.
+
+**Checks**
+* `cargo test --workspace`: tpc-core 208 passed. tpc-app 35 passed with 1 ignored (already ignored before this entry). The other crates pass.
+* New core tests cover the box maths for both modes, the anchor and centre placement, a sized box moving with its anchor, a file's box keeping its place on open, the card's view of a relative box, the empty-project zero box, the edit and update paths, and the file format.
+* `vue-tsc --noEmit` clean. `vite build` passes.
+* In the running app (dev build, not saved): F1-fusion.step imported into an untitled project. The card opened in Relative size box. Switched to Fixed size box, which showed Width 60, Depth 40, Height 20, all Center with offset 0. Width set to 80, X position Min, X offset 5, then OK: the stock box spans X −25 to 55 (the model is −30 to 30). Reopening the card showed those values. Cancel changed nothing. The dev app was stopped with the untitled project unsaved.
+* Not checked in the app: Update model with a fixed box that has a non-centre position (the core test covers the centre case), Round up to, negative-size refusal, and saving and reopening a file with the new keys.
+
+**Records created**
+* None saved. Nothing was written to `testdata/`.
+
+**Open**
+* **Update model and fixed stock:** whether the report warns when a fixed box no longer holds the new model. Not built.
+* **Setup card:** the model's dimensions are not shown.
+* **Position choices:** Center, Min and Max only. Fusion's full list to be checked.
+* **Spec:** D-80 and v4.69 to v4.70 await the owner's confirmation.
+* Carried from Entries 60 to 62: D-77 to D-79, the temporary input style, the refresh-time clash check, and the toast wording.
+* Not committed.
+
+---
+
 ## Entry 62 — 2026-12-18
 
 **Summary:** The Post clearance dialog (D-78) and the quit save prompt (D-79) were checked in the running app. Cmd+Q showed no prompt at first, because the built-in Quit ends the app on macOS without the exit hook. The app menu now has its own Quit item that goes through the same check. The clearance dialog also ran the operation ID into its name, and that is fixed.

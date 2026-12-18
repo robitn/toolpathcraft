@@ -19,7 +19,9 @@ pub fn new_project_from_step(
 ) -> Result<Session, String> {
     let file = tpc_geom::read_step_bytes(step).map_err(|e| format!("{original_name}: {e}"))?;
     let [min, max] = tpc_geom::bounds(&file.solids);
-    let stock_box = stock_from_bounds([min.x, min.y, min.z], [max.x, max.y, max.z])?;
+    // A new setup's stock is relative to the model, with no offsets (D-55, D-80).
+    let fitted = stock_from_bounds([min.x, min.y, min.z], [max.x, max.y, max.z])?;
+    let stock_box = StockBox::relative(fitted.min, fitted.max);
     // The work zero sits at the stock top, so Z0 is the top of the part and not the STEP's own zero.
     let identity = Wcs {
         origin: [0.0, 0.0, stock_box.max[2]],
@@ -90,13 +92,15 @@ pub fn fill_from_step(doc: &mut Document, step: &[u8], original_name: &str) -> R
     for setup in project.setups.iter_mut() {
         let empty = setup.stock_box.min == setup.stock_box.max;
         if empty {
-            setup.stock_box = StockBox { min: bounds.min, max: bounds.max, extra: setup.stock_box.extra.clone() };
+            setup.stock_box = StockBox { extra: setup.stock_box.extra.clone(), ..StockBox::relative(bounds.min, bounds.max) };
             // An origin still at the STEP's zero moves to the stock top. An origin the user set stays.
             if setup.wcs.origin == [0.0, 0.0, 0.0] {
                 setup.wcs.origin[2] = bounds.max[2];
             }
         }
     }
+    // Every relative stock takes the model's box, as Update model does (D-80).
+    crate::stock::resolve_project(&mut project, Some(crate::stock::bounds_of(&file.solids)))?;
     if project.setups.is_empty() {
         project.setups.push(Setup {
             id: "S1".into(),
@@ -109,7 +113,7 @@ pub fn fill_from_step(doc: &mut Document, step: &[u8], original_name: &str) -> R
                 z: [0.0, 0.0, 1.0],
                 extra: Map::new(),
             },
-            stock_box: bounds,
+            stock_box: StockBox::relative(bounds.min, bounds.max),
             extra: Map::new(),
         });
     }
@@ -138,7 +142,7 @@ pub fn stock_from_bounds(min: [f64; 3], max: [f64; 3]) -> Result<StockBox, Strin
             return Err(format!("the model has no extent in {name}, so it cannot be a stock box"));
         }
     }
-    Ok(StockBox { min, max, extra: Map::new() })
+    Ok(StockBox::fixed(min, max))
 }
 
 #[cfg(test)]
@@ -245,7 +249,7 @@ mod tests {
             name: id.into(),
             wcs_slot: if id == "S1" { "G54".into() } else { "G55".into() },
             wcs: wcs(),
-            stock_box: StockBox { min: stock, max: if id == "S1" { stock } else { [stock[0] + 1.0; 3] }, extra: Map::new() },
+            stock_box: StockBox::fixed(stock, if id == "S1" { stock } else { [stock[0] + 1.0; 3] }),
             extra: Map::new(),
         };
         let mut project = new_empty_project(PROFILE_ID, &profile());

@@ -10,6 +10,7 @@ use crate::plan::plan;
 use crate::tool::ToolLibrary;
 use crate::project::{load_project, save_project, Document};
 use crate::update::{check_model_update, read_solids, UpdateReport};
+use crate::stock::{bounds_of_step, resolve_project, Bounds};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug)]
@@ -19,19 +20,37 @@ pub struct Session {
     warnings: Vec<String>,
     stack: CommandStack,
     dirty: bool,
+    /// The model's bounding box, kept in step with the model bytes (see `sync_model`), so the
+    /// Setup card can show a stock's place without reading the STEP again.
+    model: Option<Bounds>,
 }
 
 impl Session {
-    /// Open a `.tpc` container. Its edits are saved, so the session starts clean.
+    /// Open a `.tpc` container. Its edits are saved, so the session starts clean. Its stock boxes
+    /// are worked out from the model, which sizes a file's fixed boxes (D-80).
     pub fn open(path: &Path) -> Result<Self, String> {
         let loaded = load_project(path)?;
+        let mut doc = Document { project: loaded.project, step: loaded.step };
+        let model = model_of(&doc.step);
+        resolve_project(&mut doc.project, model)?;
         Ok(Self {
             path: Some(path.to_path_buf()),
-            doc: Document { project: loaded.project, step: loaded.step },
+            doc,
             warnings: loaded.warnings,
             stack: CommandStack::new(),
             dirty: false,
+            model,
         })
+    }
+
+    /// The model's bounding box, or None with no model (D-68).
+    pub fn model_bounds(&self) -> Option<Bounds> {
+        self.model
+    }
+
+    /// Re-read the model bounds after the model bytes may have changed.
+    fn sync_model(&mut self) {
+        self.model = model_of(&self.doc.step);
     }
 
     /// The empty project the app starts with and returns to on close (D-68): no file, no model, no
@@ -44,12 +63,14 @@ impl Session {
             warnings: Vec::new(),
             stack: CommandStack::new(),
             dirty: false,
+            model: None,
         }
     }
 
     /// A project that has no file yet. The first save must be a Save As.
     pub fn new_unsaved(doc: Document) -> Self {
-        Self { path: None, doc, warnings: Vec::new(), stack: CommandStack::new(), dirty: true }
+        let model = model_of(&doc.step);
+        Self { path: None, doc, warnings: Vec::new(), stack: CommandStack::new(), dirty: true, model }
     }
 
     pub fn path(&self) -> Option<&Path> {
@@ -79,6 +100,7 @@ impl Session {
     /// Apply an edit as one undo step. The project is dirty until it is saved.
     pub fn execute(&mut self, cmd: Box<dyn Command>) -> Result<(), String> {
         self.stack.execute(&mut self.doc, cmd)?;
+        self.sync_model();
         self.dirty = true;
         Ok(())
     }
@@ -86,6 +108,7 @@ impl Session {
     pub fn undo(&mut self) -> Option<String> {
         let label = self.stack.undo(&mut self.doc);
         if label.is_some() {
+            self.sync_model();
             self.dirty = true;
         }
         label
@@ -94,6 +117,7 @@ impl Session {
     pub fn redo(&mut self) -> Result<Option<String>, String> {
         let label = self.stack.redo(&mut self.doc)?;
         if label.is_some() {
+            self.sync_model();
             self.dirty = true;
         }
         Ok(label)
@@ -184,6 +208,14 @@ impl Session {
         self.dirty = false;
         Ok(())
     }
+}
+
+/// The model's bounds, or None when there is no model. A model that cannot be read has no bounds.
+fn model_of(step: &[u8]) -> Option<Bounds> {
+    if step.is_empty() {
+        return None;
+    }
+    bounds_of_step(step).ok()
 }
 
 #[cfg(test)]
@@ -330,6 +362,18 @@ mod tests {
         let err = s.save_as(&path).unwrap_err();
         assert!(err.contains("newer than this build"), "{err}");
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn open_keeps_each_stock_box_where_the_file_has_it_and_knows_the_model() {
+        let stored = crate::project::load_project(&f1_path()).unwrap().project;
+        let s = Session::open(&f1_path()).unwrap();
+        assert!(!s.is_dirty(), "sizing a box on open is not an edit");
+        assert!(s.model_bounds().is_some());
+        for (before, after) in stored.setups.iter().zip(s.document().project.setups.iter()) {
+            assert!((before.stock_box.min[0] - after.stock_box.min[0]).abs() < 1e-6);
+            assert!((before.stock_box.max[2] - after.stock_box.max[2]).abs() < 1e-6);
+        }
     }
 
     #[test]

@@ -9,6 +9,7 @@ use crate::import::fill_from_step;
 use crate::profile::MachineProfile;
 use crate::project::{
     settings_for, wcs_number, Document, Geometry, Loop, MachineSnapshot, ModelCheck, Operation, Project, Setup, Source,
+    StockBox, StockMode,
 };
 use crate::strategy::{self, Params};
 use crate::tool::{Tool, ToolLibrary};
@@ -403,6 +404,16 @@ impl Command for SetMachine {
     }
 }
 
+/// Work out a setup's stock box from the document's model (D-80). A relative stock needs a model,
+/// and so does a fixed box that has a size.
+fn resolve_setup_stock(doc: &Document, setup: &mut Setup) -> Result<(), String> {
+    if setup.stock_box.mode == StockMode::Relative && doc.step.is_empty() {
+        return Err(format!("setup '{}': a relative stock needs a model; import one, or use a fixed box", setup.id));
+    }
+    let model = if doc.step.is_empty() { None } else { Some(crate::stock::bounds_of_step(&doc.step)?) };
+    crate::stock::resolve(&mut setup.stock_box, model).map_err(|e| format!("setup '{}': {e}", setup.id))
+}
+
 /// Check a setup before it is added or replaced (spec 5.3, D-66): a name, a free id, a WCS slot
 /// G54 to G59 that no other setup uses, a finite origin, and a stock box with extent on every axis.
 /// `replacing` is the index of the setup being replaced, which is not a clash with itself.
@@ -450,8 +461,10 @@ impl Command for AddSetup {
     }
 
     fn apply(&mut self, doc: &mut Document) -> Result<(), String> {
-        check_setup(&doc.project, &self.setup, None)?;
-        doc.project.setups.push(self.setup.clone());
+        let mut setup = self.setup.clone();
+        resolve_setup_stock(doc, &mut setup)?;
+        check_setup(&doc.project, &setup, None)?;
+        doc.project.setups.push(setup);
         Ok(())
     }
 
@@ -486,9 +499,11 @@ impl Command for EditSetup {
             .iter()
             .position(|s| s.id == self.setup.id)
             .ok_or_else(|| format!("setup '{}' is not in the project", self.setup.id))?;
-        check_setup(&doc.project, &self.setup, Some(i))?;
+        let mut setup = self.setup.clone();
+        resolve_setup_stock(doc, &mut setup)?;
+        check_setup(&doc.project, &setup, Some(i))?;
         self.before = Some(doc.project.setups[i].clone());
-        doc.project.setups[i] = self.setup.clone();
+        doc.project.setups[i] = setup;
         Ok(())
     }
 
@@ -795,6 +810,7 @@ struct Saved {
     step: Vec<u8>,
     source: Option<Source>,
     model_checks: Vec<(String, Option<ModelCheck>)>,
+    stock_boxes: Vec<(String, StockBox)>,
 }
 
 impl ApplyModelUpdate {
@@ -810,15 +826,19 @@ impl Command for ApplyModelUpdate {
 
     fn apply(&mut self, doc: &mut Document) -> Result<(), String> {
         // Every fallible step runs before the document changes.
-        let report = check_model_update(&doc.project, &read_solids(&doc.step)?, &read_solids(&self.new_step)?)?;
+        let new_solids = read_solids(&self.new_step)?;
+        let report = check_model_update(&doc.project, &read_solids(&doc.step)?, &new_solids)?;
         let sha = sha256_hex(&self.new_step);
         let saved = Saved {
             step: doc.step.clone(),
             source: doc.project.source.clone(),
             model_checks: doc.project.operations.iter().map(|o| (o.id.clone(), o.model_check.clone())).collect(),
+            stock_boxes: doc.project.setups.iter().map(|s| (s.id.clone(), s.stock_box.clone())).collect(),
         };
 
         doc.step = self.new_step.clone();
+        // A relative stock takes the new model's box (D-80). The check above read the same box.
+        crate::stock::resolve_project(&mut doc.project, Some(crate::stock::bounds_of(&new_solids)))?;
         let source = doc.project.source.get_or_insert_with(|| Source {
             kind: "step".into(),
             entry: Some(STEP_ENTRY.into()),
@@ -849,6 +869,11 @@ impl Command for ApplyModelUpdate {
         for (id, check) in saved.model_checks {
             if let Some(op) = doc.project.operations.iter_mut().find(|o| o.id == id) {
                 op.model_check = check;
+            }
+        }
+        for (id, stock) in saved.stock_boxes {
+            if let Some(s) = doc.project.setups.iter_mut().find(|s| s.id == id) {
+                s.stock_box = stock;
             }
         }
     }
@@ -1393,6 +1418,7 @@ mod tests {
         s2.name = "Back".into();
         s2.wcs_slot = "G55".into();
         st.execute(&mut d, Box::new(AddSetup::new(s2.clone()))).unwrap();
+        let stored_s2 = d.project.setups[1].clone();
         assert_eq!(d.project.setups.len(), 2);
         assert_eq!(st.undo_label(), Some("Add setup".to_string()));
 
@@ -1409,9 +1435,10 @@ mod tests {
         moved.wcs.origin = [25.0, 10.0, 0.0];
         moved.stock_box.max[0] = 120.0;
         st.execute(&mut d, Box::new(EditSetup::new(moved.clone()))).unwrap();
-        assert_eq!(d.project.setups[1], moved);
+        let stored = &d.project.setups[1];
+        assert_eq!((stored.wcs.origin, stored.stock_box.max[0]), (moved.wcs.origin, 120.0), "the edit is stored; the box is sized from the model");
         assert_eq!(st.undo(&mut d).as_deref(), Some("Edit setup"));
-        assert_eq!(d.project.setups[1], s2, "undo restores the setup before the edit");
+        assert_eq!(d.project.setups[1], stored_s2, "undo restores the setup before the edit");
         assert_eq!(st.undo(&mut d).as_deref(), Some("Add setup"));
         assert_eq!(bytes(&d), before, "undo of the add leaves the project as it was");
     }
@@ -1518,6 +1545,79 @@ mod tests {
         }
         let sha = d.project.source.as_ref().unwrap().sha256.clone();
         assert_eq!(sha.as_deref(), Some(sha256_hex(&shifted).as_str()));
+    }
+
+    fn relative_setup(d: &Document, side: f64, top: f64) -> Setup {
+        let mut s = d.project.setups[0].clone();
+        s.stock_box.mode = StockMode::Relative;
+        s.stock_box.side_offset = side;
+        s.stock_box.top_offset = top;
+        s
+    }
+
+    #[test]
+    fn a_relative_stock_is_the_model_box_plus_its_offsets() {
+        let mut d = f1();
+        let mut st = CommandStack::new();
+        let model = crate::import::model_stock(&d.step).unwrap();
+        let rs = relative_setup(&d, 2.0, 1.0);
+        st.execute(&mut d, Box::new(EditSetup::new(rs))).unwrap();
+        let stock = &d.project.setups[0].stock_box;
+        assert_eq!(stock.mode, StockMode::Relative);
+        assert!((stock.min[0] - (model.min[0] - 2.0)).abs() < 1e-6);
+        assert!((stock.max[1] - (model.max[1] + 2.0)).abs() < 1e-6);
+        assert!((stock.max[2] - (model.max[2] + 1.0)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_relative_stock_needs_a_model_and_non_negative_offsets() {
+        let mut d = f1();
+        let mut st = CommandStack::new();
+        let no_model = Document { project: d.project.clone(), step: Vec::new() };
+        let mut d2 = no_model;
+        let rs = relative_setup(&d2, 0.0, 0.0);
+        let err = st.execute(&mut d2, Box::new(EditSetup::new(rs))).unwrap_err();
+        assert!(err.contains("needs a model"), "{err}");
+        let rs = relative_setup(&d, -1.0, 0.0);
+        let err = st.execute(&mut d, Box::new(EditSetup::new(rs))).unwrap_err();
+        assert!(err.contains("side offset"), "{err}");
+    }
+
+    #[test]
+    fn update_model_moves_a_relative_stock_and_undo_puts_it_back() {
+        let mut d = f1();
+        let mut st = CommandStack::new();
+        let rs = relative_setup(&d, 2.0, 1.0);
+        st.execute(&mut d, Box::new(EditSetup::new(rs))).unwrap();
+        let before = d.project.setups[0].stock_box.clone();
+        let new = step_bytes("f4/f4-c-shifted.step");
+        st.execute(&mut d, Box::new(ApplyModelUpdate::new(new.clone()))).unwrap();
+        let model = crate::import::model_stock(&new).unwrap();
+        let after = &d.project.setups[0].stock_box;
+        assert!((after.min[0] - (model.min[0] - 2.0)).abs() < 1e-6, "stock follows the new model");
+        assert!((after.max[2] - (model.max[2] + 1.0)).abs() < 1e-6);
+        st.undo(&mut d).unwrap();
+        assert_eq!(d.project.setups[0].stock_box, before);
+    }
+
+    #[test]
+    fn update_model_moves_a_fixed_box_with_its_centre_and_keeps_its_size() {
+        let mut d = f1();
+        let mut st = CommandStack::new();
+        let mut fixed = d.project.setups[0].clone();
+        fixed.stock_box = StockBox::fixed([-45.0, -45.0, -20.0], [45.0, 45.0, 10.0]);
+        st.execute(&mut d, Box::new(EditSetup::new(fixed))).unwrap();
+        let old = crate::import::model_stock(&d.step).unwrap();
+        let new = step_bytes("f4/f4-c-shifted.step");
+        let new_model = crate::import::model_stock(&new).unwrap();
+        st.execute(&mut d, Box::new(ApplyModelUpdate::new(new))).unwrap();
+        let stock = &d.project.setups[0].stock_box;
+        for a in 0..3 {
+            let shift = ((new_model.min[a] + new_model.max[a]) - (old.min[a] + old.max[a])) / 2.0;
+            let (min, max) = ([-45.0, -45.0, -20.0][a], [45.0, 45.0, 10.0][a]);
+            assert!((stock.min[a] - (min + shift)).abs() < 1e-6, "axis {a}: the centre moves with the model");
+            assert!((stock.max[a] - stock.min[a] - (max - min)).abs() < 1e-6, "axis {a}: the size is kept");
+        }
     }
 
     #[test]

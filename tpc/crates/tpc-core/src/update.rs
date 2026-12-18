@@ -61,10 +61,13 @@ pub fn read_solids(step: &[u8]) -> Result<Vec<Solid>, String> {
 /// or a setup whose WCS is not the model frame).
 pub fn check_model_update(project: &Project, old: &[Solid], new: &[Solid]) -> Result<UpdateReport, String> {
     let [min, max] = bounds(new);
+    // The checks read the stock the update would leave: a relative stock follows the new model (D-80).
+    let mut project = project.clone();
+    crate::stock::resolve_project(&mut project, Some(crate::stock::bounds_of(new)))?;
     let circles = circle_edges(new);
     let mut ops = Vec::with_capacity(project.operations.len());
     for op in &project.operations {
-        let setup = setup_for(project, op)?;
+        let setup = setup_for(&project, op)?;
         ops.push(check_op(op, setup, new, &circles, [min, max]));
     }
     Ok(UpdateReport { frame_shift: frame_shift(old, new), ops })

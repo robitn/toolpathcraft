@@ -3,7 +3,7 @@
 // the cache is cleared whenever the project changes (an edit, Undo, Redo or Update model).
 import { computed, markRaw, reactive, watch } from "vue";
 import { useBrowserStore } from "./browser";
-import { operationToolpath, session } from "./session";
+import { notify, operationToolpath, session } from "./session";
 import { decodeToolpath, type Toolpath } from "./toolpathCodec";
 
 export const toolpaths = reactive<{ byOp: Record<string, Toolpath>; errors: Record<string, string> }>({
@@ -38,6 +38,10 @@ async function load(opId: string) {
     if (gen !== generation) return;
     // The reason is kept: an invalid operation has no toolpath, and the playback bar says so.
     toolpaths.errors[opId] = String(err);
+    // A valid operation that the planner refuses has a green row and no path. Say why, for the
+    // selected one (an invalid operation already shows its failed checks).
+    const op = session.summary?.operations.find((o) => o.id === opId);
+    if (op?.valid && opId === useBrowserStore().selectedId) notify(`${opId} has no toolpath: ${String(err)}`);
   }
 }
 

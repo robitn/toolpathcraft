@@ -33,6 +33,7 @@ input:disabled, select:disabled { color: var(--dis); }
 }
 .doc-tab { display: flex; gap: 8px; align-items: baseline; padding: 3px 10px; background: var(--panel); border-radius: 5px; }
 .doc-status.warn { color: var(--warn); }
+.dirty-dot { display: inline-block; width: 9px; height: 9px; margin-left: 6px; border-radius: 50%; background: var(--accent2); vertical-align: middle; }
 .edit-btns { display: flex; gap: 6px; align-items: center; }
 
 .ribbon { background: var(--panel); border-bottom: 1px solid var(--line); }

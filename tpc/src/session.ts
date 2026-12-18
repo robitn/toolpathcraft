@@ -449,6 +449,18 @@ export async function deleteSetup(id: string): Promise<string | null> {
   }
 }
 
+// Deletes one operation from its browser row (spec 8.2). One undo step; Undo restores it at its
+// position. Returns the refusal, or null.
+export async function deleteOperation(id: string): Promise<string | null> {
+  if (locked()) return "Finish the operation card first (OK or Cancel).";
+  try {
+    session.summary = await invoke<SessionSummary>("delete_operation", { id });
+    return null;
+  } catch (err) {
+    return String(err);
+  }
+}
+
 // Applies a Setup card (D-66). One undo step. Returns the refusal, or null.
 export async function editSetup(edit: SetupEdit): Promise<string | null> {
   if (locked()) return "Finish the operation card first (OK or Cancel).";
@@ -501,6 +513,8 @@ export async function discardNewOperation(id: string): Promise<void> {
 
 // The model's edges for the viewport and for picking (spec 8.4). Nothing is changed.
 export const modelEdges = () => invoke<EdgeView[]>("get_model_edges");
+// The model's bounding box, in model mm. Used to fill Depth top and Depth bottom on an outline pick.
+export const modelBounds = () => invoke<{ min: [number, number, number]; max: [number, number, number] }>("get_model_bounds");
 
 // The toolpath of one operation as the packed binary (decode with toolpathCodec.ts). It is
 // derived from the project; it rejects with the reason when the operation has no toolpath.

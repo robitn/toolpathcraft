@@ -29,7 +29,7 @@ const modelStatus = computed(() => {
 <template>
   <header class="titlebar">
     <div class="doc-tab" :class="{ dirty: summary?.dirty }">
-      <span class="doc-name">{{ docName }}{{ summary?.dirty ? " •" : "" }}</span>
+      <span class="doc-name">{{ docName }}<span v-if="summary?.dirty" class="dirty-dot" role="img" aria-label="Unsaved edits" title="Unsaved edits"></span></span>
       <span class="doc-status" :class="{ warn: invalidCount > 0 }">{{ modelStatus }}</span>
     </div>
     <div class="edit-btns">

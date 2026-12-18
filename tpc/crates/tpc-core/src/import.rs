@@ -20,8 +20,9 @@ pub fn new_project_from_step(
     let file = tpc_geom::read_step_bytes(step).map_err(|e| format!("{original_name}: {e}"))?;
     let [min, max] = tpc_geom::bounds(&file.solids);
     let stock_box = stock_from_bounds([min.x, min.y, min.z], [max.x, max.y, max.z])?;
+    // The work zero sits at the stock top, so Z0 is the top of the part and not the STEP's own zero.
     let identity = Wcs {
-        origin: [0.0, 0.0, 0.0],
+        origin: [0.0, 0.0, stock_box.max[2]],
         x: [1.0, 0.0, 0.0],
         y: [0.0, 1.0, 0.0],
         z: [0.0, 0.0, 1.0],
@@ -90,6 +91,10 @@ pub fn fill_from_step(doc: &mut Document, step: &[u8], original_name: &str) -> R
         let empty = setup.stock_box.min == setup.stock_box.max;
         if empty {
             setup.stock_box = StockBox { min: bounds.min, max: bounds.max, extra: setup.stock_box.extra.clone() };
+            // An origin still at the STEP's zero moves to the stock top. An origin the user set stays.
+            if setup.wcs.origin == [0.0, 0.0, 0.0] {
+                setup.wcs.origin[2] = bounds.max[2];
+            }
         }
     }
     if project.setups.is_empty() {
@@ -98,7 +103,7 @@ pub fn fill_from_step(doc: &mut Document, step: &[u8], original_name: &str) -> R
             name: "Top".into(),
             wcs_slot: "G54".into(),
             wcs: Wcs {
-                origin: [0.0, 0.0, 0.0],
+                origin: [0.0, 0.0, bounds.max[2]],
                 x: [1.0, 0.0, 0.0],
                 y: [0.0, 1.0, 0.0],
                 z: [0.0, 0.0, 1.0],
@@ -148,6 +153,26 @@ mod tests {
 
     fn testdata(rel: &str) -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/f1").join(rel)
+    }
+
+    /// A STEP block from Z 10 to 26, so its top is not at the STEP's zero.
+    fn raised_block_step() -> Vec<u8> {
+        use tpc_geom::{DVec3, Solid};
+        let path = std::env::temp_dir().join(format!("tpc-raised-block-{}.step", std::process::id()));
+        let block = vec![Solid::cube(DVec3::new(-20.0, -10.0, 10.0), DVec3::new(20.0, 10.0, 26.0))];
+        tpc_geom::write_step_file(&block, &path).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).ok();
+        bytes
+    }
+
+    #[test]
+    fn a_new_project_puts_the_work_zero_at_the_stock_top() {
+        let s = new_project_from_step(&raised_block_step(), "block.step", "centroid-cnc12", &profile()).unwrap();
+        let setup = &s.document().project.setups[0];
+        assert!((setup.stock_box.max[2] - 26.0).abs() < 1e-6);
+        assert_eq!(setup.wcs.origin[0..2], [0.0, 0.0], "X and Y stay at the STEP's zero");
+        assert!((setup.wcs.origin[2] - 26.0).abs() < 1e-6, "origin {:?}", setup.wcs.origin);
     }
 
     fn f1_step() -> Vec<u8> {

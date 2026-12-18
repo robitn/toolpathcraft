@@ -298,6 +298,47 @@ pub fn distance_to_edges(solids: &[Solid], p: DVec3) -> f64 {
         .fold(f64::INFINITY, f64::min)
 }
 
+/// Distance in the XY plane from `(x, y)` to the nearest edge of the solids, wherever the edge is
+/// in Z, in mm. A loop picked on any edge of a part has the same XY outline, so the check on its
+/// vertices does not depend on the height of the edge it was picked on (spec 4.6 check 2).
+///
+/// For each edge the sampled polyline gives the height at which it is nearest in XY. The exact
+/// projection at that height then gives a point that lies on the edge, so the result is never
+/// smaller than the true distance.
+pub fn distance_to_edges_xy(solids: &[Solid], x: f64, y: f64) -> f64 {
+    solids
+        .iter()
+        .flat_map(|s| s.iter_edge())
+        .filter_map(|e| {
+            let pts = e.approximation_segments(Tessellation::default());
+            let z = nearest_z_in_xy(&pts, x, y)?;
+            let q = e.project(DVec3::new(x, y, z)).0;
+            Some((q.x - x).hypot(q.y - y))
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
+/// The Z of the point on the polyline that is nearest `(x, y)` in the XY plane, or `None` for an
+/// empty polyline.
+fn nearest_z_in_xy(pts: &[DVec3], x: f64, y: f64) -> Option<f64> {
+    if pts.len() < 2 {
+        return pts.first().map(|p| p.z);
+    }
+    let mut best: Option<(f64, f64)> = None;
+    for w in pts.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let (abx, aby) = (b.x - a.x, b.y - a.y);
+        let len2 = abx * abx + aby * aby;
+        let t = if len2 > 0.0 { (((x - a.x) * abx + (y - a.y) * aby) / len2).clamp(0.0, 1.0) } else { 0.0 };
+        let d = (a.x + abx * t - x).hypot(a.y + aby * t - y);
+        let z = a.z + (b.z - a.z) * t;
+        if best.map_or(true, |(bd, _)| d < bd) {
+            best = Some((d, z));
+        }
+    }
+    best.map(|(_, z)| z)
+}
+
 /// A circular edge: its centre and radius. The edge may be a full circle or an arc of one.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CircleEdge {
@@ -402,6 +443,20 @@ mod f1_standin_tests {
         assert!(distance_to_edges(&part, DVec3::new(15.0, 10.0, 0.0)) < 1e-6);
         let d = distance_to_edges(&part, DVec3::new(15.0, 10.011, 0.0));
         assert!((d - 0.011).abs() < 1e-4, "distance {d}");
+    }
+
+    #[test]
+    fn distance_to_edges_xy_ignores_the_height_of_the_edge() {
+        let part = f1_standin_part().unwrap();
+        // The pocket corner at (15, 10) is an edge at its own Z. In XY it matches at any height.
+        assert!(distance_to_edges_xy(&part, 15.0, 10.0) < 1e-6);
+        // A point 0.011 mm past it is 0.011 mm away in XY, as in the 3D test.
+        let d = distance_to_edges_xy(&part, 15.0, 10.011);
+        assert!((d - 0.011).abs() < 1e-4, "distance {d}");
+        // The outer wall of the stand-in is a vertical line at x = 30: any point on it is on an edge.
+        assert!(distance_to_edges_xy(&part, 30.0, 20.0) < 1e-6);
+        // A point well off the part is far in XY.
+        assert!(distance_to_edges_xy(&part, 60.0, 0.0) > 25.0);
     }
 
     #[test]

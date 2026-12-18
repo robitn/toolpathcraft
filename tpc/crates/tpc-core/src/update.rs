@@ -1,6 +1,7 @@
 //! Model update checks (spec 4.6, D-26). A new STEP is checked against each operation's stored
-//! coordinates. Loop vertices must lie on an edge of the new model, and drill points must match
-//! a circle centre in X and Y, both within `TOLERANCE_MM`. Depths and the retract height are
+//! coordinates. Loop vertices must lie on an edge of the new model in X and Y (at any height, since
+//! the planner cuts a loop's XY), and drill points must match a circle centre in X and Y, both
+//! within `TOLERANCE_MM`. Depths and the retract height are
 //! checked against the new model and the stock. The frame shift is reported and does not
 //! invalidate an operation by itself.
 //!
@@ -10,7 +11,7 @@
 
 use crate::project::{Loop, ModelCheck, Operation, Project, Setup, Wcs};
 use crate::strategy::{get_path, Params};
-use tpc_geom::{bounds, circle_edges, distance_to_edges, CircleEdge, DVec3, Solid};
+use tpc_geom::{bounds, circle_edges, distance_to_edges_xy, CircleEdge, DVec3, Solid};
 
 /// Spec 4.6: the tolerance for every check, in mm.
 pub const TOLERANCE_MM: f64 = 0.01;
@@ -98,10 +99,11 @@ fn check_op(op: &Operation, setup: &Setup, new: &[Solid], circles: &[CircleEdge]
     let depth_bottom = number(p, "depthBottom").or_else(|| number(p, "zBottom"));
     let mut check = OpCheck { op_id: op.id.clone(), failures: Vec::new(), flags: Vec::new() };
 
-    // Check 2: each outline and island vertex lies on an edge, on the plane at depthTop.
+    // Check 2: each outline and island vertex lies on a model edge in XY, at any height. The planner
+    // cuts the loop's XY at the operation's depths, so the height of the picked edge does not matter.
     let loops = op.geometry.outline.iter().map(|l| ("outline", l)).chain(op.geometry.islands.iter().map(|l| ("island", l)));
     for (kind, lp) in loops {
-        check_loop(&mut check, kind, lp, depth_top, new);
+        check_loop(&mut check, kind, lp, new);
     }
 
     // Check 3: each drill point matches a circle centre in X and Y.
@@ -148,17 +150,13 @@ fn check_op(op: &Operation, setup: &Setup, new: &[Solid], circles: &[CircleEdge]
     check
 }
 
-fn check_loop(check: &mut OpCheck, kind: &str, lp: &Loop, depth_top: Option<f64>, new: &[Solid]) {
-    let Some(z) = depth_top else {
-        check.failures.push(format!("{kind} loop cannot be placed: no depthTop"));
-        return;
-    };
+fn check_loop(check: &mut OpCheck, kind: &str, lp: &Loop, new: &[Solid]) {
     for (i, v) in lp.vertices.iter().enumerate() {
         if !v.iter().all(|c| c.is_finite()) {
             check.failures.push(format!("{kind} vertex {i} is not a finite number"));
             continue;
         }
-        let d = distance_to_edges(new, DVec3::new(v[0], v[1], z));
+        let d = distance_to_edges_xy(new, v[0], v[1]);
         if d > TOLERANCE_MM {
             check.failures.push(format!("{kind} vertex {i} is {d:.3} mm from the nearest edge"));
         }
@@ -238,6 +236,23 @@ mod tests {
         let p = contour_with_outline(&[[20.009, 0.0, 0.0], [20.0, 5.0, 0.0]]);
         let c = check_of(&p, "OP02", &block(-20.0, 0.0));
         assert!(c.is_valid(), "failures: {:?}", c.failures);
+    }
+
+    #[test]
+    fn a_loop_picked_on_the_bottom_edge_is_valid_at_a_depth_top_near_the_part_top() {
+        // The block's bottom edges are at Z -20, and OP02's depthTop is 0. A loop vertex is (x, y,
+        // bulge) and has no Z, so a loop on the bottom edge is the same XY outline as one on the top.
+        // The old check placed it at depthTop in 3D and failed it; the XY check passes it.
+        let p = contour_with_outline(&[[20.0, -10.0, 0.0], [20.0, 10.0, 0.0], [-20.0, 10.0, 0.0]]);
+        let c = check_of(&p, "OP02", &block(-20.0, 0.0));
+        assert!(c.is_valid(), "failures: {:?}", c.failures);
+    }
+
+    #[test]
+    fn a_loop_vertex_off_every_edge_in_xy_fails_at_any_height() {
+        let p = contour_with_outline(&[[20.0, -10.0, 0.0], [25.0, 0.0, 0.0]]);
+        let c = check_of(&p, "OP02", &block(-20.0, 0.0));
+        assert!(c.failures.iter().any(|f| f.starts_with("outline vertex 1 is ")), "failures: {:?}", c.failures);
     }
 
     #[test]

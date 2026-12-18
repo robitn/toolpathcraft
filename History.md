@@ -9,6 +9,53 @@
 
 ---
 
+## Entry 58 — 2026-12-17
+
+**Summary:** A contour picked on the part's bottom edge now gets a toolpath. The loop check is XY-projected, picking an outline sets Depth bottom to the picked edge's height, and the work zero starts at the stock top. A saved lead-in default also blocked new contours silently, and it is recorded below. The session also wired operation Delete, drew the stock box, reworked edge picking, and made failures visible.
+
+**Decisions (owner, 2026-12-17)**
+* **XY-projected loop check, and Depth bottom set from the picked edge (D-74, spec v4.63).** Owner answered "Both" for the check and the depth fill. Check 2 no longer places a vertex at `depthTop` in 3D. The owner then tested a pocket picked 16 mm below the model top: the first depth fill cut to the model's bottom. Owner direction: the cut goes to the picked edge's height, and a depth the user sets stays. Depth top keeps the stock top.
+* **Origin at the stock top: architect's call, pending owner confirmation.** The owner was unsure ("stock should be a bounding box for model and used for setting height clearances"). The stock stays the model's box and the heights stay derived from the stock top.
+* **Show/Hide toolpath removed from the row menu.** Owner direction. The eye icon stays. The selected operation is always drawn (D-36).
+* **Hiding the selected operation is not changed.** D-36 says selection shows its toolpath. Owner has not answered whether Hide should override it.
+
+**Cause of the missing contour toolpath (read from code, not reproduced in the app)**
+* `check_loop` measured each vertex as `(x, y, depthTop)` against the model's edges in 3D. A loop vertex is `(x, y, bulge)` and has no Z, so the check placed it at `depthTop`, and a loop picked on the bottom edge failed whenever depth top was not at that edge's height. The operation then had no toolpath. The planner (`plan.rs` `loops_for_op`) uses only the loop's XY.
+* The failure was silent after OK. The reason was only in a tooltip and in the card banner.
+
+**Work completed**
+1. **Operation Delete.** `delete_operation` Tauri command (`project_commands.rs`, `main.rs`), `deleteOperation` in `session.ts`, and the row menu's Delete in `BrowserItem.vue`. One undo step ("Delete operation"). Rust test added.
+2. **Invalid banner on the card** (`OperationPanel.vue`): the failed checks, under the load error. A toast after OK names the first failed check and the count of the others.
+3. **Stock box in the viewport** (`src/viewport/scene.ts`, `Viewport.vue`): one translucent amber box per setup (12% faces, outline), no depth writes. The spec already listed it for S1.
+4. **Edge picking** (`src/viewport/pick.ts`, `pick.test.ts`, `scene.ts`): each segment is measured at its closest point, visibility is tested there, and every candidate within 10 px is tried nearest first. The old code kept 8 candidates and tested the start vertex. Seven Node tests. `tsconfig.json` excludes `src/**/*.test.ts`. Owner reported drill picking is good.
+5. **Dirty indicator** (`TitleBar.vue`, `styles.css`): a 9 px orange circle in place of the " •" character.
+6. **XY loop check** (`tpc-geom` `distance_to_edges_xy`; `update.rs` `check_loop` no longer takes `depth_top`). Tests: a loop on the bottom edge is valid at a depth top near the part top, and a vertex off every edge in XY fails.
+7. **Depth bottom from the picked edge.** A watcher in `OperationPanel.vue` stages Depth bottom to the lowest Z of the picked loop's edges (`picking.edges`, from the model's edge points) when it holds its built-in value and nothing is staged for it. It toasts the value. Depth top is not changed. The first version staged the model's top and bottom (`get_model_bounds`, `modelBounds` in `session.ts`); that is replaced in the card, but the command and `modelBounds` remain, unused by the card, and `project_commands.rs` keeps a probe test that uses them.
+7a. **Saved lead-in default blocked new contours silently.** The owner's `library.db` user defaults held `contour.leadIn = "arc"`. Every new contour took it, and `plan.rs` refuses any lead-in but `none` in M1 ("lead-in is not in M1"). The row stayed green, with no toolpath and only the playback bar's "no toolpath" text, which the owner saw as the missing toolpath. The owner cleared the setting, and the saved value is now `"none"`. Not fixed in code: the card still offers `arc` and `line`, and a saved `arc` will block again.
+8. **Origin at the stock top** (`import.rs` `new_project_from_step` and `fill_from_step`; `project_commands.rs` `add_setup_in`). An origin the user set stays. Existing projects are unchanged. Test added with a block at Z 10 to 26.
+9. **Spec**: v4.63 revision note, check 2 text, the 4.4 defaults row, and D-74. The depth wording was amended in place in v4.63 (the note, the defaults row and D-74 now say Depth bottom from the picked edge, not the model's box). The change was made the same day, before v4.63 was committed.
+10. **Clearance default** (`strategy.rs` `Rule::Clearance`): stock top + the profile's `clearance_z`. With a stock top above 20 mm, clearance fell below retract and the planner refused every operation, with a green row and no path. Tests: a block at Z 10 to 26 plans a contour, a pocket and a drill, and a moved work zero leaves toolpaths in the model frame. A toast now names a planner refusal of the selected valid operation. Reproduced in a test, not in the app. Operations already stored keep their old clearance.
+
+**Checks**
+* `cargo test --workspace` passes, including F4 (a) to (d). The golden is unaffected, because F1's stock top is 0.
+* `vue-tsc --noEmit` passes after the depth change. The earlier `vite build` and `pick.test.ts` (7 tests) passed before it.
+* **Not checked in the app:** the XY check, the depth from the picked edge, the origin default and the toasts. The owner was using the app.
+
+**Created**
+* No libraries or tool records. The sandbox file `TPC_SandBucket/open-guard-test.tpc` was edited and saved with the owner's approval (OP03, OP04 and OP05 made valid).
+
+**Open items**
+* Owner: confirm the origin default (architect's call), and decide whether Hide should hide the selected operation.
+* The default Depth top for a new contour or pocket is the stock top. It is not changed by a pick.
+* Owner confirmed: a pocket picked on its floor edge cuts to the floor. Checked by the owner in the app.
+* Owner decided to leave the lead-in choice as it is. The card still offers `arc` and `line` in M1, and the planner still refuses them. Not changed.
+* Owner decided to leave the leftovers as they are: `get_model_bounds` and `modelBounds` stay, unused by the card. Not changed.
+* Owner decided to leave the `#[ignore]` probe test as it is. Not changed.
+* Still open: what a pick on a rim (top edge) should do. Its Depth bottom equals the model top, which leaves no cut. Not decided.
+* Not committed.
+
+---
+
 ## Entry 57 — 2026-12-17
 
 **Summary:** "Restore factory default" is staged on the operation card like other edits. The button stages the removal of a field's user default, OK writes it after the operation's edit, and Cancel drops it. This closes the gap that Entry 56 recorded, and Entry 56's explanation of that gap was wrong: the write never touched the undo stack. The spec is at v4.62.

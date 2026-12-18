@@ -1,12 +1,13 @@
 // Three.js viewport (spec 8.9). Z is up. Orbit, pan, zoom, view presets and projection.
 // Ported from the mockup's scene.js. The part is the real display mesh from the open project
-// (get_model_mesh). The stock outline waits for S2; the toolpaths are drawn from the packed
-// segments of get_operation_toolpath (M1b step 5).
+// (get_model_mesh). Each setup's stock box is drawn as a translucent amber box (spec 8.9). The
+// toolpaths are drawn from the packed segments of get_operation_toolpath (M1b step 5).
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { DecodedMesh } from "../meshCodec";
 import type { EdgeView } from "../session";
 import { SEG_STRIDE } from "../toolpathCodec";
+import { pickNearestVisible, type PickSegment } from "./pick";
 
 export type ViewName = "top" | "bottom" | "front" | "back" | "right" | "left" | "iso";
 export type Projection = "persp" | "ortho";
@@ -46,11 +47,16 @@ export interface ViewportScene {
   // (null hides it).
   setToolpaths(layers: ToolpathLayer[]): void;
   setCursor(p: { x: number; y: number; z: number } | null): void;
+  // The stock boxes, one per setup, in model mm (spec 8.9). An empty box is not drawn.
+  setStock(boxes: { min: Vec3; max: Vec3 }[]): void;
   dispose(): void;
 }
 
+// The stock box colour: the amber of the mockup and of the cursor marker.
+const STOCK_COLOR = 0xffb347;
+
 // Screen distance, in px, within which an edge counts as under the pointer.
-const PICK_PX = 8;
+const PICK_PX = 10;
 // A ray to an edge point may stop this much short of it and still count as unhidden, in mm.
 const OCCLUSION_TOL_MM = 0.2;
 
@@ -113,6 +119,11 @@ export function createScene(container: HTMLElement): ViewportScene {
   cursorMarker.visible = false;
   scene.add(pathLayer, cursorMarker);
   let cursorPoint: { x: number; y: number; z: number } | null = null;
+
+  // The stock boxes (spec 8.9). Translucent faces with a thin edge outline. The faces write no
+  // depth, so the part and the toolpaths show through them.
+  const stockLayer = new THREE.Group();
+  scene.add(stockLayer);
 
   let partMesh: THREE.Mesh | null = null;
 
@@ -268,6 +279,33 @@ export function createScene(container: HTMLElement): ViewportScene {
     pathLayer.visible = displayOn.toolpath;
   }
 
+  function rebuildStock(boxes: { min: Vec3; max: Vec3 }[]) {
+    clearGroup(stockLayer);
+    for (const b of boxes) {
+      const size = [b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]];
+      if (!size.every((v) => v > 0)) continue;
+      const geo = new THREE.BoxGeometry(size[0], size[1], size[2]);
+      const centre: Vec3 = [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2];
+      const faces = new THREE.Mesh(
+        geo,
+        new THREE.MeshBasicMaterial({
+          color: STOCK_COLOR,
+          transparent: true,
+          opacity: 0.12,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        }),
+      );
+      faces.position.set(...centre);
+      const edges = new THREE.LineSegments(
+        new THREE.EdgesGeometry(geo),
+        new THREE.LineBasicMaterial({ color: STOCK_COLOR, transparent: true, opacity: 0.7, depthWrite: false }),
+      );
+      edges.position.set(...centre);
+      stockLayer.add(faces, edges);
+    }
+  }
+
   function rebuildEdges() {
     clearGroup(edgeLayer);
     if (!pickOn) return;
@@ -296,8 +334,8 @@ export function createScene(container: HTMLElement): ViewportScene {
     }
   }
 
-  // The visible edge nearest the pointer, within PICK_PX. Edges hidden behind the part are
-  // skipped by a ray test against the part.
+  // The visible edge nearest the pointer, within PICK_PX. Each segment is measured at its closest
+  // point to the pointer, and the hidden ones are skipped (pick.ts).
   function nearestEdge(p: { x: number; y: number }): number | null {
     if (!pickOn || edgeGeo.length === 0) return null;
     const w = container.clientWidth || 1;
@@ -306,24 +344,16 @@ export function createScene(container: HTMLElement): ViewportScene {
       const q = v.clone().project(camera);
       return { x: ((q.x + 1) / 2) * w, y: ((1 - q.y) / 2) * h, z: q.z };
     };
-    const hits: { id: number; d: number; at: THREE.Vector3 }[] = [];
+    const segments: PickSegment[] = [];
     for (const e of edgeGeo) {
       if (!e.pickable) continue;
       for (let i = 0; i < e.pts.length - 1; i++) {
-        const a3 = new THREE.Vector3(...e.pts[i]);
-        const b3 = new THREE.Vector3(...e.pts[i + 1]);
-        const a = toScreen(a3);
-        const b = toScreen(b3);
-        if (a.z > 1 || b.z > 1) continue;
-        const d = distToSegment(p, a, b);
-        if (d <= PICK_PX) hits.push({ id: e.id, d, at: a3 });
+        const a = toScreen(new THREE.Vector3(...e.pts[i]));
+        const b = toScreen(new THREE.Vector3(...e.pts[i + 1]));
+        segments.push({ id: e.id, screen: [a, b], world: [e.pts[i] as Vec3, e.pts[i + 1] as Vec3] });
       }
     }
-    hits.sort((x, y) => x.d - y.d);
-    for (const hit of hits.slice(0, 8)) {
-      if (visibleFromCamera(hit.at)) return hit.id;
-    }
-    return null;
+    return pickNearestVisible(p, segments, PICK_PX, (at) => visibleFromCamera(new THREE.Vector3(...at)));
   }
 
   const ray = new THREE.Raycaster();
@@ -334,18 +364,6 @@ export function createScene(container: HTMLElement): ViewportScene {
     ray.set(camera.position, dir.normalize());
     const hit = ray.intersectObject(partMesh, false)[0];
     return !hit || hit.distance > dist - OCCLUSION_TOL_MM;
-  }
-
-  function distToSegment(
-    p: { x: number; y: number },
-    a: { x: number; y: number },
-    b: { x: number; y: number },
-  ): number {
-    const abx = b.x - a.x;
-    const aby = b.y - a.y;
-    const len2 = abx * abx + aby * aby;
-    const t = len2 > 0 ? Math.max(0, Math.min(1, ((p.x - a.x) * abx + (p.y - a.y) * aby) / len2)) : 0;
-    return Math.hypot(a.x + abx * t - p.x, a.y + aby * t - p.y);
   }
 
   const canvas = renderer.domElement;
@@ -573,6 +591,9 @@ export function createScene(container: HTMLElement): ViewportScene {
       cursorPoint = p;
       placeCursor();
     },
+    setStock(boxes: { min: Vec3; max: Vec3 }[]) {
+      rebuildStock(boxes);
+    },
     dispose() {
       cancelAnimationFrame(raf);
       ro.disconnect();
@@ -584,6 +605,7 @@ export function createScene(container: HTMLElement): ViewportScene {
       clearGroup(grid);
       clearGroup(axes);
       clearGroup(pathLayer);
+      clearGroup(stockLayer);
       disposeObject(cursorMarker);
       renderer.dispose();
       renderer.domElement.remove();

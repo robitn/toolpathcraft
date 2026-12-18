@@ -118,7 +118,9 @@ impl Rule {
             Rule::ToolDiameter => c.tool_diameter,
             Rule::ToolDiameterTimes(f) => f * c.tool_diameter,
             Rule::StockBottom => c.stock_bottom,
-            Rule::Clearance => c.machine.clearance_z.unwrap_or(c.stock_top + CLEARANCE_ABOVE_STOCK),
+            // The profile's clearance is a height above the stock top, so a model that sits high in the
+            // STEP's frame still has clearance above retract (v4.63).
+            Rule::Clearance => c.stock_top + c.machine.clearance_z.unwrap_or(CLEARANCE_ABOVE_STOCK),
             Rule::SpindleRpm => built_in_linked(c).spindle_rpm,
             Rule::FeedXY => built_in_linked(c).feed_xy,
             Rule::FeedZ => built_in_linked(c).feed_z,

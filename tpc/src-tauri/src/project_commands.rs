@@ -11,8 +11,8 @@ use std::sync::Mutex;
 use tauri::State;
 use tpc_core::container::sha256_hex;
 use tpc_core::command::{
-    AddSetup, DeleteSetup, EditOperation, EditSetup, ImportStep, InsertOperation, OpEdit, SetGeometry, SetMachine,
-    SetParameter,
+    AddSetup, DeleteOperation, DeleteSetup, EditOperation, EditSetup, ImportStep, InsertOperation, OpEdit, SetGeometry,
+    SetMachine, SetParameter,
 };
 use tpc_core::import::{self, new_project_from_step};
 use tpc_core::preview::pack;
@@ -601,6 +601,20 @@ pub fn model_mesh_in(slot: &Option<Session>) -> Result<Vec<u8>, String> {
     Ok(pack_mesh_for_ipc(&mesh))
 }
 
+/// The model's bounding box, in model mm, rounded to 1 µm like the stock box (D-68). The operation
+/// card uses it to fill Depth top and Depth bottom when an outline is picked.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ModelBounds {
+    pub min: [f64; 3],
+    pub max: [f64; 3],
+}
+
+pub fn model_bounds_in(slot: &Option<Session>) -> Result<ModelBounds, String> {
+    let s = slot.as_ref().ok_or_else(|| "no project is open".to_string())?;
+    let b = import::model_stock(&s.document().step)?;
+    Ok(ModelBounds { min: b.min, max: b.max })
+}
+
 /// The toolpath of one operation as binary segments (see `tpc_core::preview::pack`).
 pub fn operation_toolpath_in(slot: &Option<Session>, op_id: &str) -> Result<Vec<u8>, String> {
     let s = slot.as_ref().ok_or_else(|| "no project is open".to_string())?;
@@ -844,7 +858,8 @@ pub fn add_setup_in(slot: &mut Option<Session>) -> Result<(String, SessionSummar
             name: format!("Setup {n}"),
             wcs_slot: slot.to_string(),
             wcs: Wcs {
-                origin: [0.0; 3],
+                // The work zero sits at the stock top (D-66 amended), like an imported setup.
+                origin: [0.0, 0.0, stock_max[2]],
                 x: [1.0, 0.0, 0.0],
                 y: [0.0, 1.0, 0.0],
                 z: [0.0, 0.0, 1.0],
@@ -919,6 +934,20 @@ pub fn delete_setup_in(slot: &mut Option<Session>, id: &str) -> Result<SessionSu
 pub fn delete_setup(id: String, state: State<SessionState>) -> Result<SessionSummary, String> {
     let mut guard = lock(&state)?;
     delete_setup_in(&mut guard, &id)
+}
+
+/// Delete one operation from the browser row (spec 8.2). One undo step. Undo restores it at its
+/// position.
+pub fn delete_operation_in(slot: &mut Option<Session>, id: &str) -> Result<SessionSummary, String> {
+    let s = open_session_mut(slot)?;
+    s.execute(Box::new(DeleteOperation::new(id)))?;
+    Ok(summarize(s))
+}
+
+#[tauri::command]
+pub fn delete_operation(id: String, state: State<SessionState>) -> Result<SessionSummary, String> {
+    let mut guard = lock(&state)?;
+    delete_operation_in(&mut guard, &id)
 }
 
 /// Set one field's user default from the card's "Set as default" (spec 8.4, D-31). The value
@@ -1077,6 +1106,13 @@ pub fn get_model_mesh(state: State<SessionState>) -> Result<tauri::ipc::Response
     Ok(tauri::ipc::Response::new(model_mesh_in(&guard)?))
 }
 
+/// The model's bounding box (see `ModelBounds`). Nothing is changed.
+#[tauri::command]
+pub fn get_model_bounds(state: State<SessionState>) -> Result<ModelBounds, String> {
+    let guard = lock(&state)?;
+    model_bounds_in(&guard)
+}
+
 /// The toolpath of one operation (spec 8.2). It is derived from the project and not stored.
 #[tauri::command]
 pub fn get_operation_toolpath(op_id: String, state: State<SessionState>) -> Result<tauri::ipc::Response, String> {
@@ -1153,6 +1189,54 @@ mod tests {
         assert!(v > 0 && i > 0 && i.is_multiple_of(3));
         // Positions and normals are 3 f32 each per vertex; indices are u32.
         assert_eq!(bytes.len(), 8 + 24 * v + 4 * i);
+    }
+
+    #[test]
+    fn model_bounds_are_the_open_models_box_and_need_a_project() {
+        let mut slot = None;
+        assert!(model_bounds_in(&slot).is_err());
+        let path = scratch_copy("bounds");
+        open_in(&mut slot, &path).unwrap();
+        std::fs::remove_file(&path).ok();
+        let b = model_bounds_in(&slot).unwrap();
+        // F1: the model fills its stock box, (-30, -20, -20) to (30, 20, 0).
+        for (got, want) in b.min.iter().zip([-30.0, -20.0, -20.0]).chain(b.max.iter().zip([30.0, 20.0, 0.0])) {
+            assert!((got - want).abs() < 1e-6, "bounds {b:?}");
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn probe_contours_on_a_real_project() {
+        let Ok(path) = std::env::var("TPC_PROBE") else { return };
+        let mut slot = None;
+        open_in(&mut slot, std::path::Path::new(&path)).unwrap();
+        let edges = model_edge_views_in(&slot).unwrap();
+        println!("edges {}", edges.len());
+        let mut tried = 0;
+        for e in edges.iter().filter(|e| e.pickable) {
+            let Ok(pick) = pick_loop_in(&slot, e.id) else { continue };
+            if tried >= 12 { break; }
+            tried += 1;
+            let (id, _) = add_operation_in(&mut slot, "contour", None, &UserDefaults::new(), &[]).unwrap();
+            let req = EditRequest {
+                changes: vec![],
+                tool_id: None,
+                geometry: Some(Geometry {
+                    outline: Some(tpc_core::project::Loop { vertices: pick.vertices.clone(), extra: Default::default() }),
+                    islands: vec![],
+                    points: vec![],
+                    face_name: None,
+                    extra: Params::new(),
+                }),
+                preset_id: None,
+            };
+            let r = edit_operation_in(&mut slot, &id, req, &UserDefaults::new(), &[]);
+            let s = slot.as_ref().unwrap();
+            let op = s.document().project.operations.iter().find(|o| o.id == id).unwrap();
+            let segs = operation_segments(&s.document().project, &id);
+            println!("edge {} verts {} edit {:?} check {:?} toolpath {:?}", e.id, pick.vertices.len(), r.as_ref().err(), op.model_check.as_ref().map(|c| c.failed_checks.clone()), segs.as_ref().map(|v| v.len()).map_err(|e| e.clone()));
+        }
     }
 
     #[test]
@@ -1279,6 +1363,21 @@ mod tests {
         let s = delete_setup_in(&mut slot, "S2").unwrap();
         assert!(s.setups.is_empty(), "the last setup can be deleted (D-68)");
         assert!(add_operation_in(&mut slot, "drill.cycle", None, &UserDefaults::new(), &[]).is_err());
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn an_operation_is_deleted_as_one_undo_step_and_undo_restores_it_in_place() {
+        let path = scratch_copy("delete-operation");
+        let mut slot = None;
+        open_in(&mut slot, &path).unwrap();
+        let before: Vec<String> = state_in(&slot).unwrap().operations.iter().map(|o| o.id.clone()).collect();
+        let s = delete_operation_in(&mut slot, "OP02").unwrap();
+        assert!(s.operations.iter().all(|o| o.id != "OP02"), "OP02 is gone");
+        assert_eq!(s.undo_label.as_deref(), Some("Delete operation"));
+        let u = undo_in(&mut slot).unwrap();
+        let after: Vec<String> = u.operations.iter().map(|o| o.id.clone()).collect();
+        assert_eq!(after, before, "undo restores OP02 at its position");
         std::fs::remove_file(&path).ok();
     }
 

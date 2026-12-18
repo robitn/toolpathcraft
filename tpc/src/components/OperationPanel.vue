@@ -11,6 +11,7 @@ import { computed, onBeforeUnmount, ref, watch } from "vue";
 import {
   discardNewOperation,
   editOperation,
+  notify,
   operationFields,
   presetValues,
   restoreUserDefault,
@@ -455,8 +456,33 @@ async function ok() {
     return;
   }
   busy.value = false;
+  // The card closes now, so an invalid operation says why here: it has no toolpath (spec 4.6).
+  const status = session.summary?.operations.find((o) => o.id === opId.value);
+  if (status && !status.valid) {
+    const first = status.failedChecks[0] ?? "the model check failed";
+    const more = status.failedChecks.length > 1 ? ` (+${status.failedChecks.length - 1} more)` : "";
+    notify(`${status.id} has no toolpath: ${first}${more}. Reopen the card to fix it.`);
+  }
   browser.closeEditor();
 }
+
+// An outline pick sets Depth bottom to the lowest height of the picked edges, so a pocket picked on
+// its floor cuts to the floor. Depth top keeps its built-in value (the stock top). A field the user
+// has changed or staged is left alone. Change either on the Geometry tab.
+watch(
+  () => picking.outline,
+  (loop) => {
+    if (!loop || !picking.touched || picking.kind !== "loops" || picking.mode !== "outline") return;
+    const heights = loop.members.flatMap((m) => picking.edges[m]?.points.map((p) => p[2]) ?? []);
+    if (heights.length === 0) return;
+    const z = Math.round(Math.min(...heights) * 1000) / 1000;
+    const f = fields.value.find((x) => x.key === "depthBottom");
+    if (!f || staged.value.depthBottom || typeof f.value !== "number" || typeof f.default !== "number") return;
+    if (Math.abs(f.value - f.default) > 1e-9 || Math.abs(f.value - z) < 1e-9) return;
+    stageKey("depthBottom", z);
+    notify(`Depth bottom set to Z ${z} from the picked edge. Change it on the Geometry tab if needed.`);
+  },
+);
 
 // Cancel discards the staged edits. For an operation the ribbon has just added, it also removes the
 // add (spec 8.4): the card held the tree and Undo, so the add is still the newest undo step.
@@ -581,6 +607,14 @@ const pickHint = computed(() =>
     <div class="card-lock">The browser tree and Undo wait for OK or Cancel.</div>
 
     <div v-if="loadError" class="errors">{{ loadError }}</div>
+    <!-- The stored check result (spec 4.6): shown until a passing OK, so the reason is on the card. -->
+    <div v-if="op && !op.valid" class="invalid-box" role="status">
+      <strong>Invalid against the model.</strong> It produces no toolpath until it passes. Fix the value or the geometry below, then OK.
+      <ul v-if="op.failedChecks.length">
+        <li v-for="(c, i) in op.failedChecks" :key="'chk' + i">{{ c }}</li>
+      </ul>
+      <div v-else class="muted">The stored check has no detail. Run Update model to re-check.</div>
+    </div>
 
     <div class="card-tabs">
       <button
@@ -749,6 +783,8 @@ const pickHint = computed(() =>
 <style scoped>
 .op-card { position: fixed; z-index: 20; }
 .card-lock { padding: 6px 10px 0; color: var(--muted); font-size: 11px; }
+.invalid-box { margin: 6px 10px 0; padding: 6px 8px; border: 1px solid #ff5c5c; border-radius: 4px; color: #ff5c5c; font-size: 12px; }
+.invalid-box ul { margin: 4px 0 0; padding-left: 16px; color: var(--text, inherit); }
 .opf { grid-template-columns: 96px 1fr auto auto; }
 .opf select, .opf input[type="text"] { width: 100%; }
 .opf input[type="checkbox"] { justify-self: start; }

@@ -57,7 +57,13 @@ onMounted(() => {
   scn.setHighlight(highlighted());
   scn.setToolpaths(drawnLayers.value);
   scn.setCursor(cursor.value);
+  scn.setStock(stockBoxes());
 });
+
+// Each setup's stock box, in model mm (spec 8.9).
+function stockBoxes() {
+  return (session.summary?.setups ?? []).map((s) => ({ min: s.stockMin, max: s.stockMax }));
+}
 
 onBeforeUnmount(() => {
   offChange?.();
@@ -67,6 +73,7 @@ onBeforeUnmount(() => {
 
 watch(() => session.summary, () => {
   void loadModel();
+  scn?.setStock(stockBoxes());
   // The edges belong to the model that is open. They are read again while picking is on.
   picking.edges = [];
   if (picking.enabled) void loadEdges();

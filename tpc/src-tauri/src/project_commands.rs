@@ -12,7 +12,7 @@ use tauri::State;
 use tpc_core::container::sha256_hex;
 use tpc_core::command::{
     AddSetup, DeleteOperation, DeleteSetup, EditOperation, EditSetup, ImportStep, InsertOperation, OpEdit, SetGeometry,
-    SetMachine, SetParameter,
+    RefreshTools, SetMachine, SetParameter,
 };
 use tpc_core::import::{self, new_project_from_step};
 use tpc_core::preview::pack;
@@ -21,7 +21,7 @@ use tpc_core::profile::MachineProfile;
 use tpc_core::project::{Geometry, Operation, Project, Setup, StockBox, Wcs};
 use tpc_core::session::Session;
 use tpc_core::strategy::Params;
-use tpc_core::tool::{default_preset, Tool, ToolKind};
+use tpc_core::tool::{default_preset, Tool, ToolKind, ToolLibrary};
 use tpc_core::update::read_solids;
 use tpc_core::userdir::{
     load_profile, load_tool_library, load_ui_state, load_user_defaults, save_ui_state, user_dir, CardPos, UiState,
@@ -921,6 +921,21 @@ pub fn edit_setup_in(slot: &mut Option<Session>, edit: SetupEdit) -> Result<Sess
 pub fn edit_setup(edit: SetupEdit, state: State<SessionState>) -> Result<SessionSummary, String> {
     let mut guard = lock(&state)?;
     edit_setup_in(&mut guard, edit)
+}
+
+/// Refresh the project's tool copies from the user's library (spec 4.5, D-22). One undo step. A
+/// refused refresh changes nothing and is returned as the error.
+pub fn refresh_tools_in(slot: &mut Option<Session>, library: ToolLibrary) -> Result<SessionSummary, String> {
+    let s = open_session_mut(slot)?;
+    s.execute(Box::new(RefreshTools::new(library)))?;
+    Ok(summarize(s))
+}
+
+#[tauri::command]
+pub fn refresh_tools(state: State<SessionState>) -> Result<SessionSummary, String> {
+    let mut guard = lock(&state)?;
+    let library = load_tool_library(&user_dir()?)?;
+    refresh_tools_in(&mut guard, library)
 }
 
 /// Delete a setup and its operations (D-67). One undo step. The last setup is refused.

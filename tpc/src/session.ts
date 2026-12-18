@@ -472,6 +472,17 @@ export async function editSetup(edit: SetupEdit): Promise<string | null> {
   }
 }
 
+// Refresh the project's tool copies from the tool library (spec 4.5, D-22). Returns the refusal, or null.
+export async function refreshTools(): Promise<string | null> {
+  if (locked()) return "Finish the operation card first (OK or Cancel).";
+  try {
+    session.summary = await invoke<SessionSummary>("refresh_tools");
+    return null;
+  } catch (err) {
+    return String(err);
+  }
+}
+
 export async function editOperation(opId: string, edit: OperationEdit): Promise<string | null> {
   try {
     session.summary = await invoke<SessionSummary>("edit_operation", { opId, edit });

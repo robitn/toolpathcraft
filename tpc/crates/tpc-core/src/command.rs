@@ -11,7 +11,7 @@ use crate::project::{
     settings_for, wcs_number, Document, Geometry, Loop, MachineSnapshot, ModelCheck, Operation, Project, Setup, Source,
 };
 use crate::strategy::{self, Params};
-use crate::tool::Tool;
+use crate::tool::{Tool, ToolLibrary};
 use crate::update::{check_model_update, check_operation_model, read_solids};
 use serde_json::Value;
 
@@ -329,6 +329,42 @@ impl Command for ChangeTool {
         let p = &mut doc.project;
         if let (Ok(i), Some(old)) = (op_index(p, &self.op_id), self.old.take()) {
             p.operations[i].tool_id = old;
+        }
+    }
+}
+
+/// Refresh the project's tool copies from the library (spec 4.5, D-22): each tool an operation uses
+/// is copied again from its library entry, in first-use order, as `Project::snapshot_tools` does. A
+/// copy keeps its T number until this runs, so a renumbered library can leave two copies with one
+/// number, and the planner refuses the program. A refused refresh changes nothing. One undo step.
+#[derive(Debug)]
+pub struct RefreshTools {
+    library: ToolLibrary,
+    saved: Option<Vec<Tool>>,
+}
+
+impl RefreshTools {
+    pub fn new(library: ToolLibrary) -> Self {
+        Self { library, saved: None }
+    }
+}
+
+impl Command for RefreshTools {
+    fn label(&self) -> String {
+        "Refresh tools".into()
+    }
+
+    fn apply(&mut self, doc: &mut Document) -> Result<(), String> {
+        let library = self.library.validated_mm()?;
+        let before = doc.project.tools.clone();
+        doc.project.snapshot_tools(&library)?;
+        self.saved = Some(before);
+        Ok(())
+    }
+
+    fn revert(&mut self, doc: &mut Document) {
+        if let Some(tools) = self.saved.take() {
+            doc.project.tools = tools;
         }
     }
 }
@@ -1118,6 +1154,45 @@ mod tests {
         let reset = vec![("noSuchKey".to_string(), None)];
         assert!(st.execute(&mut p, Box::new(edit_changes(reset))).is_err());
         assert_eq!(bytes(&p), before);
+    }
+
+    #[test]
+    fn refresh_tools_clears_a_copy_that_a_renumbered_library_left_in_conflict() {
+        // The project's copy of the first tool is T<n>. The library then renumbers that tool to 9
+        // and gives T<n> to a second tool, which the project copies in: two copies share one T
+        // number, and the planner refuses. Refreshing the copies from the library clears it, and undo
+        // puts the copies back.
+        let mut d = f1();
+        let (first, second_src) = (d.project.tools[0].clone(), d.project.tools[1].clone());
+        let mut renumbered = first.clone();
+        renumbered.number = 9;
+        let mut second = second_src.clone();
+        second.id = "t-second".into();
+        second.number = first.number;
+        let library = ToolLibrary {
+            schema_version: 1,
+            units: "mm".into(),
+            tools: vec![renumbered.clone(), second_src.clone(), second.clone()],
+            extra: Map::new(),
+        };
+        d.project.tools.push(second.clone());
+        let as_library = |tools: &[Tool]| ToolLibrary { schema_version: 1, units: "mm".into(), tools: tools.to_vec(), extra: Map::new() };
+        let err = crate::plan::plan(&d.project, &as_library(&d.project.tools)).unwrap_err();
+        assert!(err.contains(&format!("T number {} is used by", first.number)), "{err}");
+
+        let mut st = CommandStack::new();
+        let before = bytes(&d);
+        st.execute(&mut d, Box::new(RefreshTools::new(library.clone()))).unwrap();
+        assert_eq!(st.undo_label().as_deref(), Some("Refresh tools"));
+        let numbers: Vec<u32> = d.project.tools.iter().map(|t| t.number).collect();
+        assert!(d.project.tools.iter().any(|t| t.id == first.id && t.number == 9), "{numbers:?}");
+        assert!(!d.project.tools.iter().any(|t| t.id == "t-second"), "an unused copy is dropped");
+        let unique: std::collections::HashSet<u32> = numbers.iter().copied().collect();
+        assert_eq!(unique.len(), numbers.len(), "{numbers:?}");
+        assert!(crate::plan::plan(&d.project, &as_library(&d.project.tools)).is_ok(), "the program plans after the refresh");
+
+        assert!(st.undo(&mut d).is_some());
+        assert_eq!(bytes(&d), before, "undo restores the project exactly");
     }
 
     #[test]

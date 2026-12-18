@@ -9,6 +9,37 @@
 
 ---
 
+## Entry 60 — 2026-12-18
+
+**Summary:** The stock box no longer flickers over the model: its faces and edges are pulled towards the camera, as the model's edge lines already were. A toolpath refusal caused by two tools on one T number now has a remedy: the Tool Library dialog refreshes the project's tool copies from the library (D-77). The spec gets a table of contents with explicit section anchors, and revision v4.66.
+
+**Decisions**
+* **Tool copies refresh from the Tool Library (D-77, spec v4.66).** Architect's call, pending owner confirmation. A refresh is the explicit snapshot refresh that Section 4.5 already names. It is one undo step, and it is refused with no change when a tool the project uses is missing from the library.
+* **Stock overlay offset is display-only.** No spec change: the stock faces and edges are drawn with a polygon offset, and no stored value changes.
+
+**Work completed**
+1. **Stock box flicker** (`tpc/src/viewport/scene.ts`). The default stock is the model's bounding box, so its faces and edges coincide with the part's faces, and the depth test flickers there. The stock faces and edges now use the same offset as the model's edge lines (`pullTowardCamera`). Faces draw at render order 0 and edges at 1. A/B check on F1 imported through Import STEP: with the offset off, striped z-fighting shows on the top face, the boss and the sides; with it on, the same view is clean. Checked at one view only, not while orbiting or at other zooms.
+2. **Stock is already user-definable.** The Setup card (browser row ⋯ → Edit...) has Min and Max stock fields in model mm. On F1, X was set to ±45 mm (the model is ±30), and OK was accepted. The box enlarged to match. The ribbon Stock button stays greyed (S2, D-36), and the card's "Stock offset" row stays tbd. The owner has not yet chosen how to proceed (see open items). The check used an unsaved in-memory project. Nothing was saved.
+3. **Contents and anchors** (`Project Specification.md`). A Contents list links to the 15 top-level sections. Each section heading now has an explicit `<a id>` anchor, because the links built from heading text did not work reliably in the owner's viewer. A script checked that every link has a matching anchor. Not checked in a rendered viewer.
+4. **Toolpath refusal "T number N is used by 'A' and 'B'"** (`tpc-core/src/command.rs`, `plan.rs`, `tool.rs`). Cause: a project holds copies of the library tools it uses. A library renumbering leaves a copy with its old number, and then copying in a library tool with that number gives two copies on one number. The planner refuses the program. Remedy: `RefreshTools` (core, one undo step), `refresh_tools` (`project_commands.rs`, registered in `main.rs`), and a "Refresh project" button in the Tool Library dialog (`ToolLibraryDialog.vue`, `session.ts`, `styles.css`). The button is greyed with no project open, or while the selected tool has unsaved edits. New core test: `refresh_tools_clears_a_copy_that_a_renumbered_library_left_in_conflict`. The owner checked the button in the app.
+
+**Checks**
+* `cargo test -p tpc-core`: 191 passed.
+* `cargo test -p tpc-app`: 34 passed, 1 ignored (already ignored before this entry).
+* `vue-tsc --noEmit` clean. `vite build` passes. `pick.test.ts`: 7 passed.
+
+**Records created**
+* None saved. The F1 import and the stock edit were in an unsaved project. Nothing was written to `testdata/`.
+
+**Open**
+* **Stock**: the owner chooses one of (1) the Setup card is enough, (2) the ribbon Stock button opens the Setup card (S2, needs the go-ahead), or (3) a stock allowance, which needs a spec decision first ("Stock offset", tbd).
+* **Stock flicker**: check it at other zooms and while orbiting.
+* **Refresh**: a check when an operation copies in a library tool whose number a project copy already holds. Not built; the clash is found at planning. The button shows only when a tool is selected in the dialog.
+* **Toast wording**: the code says "T number N is used by 'A' and 'B'". The owner reported "T1 is shared by 2 tools". The build that shows the second wording has not been found.
+* **Spec**: D-77 and v4.66 await the owner's confirmation.
+
+---
+
 ## Entry 59 — 2026-12-17
 
 **Summary:** The F1 fixture was built through the UI for the first time: four operations on a new project, all valid, posted, and compared with the golden. Compared by cut shape (D-75), the UI output matches the golden. The pocket island is the same circle written in a different number of arcs, and the tool numbers differ because the project library numbers its tools differently. The session also committed the stock-box focus change and changed the golden test to compare cut shape. Later the same day, Undo/Redo and the Update model report were checked in the app, and a regression test now covers a contour picked on the model's bottom edge.

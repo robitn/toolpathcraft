@@ -145,6 +145,7 @@ fn main() {
             project_commands::add_operation,
             project_commands::add_setup,
             project_commands::edit_setup,
+            project_commands::refresh_tools,
             project_commands::delete_setup,
             project_commands::delete_operation,
             project_commands::get_model_edges,

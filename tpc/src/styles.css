@@ -178,6 +178,8 @@ input:disabled, select:disabled { color: var(--dis); }
 .seg-table input { width: 100%; }
 .dlg-foot { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--line); margin-top: auto; }
 .usage { margin: 0; padding: 8px 10px; border-top: 1px solid var(--line); }
+.usage-row { display: flex; align-items: center; gap: 8px; padding-right: 10px; border-top: 1px solid var(--line); }
+.usage-row .usage { flex: 1; border-top: 0; }
 .presets { border-top: 1px solid var(--line); padding: 8px 10px; margin-top: auto; }
 .pr-head { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }
 .preset-table { grid-column: auto; }

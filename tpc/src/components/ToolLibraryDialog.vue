@@ -6,7 +6,7 @@
 // every check (spec 8.6) and writes it atomically.
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import NumField from "./NumField.vue";
-import { session } from "../session";
+import { notify, refreshTools, session } from "../session";
 import { useManagersStore } from "../managers";
 import {
   failedChecks,
@@ -123,6 +123,13 @@ const deleteText = computed(() => {
   }
   return `Delete T${d?.number} ${d?.name}?${presets}${tail}`;
 });
+
+// Copies each tool the project uses from this library again (spec 4.5). The refresh reads the saved
+// library, so an unsaved draft must be saved or discarded first (the button is greyed meanwhile).
+async function refreshProject() {
+  const refusal = await refreshTools();
+  notify(refusal ?? "Project tools refreshed from the library.");
+}
 
 // A new id that no tool and no preset in the library uses.
 function freeId(prefix: string, taken: string[]): string {
@@ -579,7 +586,14 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
               <div class="tbd">Speeds fields are TBD. The owner will define them. Nothing is stored here yet.</div>
             </template>
           </div>
-          <p class="usage muted small">{{ usageText }}</p>
+          <div class="usage-row">
+            <p class="usage muted small">{{ usageText }}</p>
+            <button
+              :disabled="!session.summary || dirty"
+              :title="dirty ? 'Save or discard this tool first: the refresh reads the saved library.' : 'Copy the tools this project uses again from the library, so a renumbered tool is picked up. One undo step.'"
+              @click="refreshProject"
+            >Refresh project</button>
+          </div>
 
           <section class="presets">
             <div class="pr-head">

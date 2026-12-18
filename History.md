@@ -11,7 +11,7 @@
 
 ## Entry 59 — 2026-12-17
 
-**Summary:** The F1 fixture was built through the UI for the first time: four operations on a new project, all valid, posted, and compared with the golden. Compared by cut shape (D-75), the UI output matches the golden. The pocket island is the same circle written in a different number of arcs, and the tool numbers differ because the project library numbers its tools differently. The session also committed the stock-box focus change and changed the golden test to compare cut shape.
+**Summary:** The F1 fixture was built through the UI for the first time: four operations on a new project, all valid, posted, and compared with the golden. Compared by cut shape (D-75), the UI output matches the golden. The pocket island is the same circle written in a different number of arcs, and the tool numbers differ because the project library numbers its tools differently. The session also committed the stock-box focus change and changed the golden test to compare cut shape. Later the same day, Undo/Redo and the Update model report were checked in the app, and a regression test now covers a contour picked on the model's bottom edge.
 
 **Decisions**
 * **The golden comparison checks the cut shape, not the motion line by line (D-75, spec v4.64).** Owner direction, 2026-12-17. A circle or straight edge may be written in a different number of commands, and a loop may start at a different vertex, so long as the cut is the same. The F1 golden is unchanged.
@@ -41,14 +41,25 @@
 
 **Checks**
 * The UI build and post are verified by the app's own result and by reading the posted file. The first comparison was the line-by-line modal `cmp.py` plus reading. It was replaced by the cut-shape test (item 4), and the UI output passes that test. Code changed in this session: `f3c2d15` (stock box focus, committed) and the golden test file (item 4, uncommitted).
-* Not done in this session: Undo and Redo in the UI, the Update model report in the UI, and the Windows build check (OD-7). None of these were tested.
+* Not done in this session: the Windows build check (OD-7), which cannot run on this Mac. Undo/Redo and the Update model report were done later; see "Later in the session" below.
 
 **Created (owner's test records, in `TPC_SandBucket`, not in `testdata/`)**
 * `F1-walkthrough.tpc` and `F1-walkthrough.nc`: a copy of the F1 fixture, opened and posted from the first pass.
 * `F1-ui.tpc` and `F1-ui.nc`: the UI build described above.
 
+**Later in the session**
+* **Undo and Redo on a card (checked in the app).** On OP04, Peck 2 → 3 and OK. Undo set it back to 2, and the card read "No changes." Redo set it to 3, and a second Undo set it to 2. Reopening the card confirmed each step. The owner approved a Save, and `TPC_SandBucket/F1-ui.tpc` was saved with OP04 peck 2 (the state on disk is the UI build above).
+* **Undo observation (not fixed).** After Undo returned to the saved state, the title kept its unsaved dot until Save. "Update model..." refused with "Save or discard the unsaved edits before updating the model." until the save.
+* **Update model report (checked in the app).** Opened `testdata/f1/f4/f4-b-pocket-wall-moved.step` through the file picker. The file was not saved anywhere. Frame shift 0.000 mm. OP01 Pocket 1 fails: outline vertices 0 and 3 are 2.000 mm from the nearest model edge, which is the moved pocket wall. OP02, OP03 and OP04 pass. The first dialog was cancelled, with no change. A second open and Apply, approved by the owner, changed the in-app model only: the title read "1 invalid operation", OP01 showed a red mark, and the toast read "Model updated". The file on disk was not saved and still holds the valid build.
+* **Observation: Apply does not show the project as unsaved.** After Apply, Save appeared greyed and the title showed no unsaved dot. Not checked: whether Close then asks to save. Needs a look before the next Apply test.
+* **Contour on the model's bottom edge (probe and regression test).** The ignored probe `probe_contours_on_a_real_project` ran on a copy of `testdata/f1/f1.tpc` in the job's scratch folder. It added a contour on each of the 38 pickable edges of F1's 57, including the four at Z −20 (the model bottom). Each gave a valid operation (no failed checks) and a toolpath. Entry 58's XY check and depth-from-edge fill already fix the bottom-edge case, so no code fix was needed. Added `a_contour_picked_on_the_model_bottom_is_valid_and_has_a_toolpath` in `tpc/src-tauri/src/project_commands.rs`, which asserts those checks on the F1 bottom edges. Not checked: a mouse pick on a bottom edge in the viewport, where the model may hide the edge.
+* **Plan file.** `~/.claude/plans/functional-crunching-breeze.md` describes the same work as Entry 58 items 6 to 8. It is stale. Deleted on the owner's OK.
+* **Dev app restarted** when the test file changed, so the applied in-app model was discarded. The saved `F1-ui.tpc` was not affected.
+* **Checks:** `cargo test --workspace` passes with the new test.
+
 **Open items**
 * Owner: whether the default tool and feeds on a new card should follow the tool when it changes.
+* Owner: whether an applied model change should mark the project unsaved (see the observation above).
 * Still open from Entry 58: a pick on a top edge, and whether Hide should hide the selected operation.
 * Not committed.
 

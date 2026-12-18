@@ -1465,6 +1465,47 @@ mod tests {
     }
 
     #[test]
+    fn a_contour_picked_on_the_model_bottom_is_valid_and_has_a_toolpath() {
+        // The F1 block runs from Z -20 to 0 and its outer bottom edges are at Z -20. Each pickable
+        // edge at Z -20 must give a valid contour with a toolpath, not an operation that is silently
+        // dropped (spec 4.6 check 2, D-53, D-74).
+        let path = scratch_copy("bottom-contour");
+        let mut slot = None;
+        open_in(&mut slot, &path).unwrap();
+        let edges = model_edge_views_in(&slot).unwrap();
+        let bottom: Vec<usize> = edges
+            .iter()
+            .filter(|e| e.pickable && e.points.iter().all(|p| (p[2] + 20.0).abs() < 1e-6))
+            .map(|e| e.id)
+            .collect();
+        assert!(!bottom.is_empty(), "the F1 model has pickable edges at its bottom");
+        for edge in bottom {
+            let pick = pick_loop_in(&slot, edge).unwrap();
+            let (id, _) = add_operation_in(&mut slot, "contour", None, &UserDefaults::new(), &[]).unwrap();
+            let req = EditRequest {
+                changes: vec![],
+                tool_id: None,
+                geometry: Some(Geometry {
+                    outline: Some(tpc_core::project::Loop { vertices: pick.vertices.clone(), extra: Default::default() }),
+                    islands: vec![],
+                    points: vec![],
+                    face_name: None,
+                    extra: Params::new(),
+                }),
+                preset_id: None,
+            };
+            edit_operation_in(&mut slot, &id, req, &UserDefaults::new(), &[]).unwrap();
+            let s = slot.as_ref().unwrap();
+            let op = s.document().project.operations.iter().find(|o| o.id == id).unwrap();
+            let failed = op.model_check.as_ref().map(|c| c.failed_checks.clone()).unwrap_or_default();
+            assert!(failed.is_empty(), "edge {edge} on the bottom fails: {failed:?}");
+            let segs = operation_segments(&s.document().project, &id).unwrap();
+            assert!(!segs.is_empty(), "edge {edge} on the bottom has no toolpath");
+        }
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
     fn set_parameter_then_undo_reverts_and_reports_the_labels() {
         let path = scratch_copy("undo");
         let mut slot = None;

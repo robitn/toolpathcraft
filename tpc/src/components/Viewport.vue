@@ -3,10 +3,11 @@ import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { decodeMesh } from "../meshCodec";
 import { session } from "../session";
+import { useBrowserStore } from "../browser";
 import { clickEdge, highlighted, loadEdges, picking } from "../picking";
 import { cursor } from "../playback";
 import { drawnLayers } from "../toolpaths";
-import { createScene, type Angles, type DisplayKey, type NavMode, type Projection, type Vec3, type ViewportScene } from "../viewport/scene";
+import { createScene, type Angles, type DisplayKey, type NavMode, type Projection, type StockBox, type Vec3, type ViewportScene } from "../viewport/scene";
 import ViewCube from "./ViewCube.vue";
 import ViewportBar from "./ViewportBar.vue";
 
@@ -18,6 +19,7 @@ const projection = ref<Projection>("persp");
 const notice = ref("");
 let scn: ViewportScene | null = null;
 let offChange: (() => void) | null = null;
+const browser = useBrowserStore();
 
 async function loadModel() {
   if (!scn) return;
@@ -60,10 +62,19 @@ onMounted(() => {
   scn.setStock(stockBoxes());
 });
 
-// Each setup's stock box, in model mm (spec 8.9).
-function stockBoxes() {
-  return (session.summary?.setups ?? []).map((s) => ({ min: s.stockMin, max: s.stockMax }));
+// Each setup's stock box, in model mm (spec 8.9). A box is hidden while its browser row is not focused.
+function stockBoxes(): StockBox[] {
+  return (session.summary?.setups ?? []).map((s) => ({
+    min: s.stockMin,
+    max: s.stockMax,
+    visible: !browser.stockHidden.includes(s.id),
+  }));
 }
+
+watch(
+  () => browser.stockHidden.slice(),
+  () => scn?.setStock(stockBoxes()),
+);
 
 onBeforeUnmount(() => {
   offChange?.();

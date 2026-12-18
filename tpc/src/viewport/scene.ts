@@ -14,6 +14,12 @@ export type Projection = "persp" | "ortho";
 export type NavMode = "orbit" | "pan" | "zoom";
 export type DisplayKey = "grid" | "axes" | "part" | "toolpath";
 export type Vec3 = [number, number, number];
+// One setup's stock box in model mm. visible defaults to true.
+export interface StockBox {
+  min: Vec3;
+  max: Vec3;
+  visible?: boolean;
+}
 export interface Angles {
   az: number;
   el: number;
@@ -47,8 +53,9 @@ export interface ViewportScene {
   // (null hides it).
   setToolpaths(layers: ToolpathLayer[]): void;
   setCursor(p: { x: number; y: number; z: number } | null): void;
-  // The stock boxes, one per setup, in model mm (spec 8.9). An empty box is not drawn.
-  setStock(boxes: { min: Vec3; max: Vec3 }[]): void;
+  // The stock boxes, one per setup, in model mm (spec 8.9). An empty box is not drawn. A box with
+  // visible false is kept but hidden.
+  setStock(boxes: StockBox[]): void;
   dispose(): void;
 }
 
@@ -279,11 +286,13 @@ export function createScene(container: HTMLElement): ViewportScene {
     pathLayer.visible = displayOn.toolpath;
   }
 
-  function rebuildStock(boxes: { min: Vec3; max: Vec3 }[]) {
+  function rebuildStock(boxes: StockBox[]) {
     clearGroup(stockLayer);
     for (const b of boxes) {
       const size = [b.max[0] - b.min[0], b.max[1] - b.min[1], b.max[2] - b.min[2]];
       if (!size.every((v) => v > 0)) continue;
+      const box = new THREE.Group();
+      box.visible = b.visible !== false;
       const geo = new THREE.BoxGeometry(size[0], size[1], size[2]);
       const centre: Vec3 = [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2];
       const faces = new THREE.Mesh(
@@ -302,7 +311,8 @@ export function createScene(container: HTMLElement): ViewportScene {
         new THREE.LineBasicMaterial({ color: STOCK_COLOR, transparent: true, opacity: 0.7, depthWrite: false }),
       );
       edges.position.set(...centre);
-      stockLayer.add(faces, edges);
+      box.add(faces, edges);
+      stockLayer.add(box);
     }
   }
 
@@ -591,7 +601,7 @@ export function createScene(container: HTMLElement): ViewportScene {
       cursorPoint = p;
       placeCursor();
     },
-    setStock(boxes: { min: Vec3; max: Vec3 }[]) {
+    setStock(boxes: StockBox[]) {
       rebuildStock(boxes);
     },
     dispose() {

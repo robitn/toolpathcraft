@@ -34,7 +34,7 @@ onBeforeUnmount(() => window.removeEventListener("keydown", onKey));
           </thead>
           <tbody>
             <tr v-for="w in rows" :key="w.opId">
-              <td>{{ w.opId }}<span v-if="w.name"> {{ w.name }}</span></td>
+              <td>{{ w.opId }} {{ w.name }}</td>
               <td>{{ mm(w.clearance) }}</td>
               <td>{{ mm(w.setupStandard) }}</td>
             </tr>

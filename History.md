@@ -9,6 +9,45 @@
 
 ---
 
+## Entry 62 — 2026-12-18
+
+**Summary:** The Post clearance dialog (D-78) and the quit save prompt (D-79) were checked in the running app. Cmd+Q showed no prompt at first, because the built-in Quit ends the app on macOS without the exit hook. The app menu now has its own Quit item that goes through the same check. The clearance dialog also ran the operation ID into its name, and that is fixed.
+
+**Work completed**
+1. **Quit menu** (`tpc/src-tauri/src/main.rs`). The app menu's Quit is a custom item, "Quit ToolpathCraft", with Cmd+Q. It calls `request_quit`, which shows the save prompt when there are unsaved edits and exits otherwise. The other menu items are the predefined ones, rebuilt with the same names. They were not compared with Tauri's default menu.
+2. **Clearance dialog spacing** (`tpc/src/components/ClearanceDialog.vue`). The operation ID and name were joined ("OP02Outside contour"). They are now separated by a space.
+
+**Checks in the running app** (`npm run tauri dev`; `testdata/f1/f1.tpc` opened and not saved)
+* Post with every operation at the standard clearance (25 mm): no warning, straight to the save dialog. Pass.
+* OP02 set to 40 mm, then Post: the dialog lists "OP02 Outside contour, 40 mm, setup default 25 mm", with Cancel and Proceed. Pass (after item 2).
+* Proceed: the file was written to `/tmp/tpc-check/f1-proceed.nc`, outside the repository. It has Z25.000 throughout and no Z40. The project stayed unsaved, and OP02 keeps 40 mm. Pass.
+* Cmd+Q with unsaved edits: the prompt "Save changes to f1.tpc before quitting?" appeared, with Don't Save, Cancel and Save. Cancel kept the app open. Don't Save quit it. Pass, after item 1. Before item 1 the app quit with no prompt.
+* Title-bar close with unsaved edits: the same prompt appeared, and the window stayed open. Pass.
+* Cmd+Q with no unsaved edits: the app quit at once. Pass.
+* The quit prompt appeared, so the `core:default` permission covers the `quit-requested` listener. This closes the check listed in Entry 61.
+* Not checked: the Save button on the quit prompt (it would write `testdata/f1/f1.tpc`), and Escape on the dialogs.
+
+**Decisions**
+* None new. D-77, D-78 and D-79 remain architect's calls pending owner confirmation.
+
+**Checks**
+* `vue-tsc --noEmit` clean. `vite build` passes.
+* `cargo test -p tpc-core`: 193 passed.
+* `cargo test -p tpc-app`: 35 passed, 1 ignored (already ignored before this entry).
+* Test runs were made after the last code change (item 1).
+
+**Records created**
+* None. No tools, machines, setups or projects were created or saved. `testdata/f1/f1.tpc` was opened and not saved, and it is unchanged in `git status`.
+
+**Open**
+* **Quit**: the Save button on the quit prompt has not been checked. It writes `testdata/f1/f1.tpc`, so it needs the owner's OK.
+* **Dialogs**: Escape is not checked. Save As for an untitled project and Post with several setups are not checked.
+* **Spec**: D-77, D-78, D-79 and the v4.66 to v4.68 notes await the owner's confirmation.
+* **Clearance**: the owner confirms the 25 mm rule and the highest-default rule for several setups (D-78). Whether operations may keep their own clearance in one program is undecided.
+* **Stock** (from Entry 60), **temporary input style** (from Entry 61), **refresh-time clash check** and **toast wording** (from Entry 60) remain open.
+
+---
+
 ## Entry 61 — 2026-12-18
 
 **Summary:** Post now checks each operation's clearance Z before it plans, and names the operations that differ from the program clearance, with Cancel or Proceed (D-78). Closing the window or quitting with unsaved edits asks to save, as the in-app Close already did (D-79). The spec is at v4.68. A temporary CSS rule makes input boxes light grey so the number spinner arrows show.

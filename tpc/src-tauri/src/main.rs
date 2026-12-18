@@ -9,6 +9,7 @@ mod project_commands;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewWindow, WindowEvent};
 use tpc_core::ir::Event;
 use tpc_core::plan::plan;
@@ -137,6 +138,63 @@ fn guard_window_close(win: &WebviewWindow, app: tauri::AppHandle) {
     });
 }
 
+/// The app's Quit item. It is ours, not the predefined one: on macOS the predefined Quit ends the
+/// process without ExitRequested, so the save prompt (D-79) would never run.
+const QUIT_MENU_ID: &str = "quit-app";
+
+/// The menu bar: the predefined items, with Quit replaced by `QUIT_MENU_ID`.
+fn build_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let quit = MenuItem::with_id(app, QUIT_MENU_ID, "Quit ToolpathCraft", true, Some("CmdOrCtrl+Q"))?;
+    let app_menu = Submenu::with_items(
+        app,
+        "ToolpathCraft",
+        true,
+        &[
+            &PredefinedMenuItem::about(app, None, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::services(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::hide(app, None)?,
+            &PredefinedMenuItem::hide_others(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &quit,
+        ],
+    )?;
+    let file = Submenu::with_items(app, "File", true, &[&PredefinedMenuItem::close_window(app, None)?])?;
+    let edit = Submenu::with_items(
+        app,
+        "Edit",
+        true,
+        &[
+            &PredefinedMenuItem::undo(app, None)?,
+            &PredefinedMenuItem::redo(app, None)?,
+            &PredefinedMenuItem::separator(app)?,
+            &PredefinedMenuItem::cut(app, None)?,
+            &PredefinedMenuItem::copy(app, None)?,
+            &PredefinedMenuItem::paste(app, None)?,
+            &PredefinedMenuItem::select_all(app, None)?,
+        ],
+    )?;
+    let view = Submenu::with_items(app, "View", true, &[&PredefinedMenuItem::fullscreen(app, None)?])?;
+    let window = Submenu::with_items(
+        app,
+        "Window",
+        true,
+        &[&PredefinedMenuItem::minimize(app, None)?, &PredefinedMenuItem::close_window(app, None)?],
+    )?;
+    Menu::with_items(app, &[&app_menu, &file, &edit, &view, &window])
+}
+
+/// Quit from the menu: asks to save when there are unsaved edits (D-79), and exits otherwise.
+fn request_quit(app: &tauri::AppHandle) {
+    if has_unsaved_edits(app) {
+        let _ = app.emit(QUIT_REQUEST_EVENT, ());
+    } else {
+        QUIT_CONFIRMED.store(true, Ordering::SeqCst);
+        app.exit(0);
+    }
+}
+
 /// Called by the save prompt once the edits are saved or dropped. Lets the exit through.
 #[tauri::command]
 fn quit_app(app: tauri::AppHandle) {
@@ -146,6 +204,12 @@ fn quit_app(app: tauri::AppHandle) {
 
 fn main() {
     tauri::Builder::default()
+        .menu(build_menu)
+        .on_menu_event(|app, event| {
+            if event.id() == QUIT_MENU_ID {
+                request_quit(app);
+            }
+        })
         .setup(|app| {
             let dir = user_dir()?;
             load_user_folder(&dir)?;

@@ -5,7 +5,7 @@
 //! The `#[tauri::command]` wrappers only lock the state and call these.
 
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::path::Path;
 use std::sync::Mutex;
 use tauri::State;
@@ -545,6 +545,87 @@ pub fn edit_operation_in(
     };
     s.execute(Box::new(EditOperation::new(op_id, edit, user_layer(user, &op).cloned())))?;
     Ok(summarize(s))
+}
+
+/// The machine's limits as the project holds them (D-65): the spindle maximum and the feed maximum.
+/// Nothing is changed.
+pub fn machine_limits_in(slot: &Option<Session>) -> Result<Value, String> {
+    let s = slot.as_ref().ok_or_else(|| "no project is open".to_string())?;
+    let m = &s.document().project.machine.snapshot;
+    Ok(json!({ "maxSpindleRpm": m.max_spindle_rpm, "maxFeedMmMin": m.max_feed_mm_min }))
+}
+
+/// The cutting data of one operation as the program uses it: its tool, its preset, and the linked
+/// spindle and feed (spec 4.3, D-61, D-62). Nothing is changed.
+pub fn operation_cutting_in(slot: &Option<Session>, op_id: &str) -> Result<Value, String> {
+    let s = slot.as_ref().ok_or_else(|| "no project is open".to_string())?;
+    let op = s
+        .document()
+        .project
+        .operations
+        .iter()
+        .find(|o| o.id == op_id)
+        .ok_or_else(|| format!("no operation '{op_id}'"))?;
+    let params = serde_json::to_value(&op.strategy.parameters).map_err(|e| e.to_string())?;
+    let value = |key: &str| params.get(key).cloned().unwrap_or(Value::Null);
+    Ok(json!({
+        "operationId": op_id,
+        "toolId": op.tool_id,
+        "presetId": serde_json::to_value(&op.preset_id).unwrap_or(Value::Null),
+        "spindleRpm": value("spindleRpm"),
+        "feedXY": value("feedXY"),
+        "feedZ": value("feedZ"),
+    }))
+}
+
+/// Choose an operation's tool and preset (spec 4.3, 8.4). The tool must fit the operation, as the
+/// card offers it: a drill for a drill cycle, a mill otherwise. The preset is one of the tool's, or
+/// `""` for the Default preset. With no preset given, the operation keeps its choice; a tool change
+/// drops a preset the new tool does not have. The speeds are linked (D-61). One undo step. Returns
+/// the operation's cutting data.
+pub fn set_operation_tool_in(
+    slot: &mut Option<Session>,
+    op_id: &str,
+    tool_id: &str,
+    preset: Option<String>,
+    user: &UserDefaults,
+    library: &[Tool],
+) -> Result<Value, String> {
+    {
+        let s = slot.as_ref().ok_or_else(|| "no project is open".to_string())?;
+        let op = s
+            .document()
+            .project
+            .operations
+            .iter()
+            .find(|o| o.id == op_id)
+            .ok_or_else(|| format!("no operation '{op_id}'"))?;
+        let tool = library
+            .iter()
+            .find(|t| t.id == tool_id)
+            .ok_or_else(|| format!("no tool '{tool_id}' in the tool library"))?;
+        let wants_drill = op.strategy.id == "drill.cycle";
+        if (tool.kind == ToolKind::Drill) != wants_drill {
+            let needs = if wants_drill { "a drill" } else { "a mill" };
+            return Err(format!("tool '{}' cannot cut '{op_id}': this operation needs {needs}", tool.name));
+        }
+    }
+    // A chosen preset stages its linked speeds, as the card does (D-62): the values are the
+    // preset's, and a stored speed does not stay in place of them.
+    let changes = match preset.as_deref() {
+        None => Vec::new(),
+        Some(id) => {
+            let v = preset_values_in(slot, tool_id, id, library)?;
+            vec![
+                ParamChange { key: "spindleRpm".into(), value: Some(json!(v.spindle_rpm)) },
+                ParamChange { key: "feedXY".into(), value: Some(json!(v.feed_xy)) },
+                ParamChange { key: "feedZ".into(), value: Some(json!(v.feed_z)) },
+            ]
+        }
+    };
+    let req = EditRequest { changes, tool_id: Some(tool_id.to_string()), geometry: None, preset_id: preset };
+    edit_operation_in(slot, op_id, req, user, library)?;
+    operation_cutting_in(slot, op_id)
 }
 
 /// Choose the machine for the open project (spec 7.2, D-65). The library profile is copied into the
@@ -1395,6 +1476,40 @@ mod tests {
         let feed = after.fields.iter().find(|f| f.key == "feedXY").unwrap();
         assert_eq!(feed.value, Some(json!(850.0)));
         std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn a_preset_sets_the_linked_speeds_and_a_drill_cannot_cut_a_pocket() {
+        let path = scratch_copy("tool-preset");
+        let mut slot = None;
+        open_in(&mut slot, &path).unwrap();
+        let user = UserDefaults::new();
+        let mut library = load_tool_library(&user_dir().unwrap()).unwrap().tools;
+        let mill_at = library.iter().position(|t| t.kind != ToolKind::Drill).expect("a mill in the library");
+        library[mill_at].presets.push(tpc_core::tool::Preset {
+            id: "alu-test".into(),
+            name: "Aluminium (test)".into(),
+            material: "6061".into(),
+            surface_speed: 200.0,
+            chip_load: 0.05,
+            extra: Default::default(),
+        });
+        let tool = library[mill_at].clone();
+        let cut = set_operation_tool_in(&mut slot, "OP01", &tool.id, Some("alu-test".into()), &user, &library).unwrap();
+        assert_eq!(cut["presetId"], json!("alu-test"));
+        // The linked rule (D-61): spindle = surface speed over pi times diameter, capped by the
+        // machine; feed XY = chip load times flutes times spindle, capped by the machine's feed maximum.
+        let limits = machine_limits_in(&slot).unwrap();
+        let rpm_raw = (200.0 * 1000.0 / (std::f64::consts::PI * tool.diameter)).round();
+        let rpm = limits["maxSpindleRpm"].as_f64().map_or(rpm_raw, |m| rpm_raw.min(m));
+        let feed_raw = (0.05 * f64::from(tool.flutes) * rpm).round();
+        let feed = limits["maxFeedMmMin"].as_f64().map_or(feed_raw, |m| feed_raw.min(m));
+        assert_eq!(cut["spindleRpm"].as_f64(), Some(rpm));
+        assert_eq!(cut["feedXY"].as_f64(), Some(feed));
+        if let Some(drill) = library.iter().find(|t| t.kind == ToolKind::Drill).cloned() {
+            assert!(set_operation_tool_in(&mut slot, "OP01", &drill.id, None, &user, &library).is_err());
+        }
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

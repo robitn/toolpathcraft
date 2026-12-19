@@ -38,10 +38,12 @@
 **Open**
 * **Decided (owner, 2026-12-19, D-86, spec v4.82):** the stdio transport stays. No server inside the running window.
 * **Output paths guarded (automated security review, 2026-12-19).** The review flagged that `post` and `save_project_as` could write any path and overwrite files. Now a write path must be absolute, have no `..`, not be a symlink, and end in `.nc`, `.gcode` or `.tap` (post) or `.tpc` (save). An existing file is refused unless the call sets `overwrite: true`. Reads (`open_project`, `import_step`, `preview_model_update`) are not limited; whether the reads and the write folder need a configured root is an open decision for the owner.
+* **MCP tool and preset tools (spec v4.84, owner direction, 2026-12-19: "Build the tool and preset tools").** `list_tools`, `machine_limits` and `set_operation_tool` are added to `mcp.rs`, over `project_commands::{set_operation_tool_in, machine_limits_in, operation_cutting_in}`. The set tool checks the fit (a drill for a drill cycle, a mill otherwise). A chosen preset stages its linked spindle and feed through `preset_values_in`, as the card does. Without this, the stored speeds stayed (found by the new test: OP01 kept 12000 rpm after a preset with 200 m/min). Checks: `cargo test --workspace` 310 passed; clippy 0 warnings; a stdio run set `tool-1` with `preset-1` on OP01 and got spindle 3000 (the machine cap), feed XY 300 (0.05 × 2 flutes × 3000), feed Z 100. Not committed.
 * **Demo, seen in the app (2026-12-19).** A stdio session built a pocket on `f1-fusion.step`, saved `TPC_SandBucket/MCP-pocket.tpc` and posted `MCP-pocket.nc`. The app opened the saved file, showed OP01 Pocket 1 on the model, and posted it through the UI to `TPC_SandBucket/MCP-pocket-ui.nc`. The two programs are byte-identical (`diff` empty). The program uses the default tool T6 (6.35 mm square endmill) and the default feeds F100/F300, because the MCP tool set has no tool choice yet and the client did not set feeds. Records created: `TPC_SandBucket/MCP-pocket.tpc`, `MCP-pocket.nc`, `MCP-pocket-ui.nc`.
 * Auto setup and Optimise (9.4) are not built.
 * Operations beyond the pocket, contour and drill are not in the MCP tool set (no delete, move or undo tools yet).
-* Commit of the M1.5 work: not done. The owner has not asked for one.
+* Machine limits: the real spindle maximum is 3000 rpm (owner, 2026-12-19). The maximum feed in the CNC12 profile (600 mm/min) is a placeholder until a real machine is available; the owner will edit it then.
+* The F1 golden program (`F1-golden.nc`) uses S12000 and S2000, above the 3000 rpm maximum. The golden test does not check spindle speed, so it still passes. Whether the golden spindles should change is for the owner.
 
 ## Entry 65 — 2026-12-19
 

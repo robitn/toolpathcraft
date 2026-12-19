@@ -11,12 +11,13 @@ use serde_json::{json, Map, Value};
 use std::io::{BufRead, Write};
 use std::path::Path;
 use tpc_core::project::{DrillPoint, Geometry, Loop};
+use tpc_core::tool::{Tool, ToolKind};
 use tpc_core::session::Session;
 use tpc_core::userdir::{ensure_user_dir, load_profile, user_dir, DEFAULT_PROFILE_ID};
 
 use crate::project_commands::{
-    add_operation_in, add_setup_in, import_in, open_in, post_in, preview_update_in, save_as_in, set_geometry_in,
-    set_parameter_in, state_in, user_folder_data, write_program,
+    add_operation_in, add_setup_in, import_in, machine_limits_in, open_in, post_in, preview_update_in, save_as_in,
+    set_geometry_in, set_operation_tool_in, set_parameter_in, state_in, user_folder_data, write_program,
 };
 
 /// The protocol version this server answers when the client does not name one.
@@ -118,6 +119,18 @@ impl Server {
                 let (user, library) = user_folder_data()?;
                 let (id, summary) = add_operation_in(&mut self.slot, &strategy, setup.as_deref(), &user, &library)?;
                 Ok(json!({ "operationId": id, "project": to_json(&summary) }))
+            }
+            "list_tools" => {
+                let (_, library) = user_folder_data()?;
+                Ok(json!({ "tools": tools_json(&library) }))
+            }
+            "machine_limits" => machine_limits_in(&self.slot),
+            "set_operation_tool" => {
+                let op = str_arg(args, "operationId")?;
+                let tool = str_arg(args, "toolId")?;
+                let preset = opt_str_arg(args, "presetId")?;
+                let (user, library) = user_folder_data()?;
+                set_operation_tool_in(&mut self.slot, &op, &tool, preset, &user, &library)
             }
             "set_geometry" => {
                 let op = str_arg(args, "operationId")?;
@@ -261,6 +274,28 @@ fn geometry_arg(args: &Value) -> Result<Geometry, String> {
     Ok(Geometry { outline, islands, points, bottom, face_name: None, extra: Map::new() })
 }
 
+/// The tool library as a client chooses from it: each tool's id, kind, size and presets (a preset
+/// holds the material, the surface speed in m/min and the chip load in mm per tooth).
+fn tools_json(library: &[Tool]) -> Value {
+    Value::Array(
+        library
+            .iter()
+            .map(|t| {
+                json!({
+                    "id": t.id,
+                    "number": t.number,
+                    "name": t.name,
+                    "kind": to_json(&t.kind),
+                    "isDrill": t.kind == ToolKind::Drill,
+                    "diameter": t.diameter,
+                    "flutes": t.flutes,
+                    "presets": to_json(&t.presets),
+                })
+            })
+            .collect(),
+    )
+}
+
 fn tool_list() -> Value {
     let op = json!({ "type": "string", "description": "The operation id, such as OP01." });
     json!([
@@ -274,6 +309,10 @@ fn tool_list() -> Value {
         tool("add_setup", "Add a setup. It is named Setup n, takes the first free WCS slot, and starts at the stock top centre.", json!({})),
         tool("add_operation", "Add an operation of a strategy, such as pocket.contour_parallel, contour or drill.cycle, to a setup (the first setup by default). Its geometry is set with set_geometry.",
             json!({ "strategy": { "type": "string" }, "setupId": { "type": "string" } })),
+        tool("list_tools", "The user's tool library: each tool's id, kind, isDrill, diameter, flutes and presets. A preset holds the material, the surface speed (m/min) and the chip load (mm per tooth). Nothing is changed.", json!({})),
+        tool("machine_limits", "The project's machine limits: maxSpindleRpm and maxFeedMmMin (null when the machine sets none). Nothing is changed.", json!({})),
+        tool("set_operation_tool", "Choose an operation's tool and preset. The tool must fit: a drill for drill.cycle, a mill otherwise. presetId is one of the tool's presets, or \"\" for the Default preset; left out, the operation keeps its choice. Returns the linked spindleRpm, feedXY and feedZ: spindle is the surface speed over pi times the diameter, capped at the machine maximum; feedXY is the chip load times the flutes times the spindle, capped at the machine feed maximum; feedZ is one third of feedXY.",
+            json!({ "operationId": op, "toolId": { "type": "string" }, "presetId": { "type": "string" } })),
         tool("set_geometry", "Set an operation's geometry: outline and islands as loops of [x, y, bulge] vertices (bulge 0 for a straight edge, tan of a quarter of the arc's sweep to the next vertex, at most 180 degrees a segment), bottom as the floor's model Z, or drill points as [x, y]. Parts left out are cleared.",
             json!({ "operationId": op, "outline": { "type": "array" }, "islands": { "type": "array" },
                     "points": { "type": "array" }, "bottom": { "type": "number" } })),
@@ -290,6 +329,8 @@ fn tool(name: &str, description: &str, properties: Value) -> Value {
     let required: Vec<String> = match name {
         "state" | "add_setup" => Vec::new(),
         "add_operation" => vec!["strategy".into()],
+        "list_tools" | "machine_limits" => Vec::new(),
+        "set_operation_tool" => vec!["operationId".into(), "toolId".into()],
         "set_geometry" => vec!["operationId".into()],
         "set_parameter" => vec!["operationId".into(), "key".into(), "value".into()],
         "post" => vec!["programPath".into()],
@@ -406,6 +447,42 @@ mod tests {
         assert!(refused(&mut server, 9, "post", json!({ "programPath": program })).contains("overwrite"));
         call(&mut server, 10, "post", json!({ "programPath": program, "overwrite": true }));
         let _ = std::fs::remove_file(&program);
+    }
+
+    #[test]
+    fn a_mill_is_set_on_an_operation_with_its_speeds_capped_by_the_machine() {
+        let mut server = Server::new();
+        call(&mut server, 1, "import_step", json!({ "path": f1_step() }));
+        let added = call(&mut server, 2, "add_operation", json!({ "strategy": "pocket.contour_parallel" }));
+        let op = added["operationId"].as_str().unwrap().to_string();
+        let listed = call(&mut server, 3, "list_tools", json!({}));
+        let tools = listed["tools"].as_array().expect("tools");
+        let mill = tools.iter().find(|t| t["isDrill"] == json!(false)).expect("a mill in the library");
+        let limits = call(&mut server, 4, "machine_limits", json!({}));
+        assert!(limits.get("maxSpindleRpm").is_some() && limits.get("maxFeedMmMin").is_some());
+        let cut = call(&mut server, 5, "set_operation_tool", json!({ "operationId": op, "toolId": mill["id"] }));
+        assert_eq!(cut["toolId"], mill["id"]);
+        let rpm = cut["spindleRpm"].as_f64().expect("a spindle speed");
+        assert!(rpm > 0.0);
+        if let Some(max) = limits["maxSpindleRpm"].as_f64() {
+            assert!(rpm <= max, "the spindle is capped at the machine maximum");
+        }
+        assert!(cut["feedXY"].as_f64().expect("a feed") > 0.0);
+    }
+
+    #[test]
+    fn a_drill_cannot_be_set_on_a_pocket_over_mcp() {
+        let mut server = Server::new();
+        call(&mut server, 1, "import_step", json!({ "path": f1_step() }));
+        let added = call(&mut server, 2, "add_operation", json!({ "strategy": "pocket.contour_parallel" }));
+        let op = added["operationId"].as_str().unwrap().to_string();
+        let listed = call(&mut server, 3, "list_tools", json!({}));
+        if let Some(drill) = listed["tools"].as_array().unwrap().iter().find(|t| t["isDrill"] == json!(true)) {
+            let msg = json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/call",
+                "params": { "name": "set_operation_tool", "arguments": { "operationId": op, "toolId": drill["id"] } } });
+            let reply = server.handle(&msg).expect("a reply");
+            assert_eq!(reply["result"]["isError"], json!(true), "a drill does not cut a pocket");
+        }
     }
 
     #[test]

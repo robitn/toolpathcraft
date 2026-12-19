@@ -1,4 +1,4 @@
-# ToolpathCraft — Technical Specification (v4.83)
+# ToolpathCraft — Technical Specification (v4.84)
 
 > **Status:** Active. Standalone CAM application for a single user. Replaces the Fusion-based design (archived in `archive/Project Specification - Fusion Archive (v2.2).md`).
 > **Project name:** `ToolpathCraft` (alias `tpc`)
@@ -24,6 +24,9 @@
 13. [Open Decisions](#13-open-decisions)
 14. [Resolution Record (2026-12-11)](#14-resolution-record-2026-12-11)
 15. [Parked Idea: Tool-Setup Sync (OD-11, not scheduled)](#15-parked-idea-tool-setup-sync-od-11-not-scheduled)
+
+**Revision notes (v4.84, 2026-12-19):**
+- **MCP tool and preset tools (9.4, 4.3, D-62, D-64).** Owner direction, 2026-12-19: "Build the tool and preset tools." Three tools are added. `list_tools` gives the user's tool library, each tool's id, kind, `isDrill`, diameter, flutes and presets. `machine_limits` gives the project's maximum spindle speed and feed (null when the machine sets none). `set_operation_tool` sets an operation's tool and preset, as the card does: a drill for `drill.cycle` and a mill otherwise, with the preset one of the tool's (or `""` for the Default preset). A chosen preset stages its linked spindle and feed (D-61, D-62), so a stored speed does not stay in place of the preset's. The reply gives the linked `spindleRpm`, `feedXY` and `feedZ`. The client chooses the tool and the preset from the list, which holds the material; the server applies the linked rule and the machine caps.
 
 **Revision notes (v4.83, 2026-12-19):**
 - **MCP write paths are guarded (9.4).** An automated security review of the committed M1.5 server found that `post` and `save_project_as` could write any path and overwrite files. A write path must now be absolute, with no `..` and no symlink, and carry its file's extension. An existing file is replaced only when the call sets `overwrite`. Reads are not limited; a configured folder for reads and writes is open for the owner. Verified: the MCP and UI programs for the demo project are byte-identical.
@@ -1186,7 +1189,7 @@ The layout is the draft in `Scrapbook/ui-main-window-v1.svg` (local, not in the 
 * **Auto setup of operations:** propose operations (strategy, tool, depths, feeds) from the geometry, using the defaults layers in Section 4.4. Proposals only. The user accepts them into the project. Architect's decision, 2026-12-12; the owner may override.
 * **Optimise operations:** adjust parameters within their declared ranges (Section 4.4) toward a stated goal, such as cycle time or tool load. Changes are shown as edits and are not applied silently. Cycle-time goals need the cycle-time estimate, which is in M2 (Section 12).
 * **Posting from MCP:** a post from the MCP server writes the same `.nc` or `.gcode` file as the UI, with the same rules (Section 7).
-* **Built (M1.5, v4.81, D-86):** the server is `tpc-app --mcp` (`src-tauri/src/mcp.rs`), a JSON-RPC 2.0 server on stdio. Its tools are `state`, `open_project`, `import_step`, `save_project_as`, `add_setup`, `add_operation`, `set_geometry`, `set_parameter`, `preview_model_update` and `post`. Auto setup and Optimise are not built. A tool writes only an absolute path with no `..` and no symlink, with the extension for its file (`.nc`, `.gcode` or `.tap` for a program, `.tpc` for a project), and an existing file is replaced only when the call sets `overwrite` (v4.83). The reads are not limited. No tool chooses a cutting tool yet; a new operation takes the default tool.
+* **Built (M1.5, v4.81, D-86):** the server is `tpc-app --mcp` (`src-tauri/src/mcp.rs`), a JSON-RPC 2.0 server on stdio. Its tools are `state`, `open_project`, `import_step`, `save_project_as`, `add_setup`, `add_operation`, `set_geometry`, `set_parameter`, `preview_model_update` and `post`. Auto setup and Optimise are not built. The tool and preset tools are `list_tools`, `machine_limits` and `set_operation_tool` (v4.84). A tool writes only an absolute path with no `..` and no symlink, with the extension for its file (`.nc`, `.gcode` or `.tap` for a program, `.tpc` for a project), and an existing file is replaced only when the call sets `overwrite` (v4.83). The reads are not limited. A new operation takes the default tool until `set_operation_tool` is called.
 
 ---
 

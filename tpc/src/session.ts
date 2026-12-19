@@ -216,6 +216,9 @@ export const session = reactive<{ summary: SessionSummary | null; toast: string 
   toast: "",
 });
 
+// How long a toast stays up before it clears itself, in ms. Clicking the toast dismisses it at once.
+export const TOAST_MS = 4000;
+
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 
 export function notify(message: string) {
@@ -223,7 +226,7 @@ export function notify(message: string) {
   session.toast = message;
   toastTimer = setTimeout(() => {
     session.toast = "";
-  }, 4000);
+  }, TOAST_MS);
 }
 
 export function dismissToast() {

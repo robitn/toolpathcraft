@@ -69,17 +69,19 @@ pub fn model_edges(solids: &[Solid]) -> Vec<ModelEdge> {
     solids
         .iter()
         .flat_map(|s| s.iter_edge())
-        .filter_map(|e| {
-            let points = e.approximation_segments(Tessellation::default());
-            if points.len() < 2 {
-                return None;
-            }
-            let z0 = points[0].z;
-            let horizontal = points.iter().all(|p| (p.z - z0).abs() < LEVEL_MM);
-            let circle = circle_of(&points);
-            Some(ModelEdge { points, circle, horizontal })
-        })
+        .filter_map(|e| model_edge_of(e.approximation_segments(Tessellation::default())))
         .collect()
+}
+
+/// One model edge from its sampled points, or `None` for an edge with fewer than two points.
+pub(crate) fn model_edge_of(points: Vec<DVec3>) -> Option<ModelEdge> {
+    if points.len() < 2 {
+        return None;
+    }
+    let z0 = points[0].z;
+    let horizontal = points.iter().all(|p| (p.z - z0).abs() < LEVEL_MM);
+    let circle = circle_of(&points);
+    Some(ModelEdge { points, circle, horizontal })
 }
 
 /// One step of a loop: an edge id, and whether the loop walks it from its end to its start.

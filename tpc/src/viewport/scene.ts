@@ -5,9 +5,8 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { DecodedMesh } from "../meshCodec";
-import type { EdgeView } from "../session";
+import type { Highlight } from "../picking";
 import { SEG_STRIDE } from "../toolpathCodec";
-import { pickNearestVisible, type PickSegment } from "./pick";
 
 export type ViewName = "top" | "bottom" | "front" | "back" | "right" | "left" | "iso";
 export type Projection = "persp" | "ortho";
@@ -44,11 +43,11 @@ export interface ViewportScene {
   setDisplay(key: DisplayKey, on: boolean): void;
   onChange(fn: (a: Angles) => void): () => void;
   angles(): Angles;
-  // Model edges and picking (spec 8.4, D-63). The edges show while picking is on. A click that
-  // does not drag reports the nearest visible pickable edge.
-  setEdges(edges: EdgeView[]): void;
-  setPicking(on: boolean, onClick: ((edge: number | null) => void) | null): void;
-  setHighlight(h: { outline: number[]; islands: number[][]; points: number[] }): void;
+  // Face picking (spec 8.4, D-81). While picking is on, the face under the pointer is outlined
+  // when hovered. A click that does not drag reports that face's number, or null off the part.
+  setPicking(on: boolean, onClick: ((face: number | null) => void) | null): void;
+  // The staged picks, drawn over the part while picking is on.
+  setHighlight(h: Highlight): void;
   // Toolpaths (spec 8.2): the drawn operations' paths, and the playback cursor on the path
   // (null hides it).
   setToolpaths(layers: ToolpathLayer[]): void;
@@ -62,10 +61,10 @@ export interface ViewportScene {
 // The stock box colour: the amber of the mockup and of the cursor marker.
 const STOCK_COLOR = 0xffb347;
 
-// Screen distance, in px, within which an edge counts as under the pointer.
-const PICK_PX = 10;
-// A ray to an edge point may stop this much short of it and still count as unhidden, in mm.
-const OCCLUSION_TOL_MM = 0.2;
+// The face number of a triangle with no known face (faces.rs, u32::MAX).
+const NO_FACE = 0xffffffff;
+// The colour of the hovered face's overlay.
+const HOVER_COLOR = 0x4fc3f7;
 
 // Overlays that lie on the model's faces (the stock faces and edges, the model's edge lines) are
 // pulled towards the camera. The default stock is the model's box, so its faces coincide with the
@@ -143,22 +142,17 @@ export function createScene(container: HTMLElement): ViewportScene {
 
   let partMesh: THREE.Mesh | null = null;
 
-  // Model edges (spec 8.4). Pickable edges are light, the rest dim, and the picked ones are
-  // highlighted above them. Points are flat arrays, [x, y, z] per point, in model mm.
-  interface EdgeGeo {
-    id: number;
-    pickable: boolean;
-    pts: number[][];
-  }
-  let edgeGeo: EdgeGeo[] = [];
-  const edgeLayer = new THREE.Group();
+  // Face picking (spec 8.4, D-81). The mesh the part was drawn from is kept for the face numbers
+  // and the hover overlay. The staged picks are drawn over the part.
+  let meshData: DecodedMesh | null = null;
   const highlightLayer = new THREE.Group();
-  scene.add(edgeLayer, highlightLayer);
+  const hoverLayer = new THREE.Group();
+  scene.add(highlightLayer, hoverLayer);
   let pickOn = false;
-  // Called with the edge id, or null when the click missed every visible pickable edge.
-  let onPickClick: ((edge: number | null) => void) | null = null;
-  let hoverId: number | null = null;
-  let picked = { outline: [] as number[], islands: [] as number[][], points: [] as number[] };
+  // Called with the picked face's number, or null when the pointer was not over the part.
+  let onPickClick: ((face: number | null) => void) | null = null;
+  let hoverFace: number | null = null;
+  let highlight: Highlight = { outline: null, islands: [], points: [] };
 
   function clearGroup(g: THREE.Group) {
     while (g.children.length) disposeObject(g.children.pop()!);
@@ -193,6 +187,9 @@ export function createScene(container: HTMLElement): ViewportScene {
       disposeObject(partMesh);
       partMesh = null;
     }
+    meshData = mesh && mesh.vertexCount > 0 ? mesh : null;
+    hoverFace = null;
+    clearGroup(hoverLayer);
     if (mesh && mesh.vertexCount > 0) {
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute("position", new THREE.BufferAttribute(mesh.positions, 3));
@@ -232,13 +229,10 @@ export function createScene(container: HTMLElement): ViewportScene {
     return new THREE.LineSegments(g, m);
   }
 
-  function segmentsOf(ids: EdgeGeo[]): number[] {
+  // The segments of a polyline, as flat [x0, y0, z0, x1, y1, z1, ...] pairs.
+  function polylineSegments(pts: [number, number, number][]): number[] {
     const out: number[] = [];
-    for (const e of ids) {
-      for (let i = 0; i < e.pts.length - 1; i++) {
-        out.push(...e.pts[i], ...e.pts[i + 1]);
-      }
-    }
+    for (let i = 0; i < pts.length - 1; i++) out.push(...pts[i], ...pts[i + 1]);
     return out;
   }
 
@@ -324,64 +318,66 @@ export function createScene(container: HTMLElement): ViewportScene {
     }
   }
 
-  function rebuildEdges() {
-    clearGroup(edgeLayer);
-    if (!pickOn) return;
-    const pickable = edgeGeo.filter((e) => e.pickable);
-    const other = edgeGeo.filter((e) => !e.pickable);
-    edgeLayer.add(lineObject(segmentsOf(pickable), 0x8fa6b8, 0.9));
-    edgeLayer.add(lineObject(segmentsOf(other), 0x3b4550, 0.7));
-  }
-
   function rebuildHighlight() {
     clearGroup(highlightLayer);
     if (!pickOn) return;
-    const byId = (ids: number[]) => edgeGeo.filter((e) => ids.includes(e.id));
-    const groups: [number[], number][] = [
-      [picked.outline, 0xffb020],
-      [picked.islands.flat(), 0xc77dff],
-      [picked.points, 0x4fc3f7],
-      [hoverId === null ? [] : [hoverId], 0xffffff],
+    const groups: [[number, number, number][][], number][] = [
+      [highlight.outline ? [highlight.outline] : [], 0xffb020],
+      [highlight.islands, 0xc77dff],
+      [highlight.points, 0x4fc3f7],
     ];
-    for (const [ids, color] of groups) {
-      if (ids.length === 0) continue;
+    for (const [lines, color] of groups) {
+      if (lines.length === 0) continue;
       // The picks are drawn over the part: a loop's far side is hidden, and the pick must show.
-      const obj = lineObject(segmentsOf(byId(ids)), color, 1, true);
+      const obj = lineObject(lines.flatMap(polylineSegments), color, 1, true);
       obj.renderOrder = 1;
       highlightLayer.add(obj);
     }
   }
 
-  // The visible edge nearest the pointer, within PICK_PX. Each segment is measured at its closest
-  // point to the pointer, and the hidden ones are skipped (pick.ts).
-  function nearestEdge(p: { x: number; y: number }): number | null {
-    if (!pickOn || edgeGeo.length === 0) return null;
-    const w = container.clientWidth || 1;
-    const h = container.clientHeight || 1;
-    const toScreen = (v: THREE.Vector3) => {
-      const q = v.clone().project(camera);
-      return { x: ((q.x + 1) / 2) * w, y: ((1 - q.y) / 2) * h, z: q.z };
-    };
-    const segments: PickSegment[] = [];
-    for (const e of edgeGeo) {
-      if (!e.pickable) continue;
-      for (let i = 0; i < e.pts.length - 1; i++) {
-        const a = toScreen(new THREE.Vector3(...e.pts[i]));
-        const b = toScreen(new THREE.Vector3(...e.pts[i + 1]));
-        segments.push({ id: e.id, screen: [a, b], world: [e.pts[i] as Vec3, e.pts[i + 1] as Vec3] });
+  // The overlay of the hovered face: its triangles, drawn over the part.
+  function rebuildHover() {
+    clearGroup(hoverLayer);
+    if (!pickOn || hoverFace === null || !meshData) return;
+    const { positions, indices, faceOfTriangle } = meshData;
+    const out: number[] = [];
+    for (let t = 0; t < faceOfTriangle.length; t++) {
+      if (faceOfTriangle[t] !== hoverFace) continue;
+      for (let k = 0; k < 3; k++) {
+        const v = indices[t * 3 + k] * 3;
+        out.push(positions[v], positions[v + 1], positions[v + 2]);
       }
     }
-    return pickNearestVisible(p, segments, PICK_PX, (at) => visibleFromCamera(new THREE.Vector3(...at)));
+    if (out.length === 0) return;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(out, 3));
+    const m = new THREE.MeshBasicMaterial({
+      color: HOVER_COLOR,
+      transparent: true,
+      opacity: 0.3,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    pullTowardCamera(m);
+    const overlay = new THREE.Mesh(g, m);
+    overlay.renderOrder = 1;
+    hoverLayer.add(overlay);
   }
 
+  // The number of the part's face under the pointer (canvas px), or null. The ray hits the part's
+  // triangles, and each triangle carries its face number (D-81).
   const ray = new THREE.Raycaster();
-  function visibleFromCamera(point: THREE.Vector3): boolean {
-    if (!partMesh) return true;
-    const dir = point.clone().sub(camera.position);
-    const dist = dir.length();
-    ray.set(camera.position, dir.normalize());
+  const ndc = new THREE.Vector2();
+  function faceAt(p: { x: number; y: number }): number | null {
+    if (!pickOn || !partMesh || !partMesh.visible || !meshData) return null;
+    const w = container.clientWidth || 1;
+    const h = container.clientHeight || 1;
+    ndc.set((p.x / w) * 2 - 1, -(p.y / h) * 2 + 1);
+    ray.setFromCamera(ndc, camera);
     const hit = ray.intersectObject(partMesh, false)[0];
-    return !hit || hit.distance > dist - OCCLUSION_TOL_MM;
+    if (!hit || hit.faceIndex == null) return null;
+    const face = meshData.faceOfTriangle[hit.faceIndex];
+    return face === undefined || face === NO_FACE ? null : face;
   }
 
   const canvas = renderer.domElement;
@@ -400,14 +396,14 @@ export function createScene(container: HTMLElement): ViewportScene {
     downAt = null;
     // A drag orbits and does not pick (spec 8.4).
     if (moved > 4) return;
-    onPickClick?.(nearestEdge(p));
+    onPickClick?.(faceAt(p));
   };
   const onMove = (e: PointerEvent) => {
     if (!pickOn) return;
-    const id = nearestEdge(localXY(e));
-    if (id !== hoverId) {
-      hoverId = id;
-      rebuildHighlight();
+    const face = faceAt(localXY(e));
+    if (face !== hoverFace) {
+      hoverFace = face;
+      rebuildHover();
     }
   };
   canvas.addEventListener("pointerdown", onDown);
@@ -584,21 +580,15 @@ export function createScene(container: HTMLElement): ViewportScene {
     setDisplay,
     onChange,
     angles,
-    setEdges(edges: EdgeView[]) {
-      edgeGeo = edges.map((e) => ({ id: e.id, pickable: e.pickable, pts: e.points }));
-      hoverId = null;
-      rebuildEdges();
-      rebuildHighlight();
-    },
-    setPicking(on: boolean, onClick: ((edge: number | null) => void) | null) {
+    setPicking(on: boolean, onClick: ((face: number | null) => void) | null) {
       pickOn = on;
       onPickClick = onClick;
-      hoverId = null;
-      rebuildEdges();
+      hoverFace = null;
+      rebuildHover();
       rebuildHighlight();
     },
-    setHighlight(h: { outline: number[]; islands: number[][]; points: number[] }) {
-      picked = h;
+    setHighlight(h: Highlight) {
+      highlight = h;
       rebuildHighlight();
     },
     setToolpaths(layers: ToolpathLayer[]) {
@@ -624,6 +614,8 @@ export function createScene(container: HTMLElement): ViewportScene {
       clearGroup(axes);
       clearGroup(pathLayer);
       clearGroup(stockLayer);
+      clearGroup(highlightLayer);
+      clearGroup(hoverLayer);
       disposeObject(cursorMarker);
       renderer.dispose();
       renderer.domElement.remove();

@@ -10,7 +10,7 @@
 //! axis is turned is refused.
 
 use crate::project::{Loop, ModelCheck, Operation, Project, Setup, Wcs};
-use crate::strategy::{get_path, Params};
+use crate::strategy::{depths, get_path, strategy, Ctx, Machine, Params};
 use tpc_geom::{bounds, circle_edges, distance_to_edges_xy, CircleEdge, DVec3, Solid};
 
 /// Spec 4.6: the tolerance for every check, in mm.
@@ -65,10 +65,11 @@ pub fn check_model_update(project: &Project, old: &[Solid], new: &[Solid]) -> Re
     let mut project = project.clone();
     crate::stock::resolve_project(&mut project, Some(crate::stock::bounds_of(new)))?;
     let circles = circle_edges(new);
+    let levels = model_levels(new);
     let mut ops = Vec::with_capacity(project.operations.len());
     for op in &project.operations {
         let setup = setup_for(&project, op)?;
-        ops.push(check_op(op, setup, new, &circles, [min, max]));
+        ops.push(check_op(op, setup, new, &circles, &levels, [min, max]));
     }
     Ok(UpdateReport { frame_shift: frame_shift(old, new), ops })
 }
@@ -78,7 +79,12 @@ pub fn check_model_update(project: &Project, old: &[Solid], new: &[Solid]) -> Re
 /// that is not yet in `project`.
 pub fn check_operation_model(project: &Project, op: &Operation, model: &[Solid]) -> Result<OpCheck, String> {
     let setup = setup_for(project, op)?;
-    Ok(check_op(op, setup, model, &circle_edges(model), bounds(model)))
+    Ok(check_op(op, setup, model, &circle_edges(model), &model_levels(model), bounds(model)))
+}
+
+/// The Z of every edge point of the model. A picked floor must be one of these (D-81).
+fn model_levels(model: &[Solid]) -> Vec<f64> {
+    tpc_geom::edges::model_edges(model).iter().flat_map(|e| e.points.iter().map(|p| p.z)).collect()
 }
 
 fn setup_for<'a>(project: &'a Project, op: &Operation) -> Result<&'a Setup, String> {
@@ -96,11 +102,40 @@ fn setup_for<'a>(project: &'a Project, op: &Operation) -> Result<&'a Setup, Stri
     Ok(setup)
 }
 
-fn check_op(op: &Operation, setup: &Setup, new: &[Solid], circles: &[CircleEdge], [min, max]: [DVec3; 2]) -> OpCheck {
+fn check_op(
+    op: &Operation,
+    setup: &Setup,
+    new: &[Solid],
+    circles: &[CircleEdge],
+    levels: &[f64],
+    [min, max]: [DVec3; 2],
+) -> OpCheck {
     let p = &op.strategy.parameters;
-    let depth_top = number(p, "depthTop");
-    let depth_bottom = number(p, "depthBottom").or_else(|| number(p, "zBottom"));
+    // The depths the planner would use on the new model (D-81): the top from the stock or the new
+    // model's top, the bottom from the picked floor. A missing or unknown strategy has none.
+    let derived = strategy(&op.strategy.id).and_then(|s| {
+        let ctx = Ctx {
+            stock_top: setup.stock_box.max[2],
+            stock_bottom: setup.stock_box.min[2],
+            tool_diameter: 0.0,
+            flutes: 0,
+            drill: false,
+            machine: Machine::NONE,
+            model_top: Some(max.z),
+            picked_bottom: op.geometry.bottom,
+        };
+        depths(s, ctx, p).ok()
+    });
+    let depth_top = derived.and_then(|d| d.top);
+    let depth_bottom = derived.and_then(|d| d.bottom.or(d.z_bottom));
     let mut check = OpCheck { op_id: op.id.clone(), failures: Vec::new(), flags: Vec::new() };
+
+    // Check 5: a picked floor (or hole bottom) must still be a level of the new model.
+    if let Some(zb) = op.geometry.bottom {
+        if !levels.iter().any(|z| (z - zb).abs() <= TOLERANCE_MM) {
+            check.failures.push(format!("the picked floor at Z {zb} is not a level of the new model"));
+        }
+    }
 
     // Check 2: each outline and island vertex lies on a model edge in XY, at any height. The planner
     // cuts the loop's XY at the operation's depths, so the height of the picked edge does not matter.
@@ -141,7 +176,7 @@ fn check_op(op: &Operation, setup: &Setup, new: &[Solid], circles: &[CircleEdge]
         }
     }
 
-    // Check 5 (D-3): the retract height is at or above the stock top.
+    // Check 6 (D-3): the retract height is at or above the stock top.
     let stock_top = setup.stock_box.max[2];
     match number(p, "heights.retract") {
         Some(r) if r < stock_top - TOLERANCE_MM => {
@@ -193,7 +228,9 @@ mod tests {
 
     fn f1_project() -> Project {
         let path = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/f1/f1.tpc"));
-        load_project(&path).unwrap().project
+        let mut project = load_project(&path).unwrap().project;
+        crate::project::carry_legacy_depths(&mut project);
+        project
     }
 
     fn f1_model() -> Vec<Solid> {
@@ -228,9 +265,16 @@ mod tests {
         report.ops.into_iter().find(|c| c.op_id == id).unwrap()
     }
 
+    /// Sets the picked floor of an operation to `z`. Each test's model has a level there.
+    fn floor_at(p: &mut Project, id: &str, z: f64) {
+        op_mut(p, id).geometry.bottom = Some(z);
+    }
+
     fn contour_with_outline(vertices: &[[f64; 3]]) -> Project {
         let mut p = only(f1_project(), "OP02");
         op_mut(&mut p, "OP02").geometry.outline = Some(Loop { vertices: vertices.to_vec(), extra: Default::default() });
+        // The block's bottom is at Z -20.
+        floor_at(&mut p, "OP02", -20.0);
         p
     }
 
@@ -323,10 +367,12 @@ mod tests {
     fn depth_bottom_9_microns_below_the_new_bottom_passes_and_11_microns_fails() {
         let mut p = only(f1_project(), "OP01");
         without_loops_or_points(&mut p, "OP01");
-        op_mut(&mut p, "OP01").strategy.parameters.insert("depthBottom".into(), json!(-6.009));
+        // The picked floor is the block's bottom at Z -6; the offset carries the depth.
+        floor_at(&mut p, "OP01", -6.0);
+        op_mut(&mut p, "OP01").strategy.parameters.insert("depthBottomOffset".into(), json!(-0.009));
         assert!(check_of(&p, "OP01", &block(-6.0, 0.0)).is_valid());
 
-        op_mut(&mut p, "OP01").strategy.parameters.insert("depthBottom".into(), json!(-6.011));
+        op_mut(&mut p, "OP01").strategy.parameters.insert("depthBottomOffset".into(), json!(-0.011));
         let c = check_of(&p, "OP01", &block(-6.0, 0.0));
         assert!(c.failures.iter().any(|f| f.starts_with("depth bottom")), "{:?}", c.failures);
     }
@@ -335,6 +381,7 @@ mod tests {
     fn model_top_below_depth_top_is_flagged_and_the_operation_stays_valid() {
         let mut p = only(f1_project(), "OP01");
         without_loops_or_points(&mut p, "OP01");
+        floor_at(&mut p, "OP01", -20.0);
         let c = check_of(&p, "OP01", &block(-20.0, -2.0));
         assert!(c.is_valid(), "failures: {:?}", c.failures);
         assert_eq!(c.flags.len(), 1, "flags: {:?}", c.flags);
@@ -344,6 +391,7 @@ mod tests {
     fn retract_9_microns_below_the_stock_top_passes_and_11_microns_fails() {
         let mut p = only(f1_project(), "OP01");
         without_loops_or_points(&mut p, "OP01");
+        floor_at(&mut p, "OP01", -20.0);
         let heights = |v: f64| json!({ "clearance": 25, "retract": v, "feed": 5 });
         op_mut(&mut p, "OP01").strategy.parameters.insert("heights".into(), heights(-0.009));
         assert!(check_of(&p, "OP01", &block(-20.0, 0.0)).is_valid());

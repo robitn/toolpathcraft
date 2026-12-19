@@ -13,7 +13,8 @@ pub const DEFAULT_RAPID_MM_MIN: f64 = 6000.0;
 
 /// The segments of one operation, in program order. An invalid operation has no toolpath
 /// (spec 4.6), and the reason is returned instead.
-pub fn operation_segments(project: &Project, op_id: &str) -> Result<Vec<Seg>, String> {
+/// `model_top` is the model's top Z, or `None` without a model (D-81).
+pub fn operation_segments(project: &Project, op_id: &str, model_top: Option<f64>) -> Result<Vec<Seg>, String> {
     let op = project
         .operations
         .iter()
@@ -30,7 +31,7 @@ pub fn operation_segments(project: &Project, op_id: &str) -> Result<Vec<Seg>, St
         tools: project.tools.clone(),
         extra: Default::default(),
     };
-    let events = plan(&alone, &tools)?;
+    let events = plan(&alone, &tools, model_top)?;
     let rapid_feed = project.machine.snapshot.rapid_feed.unwrap_or(DEFAULT_RAPID_MM_MIN);
     Ok(preview(&events, rapid_feed))
 }
@@ -43,7 +44,9 @@ mod tests {
 
     fn f1() -> Project {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/f1/f1.tpc");
-        load_project(&path).unwrap().project
+        let mut project = load_project(&path).unwrap().project;
+        crate::project::carry_legacy_depths(&mut project);
+        project
     }
 
     /// A project imported from a block at Z 10 to 26 (work zero at the stock top, Z 26), with the F1
@@ -70,7 +73,8 @@ mod tests {
             vertices: vec![[-20.0, -10.0, 0.0], [20.0, -10.0, 0.0], [20.0, 10.0, 0.0], [-20.0, 10.0, 0.0]],
             extra: Default::default(),
         };
-        let none = |outline: Option<Loop>, points: Vec<DrillPoint>| Geometry { outline, islands: vec![], points, face_name: None, extra: Params::new() };
+        // The block's floor is its bottom at Z 10 (D-81).
+        let none = |outline: Option<Loop>, points: Vec<DrillPoint>| Geometry { outline, islands: vec![], points, bottom: Some(10.0), face_name: None, extra: Params::new() };
         let mill = f1.tools.iter().find(|t| t.kind != crate::tool::ToolKind::Drill).unwrap().id.clone();
         let drill = f1.tools.iter().find(|t| t.kind == crate::tool::ToolKind::Drill).unwrap().id.clone();
         let cases = [
@@ -81,7 +85,7 @@ mod tests {
         for (id, strategy, tool, geometry) in cases {
             let op = project.new_operation(id, id, "S1", &tool, geometry, strategy, Params::new(), None).unwrap();
             project.operations.push(op);
-            let segs = operation_segments(&project, id).unwrap_or_else(|e| panic!("{id} {strategy}: {e}"));
+            let segs = operation_segments(&project, id, None).unwrap_or_else(|e| panic!("{id} {strategy}: {e}"));
             assert!(!segs.is_empty(), "{id} has no segments");
             let (lo, hi) = segs.iter().fold((f64::MAX, f64::MIN), |(lo, hi), s| (lo.min(s.from[2]).min(s.to[2]), hi.max(s.from[2]).max(s.to[2])));
             assert!(lo >= 9.9 && hi <= 26.0 + 30.0, "{id} Z range {lo} to {hi} is not in the model frame");
@@ -93,7 +97,7 @@ mod tests {
         let mut moved = f1();
         moved.setups[0].wcs.origin = [0.0, 0.0, 7.0];
         for op in &f1().operations {
-            let (Ok(a), Ok(b)) = (operation_segments(&f1(), &op.id), operation_segments(&moved, &op.id)) else {
+            let (Ok(a), Ok(b)) = (operation_segments(&f1(), &op.id, None), operation_segments(&moved, &op.id, None)) else {
                 continue;
             };
             assert_eq!(a.len(), b.len(), "{}", op.id);
@@ -109,7 +113,7 @@ mod tests {
         let project = f1();
         let mut planned = 0;
         for op in &project.operations {
-            let Ok(segs) = operation_segments(&project, &op.id) else {
+            let Ok(segs) = operation_segments(&project, &op.id, None) else {
                 continue;
             };
             planned += 1;
@@ -129,13 +133,13 @@ mod tests {
             failed_checks: vec!["outline vertex 0 is 0.2 mm from the nearest edge".into()],
             extra: Default::default(),
         });
-        let err = operation_segments(&project, &id).unwrap_err();
+        let err = operation_segments(&project, &id, None).unwrap_err();
         assert!(err.contains("invalid against the model"), "{err}");
     }
 
     #[test]
     fn an_unknown_operation_is_refused() {
-        let err = operation_segments(&f1(), "OP99").unwrap_err();
+        let err = operation_segments(&f1(), "OP99", None).unwrap_err();
         assert!(err.contains("OP99"), "{err}");
     }
 }

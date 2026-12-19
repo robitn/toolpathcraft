@@ -5,6 +5,7 @@
 //! gouge checks (spec Section 5.1).
 
 pub mod edges;
+pub mod faces;
 pub mod offset;
 
 pub use cadrum::{DVec3, Solid};
@@ -765,12 +766,14 @@ mod fixture_tests {
 /// | next 12·V | `f32` positions, x y z per vertex |
 /// | next 12·V | `f32` normals, x y z per vertex |
 /// | next 4·I | `u32` triangle indices |
+/// | next 4·I/3 | `u32` face number of each triangle (see `faces::triangle_faces`) |
 ///
 /// Values are narrowed to `f32` for the GPU. Geometry stays `f64` in Rust.
-pub fn pack_mesh_for_ipc(mesh: &Mesh) -> Vec<u8> {
+pub fn pack_mesh_for_ipc(mesh: &Mesh, face_of_triangle: &[u32]) -> Vec<u8> {
     let v = mesh.vertices.len();
     let i = mesh.indices.len();
-    let mut out = Vec::with_capacity(8 + 24 * v + 4 * i);
+    debug_assert_eq!(face_of_triangle.len(), i / 3, "one face number per triangle");
+    let mut out = Vec::with_capacity(8 + 24 * v + 4 * i + 4 * (i / 3));
     out.extend_from_slice(&(v as u32).to_le_bytes());
     out.extend_from_slice(&(i as u32).to_le_bytes());
     for p in &mesh.vertices {
@@ -786,6 +789,9 @@ pub fn pack_mesh_for_ipc(mesh: &Mesh) -> Vec<u8> {
     for &idx in &mesh.indices {
         out.extend_from_slice(&(idx as u32).to_le_bytes());
     }
+    for &face in face_of_triangle {
+        out.extend_from_slice(&face.to_le_bytes());
+    }
     out
 }
 
@@ -797,19 +803,32 @@ mod ipc_tests {
     fn packed_mesh_has_expected_length_and_counts() {
         let part = m0_test_part().expect("build test part");
         let mesh = tessellate_display(&part).expect("tessellate");
-        let bytes = pack_mesh_for_ipc(&mesh);
+        let faces = crate::faces::model_faces(&part);
+        let of_triangle = crate::faces::triangle_faces(&mesh, &faces);
+        let bytes = pack_mesh_for_ipc(&mesh, &of_triangle);
         let v = u32::from_le_bytes(bytes[0..4].try_into().unwrap()) as usize;
         let i = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
         assert_eq!(v, mesh.vertices.len());
         assert_eq!(i, mesh.indices.len());
-        assert_eq!(bytes.len(), 8 + 24 * v + 4 * i);
+        assert_eq!(bytes.len(), 8 + 24 * v + 4 * i + 4 * (i / 3));
+    }
+
+    #[test]
+    fn every_triangle_belongs_to_a_known_face() {
+        let part = m0_test_part().expect("build test part");
+        let mesh = tessellate_display(&part).expect("tessellate");
+        let faces = crate::faces::model_faces(&part);
+        let of_triangle = crate::faces::triangle_faces(&mesh, &faces);
+        assert_eq!(of_triangle.len(), mesh.indices.len() / 3);
+        assert!(of_triangle.iter().all(|&f| (f as usize) < faces.len()), "a triangle has no face");
     }
 
     #[test]
     fn packed_positions_match_mesh_vertices() {
         let part = m0_test_part().expect("build test part");
         let mesh = tessellate_display(&part).expect("tessellate");
-        let bytes = pack_mesh_for_ipc(&mesh);
+        let faces = crate::faces::model_faces(&part);
+        let bytes = pack_mesh_for_ipc(&mesh, &crate::faces::triangle_faces(&mesh, &faces));
         let first = &mesh.vertices[0];
         let read = |off: usize| f32::from_le_bytes(bytes[off..off + 4].try_into().unwrap());
         assert_eq!(read(8), first.x as f32);

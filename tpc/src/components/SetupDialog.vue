@@ -112,6 +112,9 @@ async function ok() {
     error.value = refusal;
     return;
   }
+  // The box is hidden when its row loses focus, which opening this card does. Show it, so the
+  // change is visible straight away.
+  browser.setStockShown(edit.id, true);
   close();
 }
 </script>

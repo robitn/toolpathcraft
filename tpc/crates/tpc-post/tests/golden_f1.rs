@@ -28,9 +28,11 @@ fn f1_dir() -> PathBuf {
 }
 
 fn f1_output() -> Vec<String> {
-    let lp = load_project(&f1_dir().join("f1.tpc")).expect("F1 project loads");
+    let mut lp = load_project(&f1_dir().join("f1.tpc")).expect("F1 project loads");
+    // The F1 file predates D-81; its stored depths become picked floors (test-side, in memory).
+    tpc_core::project::carry_legacy_depths(&mut lp.project);
     let tools = lp.tools.clone();
-    let events = plan(&lp.project, &tools).expect("F1 plans");
+    let events = plan(&lp.project, &tools, None).expect("F1 plans");
     emit(&events, &lp.profile, &Dialect::centroid_cnc12()).expect("F1 emits")
 }
 

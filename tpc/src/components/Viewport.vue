@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { decodeMesh } from "../meshCodec";
 import { session } from "../session";
 import { useBrowserStore } from "../browser";
-import { clickEdge, highlighted, loadEdges, picking } from "../picking";
+import { clickFace, highlighted, picking } from "../picking";
 import { cursor } from "../playback";
 import { drawnLayers } from "../toolpaths";
 import { createScene, type Angles, type DisplayKey, type NavMode, type Projection, type StockBox, type Vec3, type ViewportScene } from "../viewport/scene";
@@ -54,8 +54,7 @@ onMounted(() => {
   });
   cube.value = scn.angles();
   void loadModel();
-  scn.setEdges(picking.edges);
-  scn.setPicking(picking.enabled, picking.enabled ? (id) => void clickEdge(id) : null);
+  scn.setPicking(picking.enabled, picking.enabled ? (face) => void clickFace(face) : null);
   scn.setHighlight(highlighted());
   scn.setToolpaths(drawnLayers.value);
   scn.setCursor(cursor.value);
@@ -85,23 +84,13 @@ onBeforeUnmount(() => {
 watch(() => session.summary, () => {
   void loadModel();
   scn?.setStock(stockBoxes());
-  // The edges belong to the model that is open. They are read again while picking is on.
-  picking.edges = [];
-  if (picking.enabled) void loadEdges();
 });
 
-// Picking (spec 8.4, D-63): the edges show while the card's Geometry tab is open. A click on a
-// visible edge picks it. The picks themselves are staged in picking.ts.
+// Picking (spec 8.4, D-81): while the card's Geometry tab is open, the face under the pointer
+// highlights, and a click picks it. The picks themselves are staged in picking.ts.
 watch(
   () => picking.enabled,
-  async (on) => {
-    scn?.setPicking(on, on ? (id) => void clickEdge(id) : null);
-    if (on && picking.edges.length === 0) await loadEdges();
-  },
-);
-watch(
-  () => picking.edges,
-  (edges) => scn?.setEdges(edges),
+  (on) => scn?.setPicking(on, on ? (face) => void clickFace(face) : null),
 );
 watch(highlighted, (h) => scn?.setHighlight(h), { deep: true });
 

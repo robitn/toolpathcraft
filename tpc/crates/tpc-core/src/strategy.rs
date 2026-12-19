@@ -62,6 +62,10 @@ pub struct Ctx {
     /// A drill, which uses its own cutting data.
     pub drill: bool,
     pub machine: Machine,
+    /// The model's top Z, when the model is loaded. Needed for a depth that starts from the model top.
+    pub model_top: Option<f64>,
+    /// The Z of the picked floor face, or of the picked hole's bottom (D-81). `None` means no pick.
+    pub picked_bottom: Option<f64>,
 }
 
 // Built-in cutting data (placeholders until the tool library holds cutting-data presets).
@@ -218,6 +222,7 @@ const COOLANT_VALUES: &[&str] = &["flood", "off"];
 const CYCLE_VALUES: &[&str] = &["G81", "G83"];
 const LEAD_IN_VALUES: &[&str] = &["none", "arc", "line"];
 const CUT_DIRECTION_VALUES: &[&str] = &["climb", "conventional"];
+const DEPTH_FROM_VALUES: &[&str] = &["stockTop", "modelTop"];
 
 // Common groups (spec 4.4, "Common groups").
 
@@ -243,20 +248,27 @@ const HEIGHTS: &[Decl] = &[
         min: None, max: None, visible: None, help: "Height where the feed rate starts for plunges." },
 ];
 
+// Depths (D-81). The top is a start point plus an offset. The bottom is the picked floor face
+// (or the picked hole's bottom) plus an offset. The depths are derived when the program is
+// planned, so they follow the stock and the model.
 const GEOMETRY_DEPTHS: &[Decl] = &[
-    Decl { key: "depthTop", group: "Geometry", ty: Ty::Length, unit: "mm",
-        default: Some(Dflt::Num(Rule::StockTop)), min: None, max: None, visible: None,
-        help: "Top of the cut. Defaults to the stock top." },
-    Decl { key: "depthBottom", group: "Geometry", ty: Ty::Length, unit: "mm", default: Some(Dflt::Num(Rule::StockBottom)),
-        min: None, max: None, visible: None, help: "Bottom of the cut." },
+    Decl { key: "depthTopFrom", group: "Geometry", ty: Ty::Enum(DEPTH_FROM_VALUES), unit: "", default: Some(Dflt::Str("stockTop")),
+        min: None, max: None, visible: None, help: "Where the top is measured from: the stock top (default) or the model top." },
+    Decl { key: "depthTopOffset", group: "Geometry", ty: Ty::Length, unit: "mm", default: Some(Dflt::Num(Rule::Lit(0.0))),
+        min: None, max: None, visible: None, help: "Offset of the top from its start point. Positive is up." },
+    Decl { key: "depthBottomOffset", group: "Geometry", ty: Ty::Length, unit: "mm", default: Some(Dflt::Num(Rule::Lit(0.0))),
+        min: None, max: None, visible: None, help: "Offset of the bottom from the picked floor face. Positive is up." },
 ];
 
 const CONTOUR_PASSES: &[Decl] = &[
     Decl { key: "stepdown", group: "Passes", ty: Ty::Length, unit: "mm", default: Some(Dflt::Num(Rule::ToolDiameterTimes(1.0 / 3.0))),
         min: Some(ABOVE_ZERO), max: None, visible: None, help: "Depth per level." },
-    Decl { key: "stockToLeave", group: "Passes", ty: Ty::Length, unit: "mm",
+    Decl { key: "radialStockToLeave", group: "Passes", ty: Ty::Length, unit: "mm",
         default: Some(Dflt::Num(Rule::Lit(0.0))), min: Some(NOT_BELOW_ZERO), max: None, visible: None,
-        help: "Material left for a later pass." },
+        help: "Radial stock to leave: the sideways allowance left for a later pass." },
+    Decl { key: "axialStockToLeave", group: "Passes", ty: Ty::Length, unit: "mm",
+        default: Some(Dflt::Num(Rule::Lit(0.0))), min: Some(NOT_BELOW_ZERO), max: None, visible: None,
+        help: "Axial stock to leave: the allowance left above the picked floor for a finishing pass." },
     Decl { key: "cutDirection", group: "Passes", ty: Ty::Enum(CUT_DIRECTION_VALUES), unit: "", default: Some(Dflt::Str("climb")),
         min: None, max: None, visible: None,
         help: "Climb: the material is on the left of travel, which is climb under M3. Pocket outer loops are clockwise, islands counter-clockwise, and contours counter-clockwise. Conventional reverses every loop (spec 5.2, D-71)." },
@@ -269,9 +281,12 @@ const POCKET_PASSES: &[Decl] = &[
         default: Some(Dflt::Num(Rule::ToolDiameterTimes(0.4))),
         min: Some(ABOVE_ZERO), max: Some(Bound { rule: Rule::ToolDiameter, exclusive: false }), visible: None,
         help: "Distance between successive offsets. Defaults to 0.4 × tool diameter." },
-    Decl { key: "stockToLeave", group: "Passes", ty: Ty::Length, unit: "mm",
+    Decl { key: "radialStockToLeave", group: "Passes", ty: Ty::Length, unit: "mm",
         default: Some(Dflt::Num(Rule::Lit(0.0))), min: Some(NOT_BELOW_ZERO), max: None, visible: None,
-        help: "Material left for a later pass." },
+        help: "Radial stock to leave: the sideways allowance left for a later pass." },
+    Decl { key: "axialStockToLeave", group: "Passes", ty: Ty::Length, unit: "mm",
+        default: Some(Dflt::Num(Rule::Lit(0.0))), min: Some(NOT_BELOW_ZERO), max: None, visible: None,
+        help: "Axial stock to leave: the allowance left above the picked floor for a finishing pass." },
     Decl { key: "cutDirection", group: "Passes", ty: Ty::Enum(CUT_DIRECTION_VALUES), unit: "", default: Some(Dflt::Str("climb")),
         min: None, max: None, visible: None,
         help: "Climb: the material is on the left of travel, which is climb under M3. Pocket outer loops are clockwise, islands counter-clockwise, and contours counter-clockwise. Conventional reverses every loop (spec 5.2, D-71)." },
@@ -294,8 +309,8 @@ const CYCLE: &[Decl] = &[
         help: "Peck depth for G83." },
     Decl { key: "dwell", group: "Cycle", ty: Ty::Number, unit: "s", default: Some(Dflt::Num(Rule::Lit(0.0))),
         min: Some(NOT_BELOW_ZERO), max: None, visible: None, help: "Dwell at the bottom of the hole." },
-    Decl { key: "zBottom", group: "Cycle", ty: Ty::Length, unit: "mm", default: Some(Dflt::Num(Rule::StockBottom)),
-        min: None, max: None, visible: None, help: "Bottom of the hole." },
+    Decl { key: "zBottomOffset", group: "Cycle", ty: Ty::Length, unit: "mm", default: Some(Dflt::Num(Rule::Lit(0.0))),
+        min: None, max: None, visible: None, help: "Offset of the hole bottom from the picked hole's bottom. Positive is up." },
 ];
 
 /// S1 strategies (spec 4.4). Group order is dialog tab order.
@@ -556,7 +571,8 @@ pub struct OpSettings {
     pub depth_bottom: Option<f64>,
     pub stepdown: Option<f64>,
     pub stepover: Option<f64>,
-    pub stock_to_leave: Option<f64>,
+    pub radial_stock_to_leave: Option<f64>,
+    pub axial_stock_to_leave: Option<f64>,
     pub lead_in: Option<String>,
     /// Mill operations only (spec 5.2, D-71).
     pub cut_direction: Option<CutDirection>,
@@ -567,8 +583,53 @@ pub struct OpSettings {
     pub z_bottom: Option<f64>,
 }
 
+/// The depths of an operation, derived from its parameters, its picked floor and its stock or
+/// model (D-81). `None` for a value the strategy does not have.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Depths {
+    pub top: Option<f64>,
+    pub bottom: Option<f64>,
+    pub z_bottom: Option<f64>,
+}
+
+/// Derive the depths. The top starts at the stock top or the model top (`depthTopFrom`), plus
+/// `depthTopOffset`. The bottom starts at the picked floor (or the picked hole's bottom), plus
+/// `depthBottomOffset`. A drill's bottom is `zBottomOffset` from the same start. Without a pick
+/// the bottom is `None`, and the planner refuses the operation.
+pub fn depths(s: &Strategy, c: Ctx, p: &Params) -> Result<Depths, String> {
+    let num = |k: &str| get_path(p, k).and_then(Value::as_f64);
+    let text = |k: &str| get_path(p, k).and_then(Value::as_str).map(str::to_string);
+    let need = |k: &str| num(k).ok_or_else(|| format!("parameter '{k}' is missing or not a number"));
+    let mill = matches!(s.kind, Kind::Contour | Kind::Pocket);
+    let drill = s.kind == Kind::Drill;
+    // Without a pick there is no bottom yet. An operation may exist without one (a new operation,
+    // before its geometry is picked); the planner refuses it, so it is never cut at a guessed depth.
+    let offset_key = if drill { "zBottomOffset" } else { "depthBottomOffset" };
+    let bottom = match c.picked_bottom {
+        Some(z) if mill || drill => Some(z + need(offset_key)?),
+        _ => None,
+    };
+    let top = if mill {
+        let start = match text("depthTopFrom").as_deref() {
+            Some("stockTop") => c.stock_top,
+            Some("modelTop") => c
+                .model_top
+                .ok_or("parameter 'depthTopFrom' is modelTop, which needs the model; import a model first")?,
+            _ => return Err("parameter 'depthTopFrom' is missing or not stockTop or modelTop".into()),
+        };
+        Some(start + need("depthTopOffset")?)
+    } else {
+        None
+    };
+    Ok(Depths {
+        top,
+        bottom: if mill { bottom } else { None },
+        z_bottom: if drill { bottom } else { None },
+    })
+}
+
 /// Build the typed view. Call `validate` first.
-pub fn settings(s: &Strategy, p: &Params) -> Result<OpSettings, String> {
+pub fn settings(s: &Strategy, c: Ctx, p: &Params) -> Result<OpSettings, String> {
     let num = |k: &str| get_path(p, k).and_then(Value::as_f64);
     let text = |k: &str| get_path(p, k).and_then(Value::as_str).map(str::to_string);
     let need = |k: &str| num(k).ok_or_else(|| format!("parameter '{k}' is missing or not a number"));
@@ -586,6 +647,7 @@ pub fn settings(s: &Strategy, p: &Params) -> Result<OpSettings, String> {
         (true, Some("climb") | None) => Some(CutDirection::Climb),
         (true, Some(_)) => return Err("parameter 'cutDirection' is not climb or conventional".into()),
     };
+    let d = depths(s, c, p)?;
     Ok(OpSettings {
         kind: s.kind,
         feed_xy: need("feedXY")?,
@@ -595,17 +657,18 @@ pub fn settings(s: &Strategy, p: &Params) -> Result<OpSettings, String> {
         clearance: need("heights.clearance")?,
         retract: need("heights.retract")?,
         feed_height: need("heights.feed")?,
-        depth_top: if mill { Some(need("depthTop")?) } else { None },
-        depth_bottom: if mill { Some(need("depthBottom")?) } else { None },
+        depth_top: d.top,
+        depth_bottom: d.bottom,
         stepdown: if mill { Some(need("stepdown")?) } else { None },
         stepover: if s.kind == Kind::Pocket { Some(need("stepover")?) } else { None },
-        stock_to_leave: if mill { Some(need("stockToLeave")?) } else { None },
+        radial_stock_to_leave: if mill { Some(need("radialStockToLeave")?) } else { None },
+        axial_stock_to_leave: if mill { Some(need("axialStockToLeave")?) } else { None },
         lead_in: if s.kind == Kind::Contour { text("leadIn") } else { None },
         cut_direction,
         cycle: if drill { text("cycle") } else { None },
         peck: if drill { num("peck") } else { None },
         dwell: if drill { num("dwell") } else { None },
-        z_bottom: if drill { Some(need("zBottom")?) } else { None },
+        z_bottom: d.z_bottom,
     })
 }
 
@@ -614,7 +677,16 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    const CTX: Ctx = Ctx { stock_top: 0.0, stock_bottom: -10.0, tool_diameter: 6.0, flutes: 2, drill: false, machine: Machine::NONE };
+    const CTX: Ctx = Ctx {
+        stock_top: 0.0,
+        stock_bottom: -10.0,
+        tool_diameter: 6.0,
+        flutes: 2,
+        drill: false,
+        machine: Machine::NONE,
+        model_top: None,
+        picked_bottom: Some(-4.0),
+    };
 
     fn params(v: Value) -> Params {
         v.as_object().unwrap().clone()
@@ -626,7 +698,8 @@ mod tests {
 
     fn full_pocket() -> Params {
         params(json!({
-            "depthTop": 0, "depthBottom": -4, "stepdown": 2, "stepover": 2.4, "stockToLeave": 0,
+            "depthTopFrom": "stockTop", "depthTopOffset": 0, "depthBottomOffset": 0, "stepdown": 2, "stepover": 2.4,
+            "radialStockToLeave": 0, "axialStockToLeave": 0,
             "cutDirection": "climb", "feedXY": 1200, "feedZ": 400, "spindleRpm": 12000, "coolant": "flood",
             "heights": { "clearance": 25, "retract": 5, "feed": 5 }
         }))
@@ -720,7 +793,7 @@ mod tests {
     fn peck_is_hidden_for_g81_and_required_for_g83() {
         let drill = strategy("drill.cycle").unwrap();
         let base = params(json!({
-            "cycle": "G81", "zBottom": -8, "dwell": 0, "feedXY": 150, "feedZ": 150, "spindleRpm": 2000,
+            "cycle": "G81", "zBottomOffset": 0, "dwell": 0, "feedXY": 150, "feedZ": 150, "spindleRpm": 2000,
             "coolant": "flood", "heights": { "clearance": 25, "retract": 5, "feed": 5 }
         }));
         validate(drill, CTX, &base).expect("G81 needs no peck");
@@ -752,7 +825,9 @@ mod tests {
 
     #[test]
     fn settings_read_typed_values() {
-        let s = settings(pocket(), &full_pocket()).unwrap();
+        // The bottom is the picked floor at -4, with a zero offset.
+        let c = Ctx { picked_bottom: Some(-4.0), ..CTX };
+        let s = settings(pocket(), c, &full_pocket()).unwrap();
         assert_eq!(s.kind, Kind::Pocket);
         assert_eq!(s.coolant, Coolant::Flood);
         assert_eq!(s.depth_bottom, Some(-4.0));
@@ -760,6 +835,40 @@ mod tests {
         assert_eq!(s.clearance, 25.0);
         assert_eq!(s.cycle, None);
         assert_eq!(s.cut_direction, Some(CutDirection::Climb));
+    }
+
+    #[test]
+    fn depths_start_from_the_stock_top_or_the_model_top_and_the_bottom_from_the_pick() {
+        let c = Ctx { stock_top: 5.0, model_top: Some(12.0), picked_bottom: Some(-4.0), ..CTX };
+        let mut p = full_pocket();
+        let d = depths(pocket(), c, &p).unwrap();
+        assert_eq!((d.top, d.bottom), (Some(5.0), Some(-4.0)));
+        p.insert("depthTopFrom".into(), json!("modelTop"));
+        p.insert("depthTopOffset".into(), json!(-1.0));
+        p.insert("depthBottomOffset".into(), json!(-2.0));
+        let d = depths(pocket(), c, &p).unwrap();
+        assert_eq!((d.top, d.bottom), (Some(11.0), Some(-6.0)));
+        // Without a picked floor there is no bottom yet; the planner refuses the operation.
+        assert_eq!(depths(pocket(), Ctx { picked_bottom: None, ..c }, &p).unwrap().bottom, None);
+    }
+
+    #[test]
+    fn a_top_from_the_model_top_needs_a_model() {
+        let mut p = full_pocket();
+        p.insert("depthTopFrom".into(), json!("modelTop"));
+        assert!(depths(pocket(), CTX, &p).unwrap_err().contains("needs the model"));
+    }
+
+    #[test]
+    fn a_drill_bottom_is_the_picked_hole_bottom_plus_its_offset() {
+        let drill = strategy("drill.cycle").unwrap();
+        let p = params(json!({
+            "cycle": "G81", "zBottomOffset": -1.5, "dwell": 0, "feedXY": 150, "feedZ": 150, "spindleRpm": 2000,
+            "coolant": "flood", "heights": { "clearance": 25, "retract": 5, "feed": 5 }
+        }));
+        let d = depths(drill, Ctx { picked_bottom: Some(-8.0), ..CTX }, &p).unwrap();
+        assert_eq!(d.z_bottom, Some(-9.5));
+        assert_eq!(settings(drill, Ctx { picked_bottom: Some(-8.0), ..CTX }, &p).unwrap().z_bottom, Some(-9.5));
     }
 
     #[test]
@@ -771,21 +880,21 @@ mod tests {
 
         let mut conv = full_pocket();
         conv.insert("cutDirection".into(), json!("conventional"));
-        assert_eq!(settings(pocket(), &conv).unwrap().cut_direction, Some(CutDirection::Conventional));
+        assert_eq!(settings(pocket(), CTX, &conv).unwrap().cut_direction, Some(CutDirection::Conventional));
 
         // An operation saved before the key existed plans as climb.
         let mut old = full_pocket();
         old.remove("cutDirection");
-        assert_eq!(settings(pocket(), &old).unwrap().cut_direction, Some(CutDirection::Climb));
+        assert_eq!(settings(pocket(), CTX, &old).unwrap().cut_direction, Some(CutDirection::Climb));
 
         // Drills have no cut direction.
         let drill = strategy("drill.cycle").unwrap();
         let mut d = params(json!({
-            "cycle": "G81", "zBottom": -8, "feedXY": 150, "feedZ": 150, "spindleRpm": 2000, "coolant": "flood",
+            "cycle": "G81", "zBottomOffset": 0, "feedXY": 150, "feedZ": 150, "spindleRpm": 2000, "coolant": "flood",
             "heights": { "clearance": 25, "retract": 5, "feed": 5 }
         }));
         d.insert("cutDirection".into(), json!("climb"));
-        assert_eq!(settings(drill, &d).unwrap().cut_direction, None);
+        assert_eq!(settings(drill, CTX, &d).unwrap().cut_direction, None);
     }
 
     #[test]

@@ -11,7 +11,9 @@ fn testdata(rel: &str) -> PathBuf {
 }
 
 fn run(new: &[Solid]) -> UpdateReport {
-    let loaded = load_project(&testdata("f1.tpc")).unwrap();
+    let mut loaded = load_project(&testdata("f1.tpc")).unwrap();
+    // The F1 file predates D-81; its depths become picked floors in memory (the same as the unit tests).
+    tpc_core::project::carry_legacy_depths(&mut loaded.project);
     let old = read_step_bytes(&loaded.step).unwrap().solids;
     check_model_update(&loaded.project, &old, new).unwrap()
 }
@@ -61,7 +63,12 @@ fn f4_d_shallower_model_invalidates_the_two_drills_on_depth() {
     assert_eq!(invalid_ids(&r), vec!["OP03", "OP04"], "{:?}", r.ops);
     assert!((r.frame_shift - 14.0).abs() < 1e-6, "shift {}", r.frame_shift);
     for id in ["OP03", "OP04"] {
-        assert!(op(&r, id).failures.iter().all(|f| f.starts_with("depth bottom")), "{:?}", op(&r, id).failures);
+        // The hole floor at Z -8 is cut away (a level check, D-81), and the depth falls below the model.
+        assert!(
+            op(&r, id).failures.iter().all(|f| f.starts_with("depth bottom") || f.starts_with("the picked floor")),
+            "{:?}",
+            op(&r, id).failures
+        );
     }
 }
 

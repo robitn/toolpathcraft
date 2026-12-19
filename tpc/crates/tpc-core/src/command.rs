@@ -94,8 +94,14 @@ fn op_index(p: &Project, op_id: &str) -> Result<usize, String> {
         .ok_or_else(|| format!("no operation '{op_id}'"))
 }
 
+/// The model's top Z from the embedded STEP, for a depth that starts from the model top (D-81).
+/// `None` when the file has no model.
+fn model_top_of(step: &[u8]) -> Option<f64> {
+    read_solids(step).ok().filter(|s| !s.is_empty()).map(|s| tpc_geom::bounds(&s)[1].z)
+}
+
 /// Check one operation against its setup, its tool, and the machine profile (spec 4.4).
-fn check_operation(p: &Project, op: &Operation) -> Result<(), String> {
+fn check_operation(p: &Project, op: &Operation, step: &[u8]) -> Result<(), String> {
     let setup = p
         .setups
         .iter()
@@ -106,7 +112,7 @@ fn check_operation(p: &Project, op: &Operation) -> Result<(), String> {
         .iter()
         .find(|t| t.id == op.tool_id)
         .ok_or_else(|| format!("operation '{}' references unknown toolId '{}'", op.id, op.tool_id))?;
-    settings_for(op, setup, tool, &p.machine.snapshot).map(|_| ())
+    settings_for(op, setup, tool, &p.machine.snapshot, model_top_of(step)).map(|_| ())
 }
 
 /// Set one declared strategy parameter (for example stepover). Records the whole parameter
@@ -141,7 +147,7 @@ impl Command for SetParameter {
         let before = p.operations[i].strategy.parameters.clone();
         let before_check = p.operations[i].model_check.clone();
         let outcome = strategy::set_path(&mut p.operations[i].strategy.parameters, &self.key, self.value.clone())
-            .and_then(|()| check_operation(p, &p.operations[i]))
+            .and_then(|()| check_operation(p, &p.operations[i], &doc.step))
             .and_then(|()| stored_check_for(p, &p.operations[i], &doc.step));
         match outcome {
             Err(e) => {
@@ -247,7 +253,7 @@ impl EditOperation {
             check_geometry_kind(&next, g)?;
             next.geometry = g.clone();
         }
-        let check = check_operation(p, &next).and_then(|()| stored_check_for(p, &next, step))?;
+        let check = check_operation(p, &next, step).and_then(|()| stored_check_for(p, &next, step))?;
         next.model_check = check;
         Ok(next)
     }
@@ -318,7 +324,7 @@ impl Command for ChangeTool {
         let i = op_index(p, &self.op_id)?;
         let before = p.operations[i].tool_id.clone();
         p.operations[i].tool_id = self.tool_id.clone();
-        if let Err(e) = check_operation(p, &p.operations[i]) {
+        if let Err(e) = check_operation(p, &p.operations[i], &doc.step) {
             p.operations[i].tool_id = before;
             return Err(e);
         }
@@ -693,7 +699,7 @@ impl Command for InsertOperation {
                 p.tools.push(t.clone());
             }
         }
-        let checked = check_operation(p, &self.op).and_then(|()| stored_check_for(p, &self.op, &doc.step));
+        let checked = check_operation(p, &self.op, &doc.step).and_then(|()| stored_check_for(p, &self.op, &doc.step));
         let check = match checked {
             Ok(check) => check,
             Err(err) => {
@@ -947,12 +953,16 @@ impl Command for RefreshModelChecks {
 /// geometry. The model check is done in `apply`.
 fn check_geometry_kind(op: &Operation, g: &Geometry) -> Result<(), String> {
     let loop_ok = |l: &Loop| l.vertices.len() >= 3;
+    // The bottom is the picked floor face, or the picked hole's bottom (D-81). A pick always sets it.
     if op.strategy.id == "drill.cycle" {
         if g.outline.is_some() || !g.islands.is_empty() {
             return Err(format!("operation '{}': a drill cycle takes points, not loops", op.id));
         }
         if g.points.is_empty() {
             return Err(format!("operation '{}': a drill cycle needs at least one point", op.id));
+        }
+        if g.bottom.is_none() {
+            return Err(format!("operation '{}': a drill cycle needs its hole face picked", op.id));
         }
         return Ok(());
     }
@@ -964,6 +974,9 @@ fn check_geometry_kind(op: &Operation, g: &Geometry) -> Result<(), String> {
         Some(l) if !loop_ok(l) => Err(format!("operation '{}': an outline needs at least three vertices", op.id)),
         Some(_) if g.islands.iter().any(|i| !loop_ok(i)) => {
             Err(format!("operation '{}': an island needs at least three vertices", op.id))
+        }
+        Some(_) if g.bottom.is_none() => {
+            Err(format!("operation '{}': a milling strategy needs its floor face picked", op.id))
         }
         Some(_) => Ok(()),
     }
@@ -1009,7 +1022,8 @@ mod tests {
 
     fn f1() -> Document {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/f1/f1.tpc");
-        let loaded = load_project(&path).unwrap();
+        let mut loaded = load_project(&path).unwrap();
+        crate::project::carry_legacy_depths(&mut loaded.project);
         Document { project: loaded.project, step: loaded.step }
     }
 
@@ -1202,7 +1216,7 @@ mod tests {
         };
         d.project.tools.push(second.clone());
         let as_library = |tools: &[Tool]| ToolLibrary { schema_version: 1, units: "mm".into(), tools: tools.to_vec(), extra: Map::new() };
-        let err = crate::plan::plan(&d.project, &as_library(&d.project.tools)).unwrap_err();
+        let err = crate::plan::plan(&d.project, &as_library(&d.project.tools), None).unwrap_err();
         assert!(err.contains(&format!("T number {} is used by", first.number)), "{err}");
 
         let mut st = CommandStack::new();
@@ -1214,7 +1228,7 @@ mod tests {
         assert!(!d.project.tools.iter().any(|t| t.id == "t-second"), "an unused copy is dropped");
         let unique: std::collections::HashSet<u32> = numbers.iter().copied().collect();
         assert_eq!(unique.len(), numbers.len(), "{numbers:?}");
-        assert!(crate::plan::plan(&d.project, &as_library(&d.project.tools)).is_ok(), "the program plans after the refresh");
+        assert!(crate::plan::plan(&d.project, &as_library(&d.project.tools), None).is_ok(), "the program plans after the refresh");
 
         assert!(st.undo(&mut d).is_some());
         assert_eq!(bytes(&d), before, "undo restores the project exactly");
@@ -1680,13 +1694,14 @@ mod tests {
         d.project.operations.iter().find(|o| o.id == id).unwrap().model_check.clone()
     }
 
+    // The F1 floors: the pockets and contour cut to Z -4, and the drill holes to Z -8 (D-81).
     fn outline(vertices: &[[f64; 3]]) -> Geometry {
-        Geometry { outline: Some(Loop { vertices: vertices.to_vec(), extra: Map::new() }), islands: Vec::new(), points: Vec::new(), face_name: None, extra: Map::new() }
+        Geometry { outline: Some(Loop { vertices: vertices.to_vec(), extra: Map::new() }), islands: Vec::new(), points: Vec::new(), bottom: Some(-4.0), face_name: None, extra: Map::new() }
     }
 
     fn points(xy: &[(f64, f64)]) -> Geometry {
         let points = xy.iter().map(|&(x, y)| DrillPoint { x, y, extra: Map::new() }).collect();
-        Geometry { outline: None, islands: Vec::new(), points, face_name: None, extra: Map::new() }
+        Geometry { outline: None, islands: Vec::new(), points, bottom: Some(-8.0), face_name: None, extra: Map::new() }
     }
 
     fn box_outline() -> Geometry {
@@ -1759,7 +1774,8 @@ mod tests {
         st.execute(&mut d, Box::new(ApplyModelUpdate::new(step_bytes("f4/f4-d-shallow-bottom.step")))).unwrap();
         assert_eq!(stored_check(&d, "OP01"), None);
         let before = bytes(&d);
-        st.execute(&mut d, Box::new(SetParameter::new("OP01", "depthBottom", json!(-7.0)))).unwrap();
+        // The floor is -4; an offset of -3 cuts to -7, below the raised model bottom of -6.
+        st.execute(&mut d, Box::new(SetParameter::new("OP01", "depthBottomOffset", json!(-3.0)))).unwrap();
         let check = stored_check(&d, "OP01").expect("the edit is checked against the model");
         assert!(!check.valid);
         assert!(check.failed_checks.iter().any(|f| f.starts_with("depth bottom")), "{:?}", check.failed_checks);
@@ -1768,13 +1784,16 @@ mod tests {
     }
 
     #[test]
-    fn a_parameter_edit_that_fixes_the_model_clears_the_stored_check() {
+    fn an_offset_does_not_fix_a_picked_floor_that_the_model_no_longer_has() {
+        // The hole floor OP03 was picked on (Z -8) is gone from the raised model. An offset moves the
+        // depth from the floor, but the floor itself must be picked again, so the check still fails.
         let mut d = f1();
         let mut st = CommandStack::new();
         st.execute(&mut d, Box::new(ApplyModelUpdate::new(step_bytes("f4/f4-d-shallow-bottom.step")))).unwrap();
         assert!(stored_check(&d, "OP03").is_some());
-        st.execute(&mut d, Box::new(SetParameter::new("OP03", "zBottom", json!(-5.0)))).unwrap();
-        assert_eq!(stored_check(&d, "OP03"), None);
+        st.execute(&mut d, Box::new(SetParameter::new("OP03", "zBottomOffset", json!(3.0)))).unwrap();
+        let check = stored_check(&d, "OP03").expect("still checked");
+        assert!(check.failed_checks.iter().any(|f| f.contains("not a level")), "{:?}", check.failed_checks);
     }
 
     #[test]
@@ -1786,7 +1805,7 @@ mod tests {
         op.id = "OP05".into();
         op.name = "Deeper pocket".into();
         op.model_check = None;
-        crate::strategy::set_path(&mut op.strategy.parameters, "depthBottom", json!(-7.0)).unwrap();
+        crate::strategy::set_path(&mut op.strategy.parameters, "depthBottomOffset", json!(-3.0)).unwrap();
         st.execute(&mut d, Box::new(InsertOperation::new(4, op))).unwrap();
         let check = stored_check(&d, "OP05").expect("the inserted operation is checked");
         assert!(check.failed_checks.iter().any(|f| f.starts_with("depth bottom")), "{:?}", check.failed_checks);

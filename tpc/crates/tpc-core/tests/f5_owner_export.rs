@@ -20,7 +20,8 @@ fn check_export(rel: &str) {
     let size = max - min;
     assert!((size - DVec3::new(60.0, 40.0, 20.0)).abs().max_element() < 1e-5, "{rel}: size {size:?}");
 
-    let loaded = load_project(&testdata("f1/f1.tpc")).unwrap();
+    let mut loaded = load_project(&testdata("f1/f1.tpc")).unwrap();
+    tpc_core::project::carry_legacy_depths(&mut loaded.project);
     let old = read_step_bytes(&loaded.step).unwrap().solids;
     let report = check_model_update(&loaded.project, &old, &file.solids).unwrap();
     assert!(report.frame_shift < 1e-5, "{rel}: shift {}", report.frame_shift);

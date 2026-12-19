@@ -6,7 +6,7 @@
 // Feed Z follows Feed XY at one third. Edits are staged here. OK commits them as one undo step
 // through the backend, which checks every value. Cancel discards them. While the card is open the
 // browser tree is locked and Undo and Redo are refused. The Geometry tab picks loops or drill
-// points on the model (picking.ts, D-63).
+// points on the model (picking.ts, D-81).
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import {
   discardNewOperation,
@@ -28,18 +28,26 @@ const browser = useBrowserStore();
 // A staged edit: a new value, or a reset to the built-in value.
 type Staged = { kind: "set"; value: unknown } | { kind: "reset" };
 
+// Labels for the values of the enum fields. A value without a label shows its own name.
+const ENUM_LABEL: Record<string, string> = {
+  stockTop: "Stock top",
+  modelTop: "Model top",
+};
+
 // Human labels for the declared keys. A key without a label shows its own name.
 const LABEL: Record<string, string> = {
   feedXY: "Feed XY",
   feedZ: "Feed Z",
   spindleRpm: "Spindle",
   coolant: "Coolant",
-  depthTop: "Depth top",
-  depthBottom: "Depth bottom",
-  zBottom: "Z bottom",
+  depthTopFrom: "Start from",
+  depthTopOffset: "Top offset",
+  depthBottomOffset: "Bottom offset from floor",
+  zBottomOffset: "Bottom offset from hole",
   stepdown: "Stepdown",
   stepover: "Stepover",
-  stockToLeave: "Stock to leave",
+  radialStockToLeave: "Radial stock to leave",
+  axialStockToLeave: "Axial stock to leave",
   cutDirection: "Cut direction",
   "heights.clearance": "Clearance",
   "heights.retract": "Retract",
@@ -466,24 +474,6 @@ async function ok() {
   browser.closeEditor();
 }
 
-// An outline pick sets Depth bottom to the lowest height of the picked edges, so a pocket picked on
-// its floor cuts to the floor. Depth top keeps its built-in value (the stock top). A field the user
-// has changed or staged is left alone. Change either on the Geometry tab.
-watch(
-  () => picking.outline,
-  (loop) => {
-    if (!loop || !picking.touched || picking.kind !== "loops" || picking.mode !== "outline") return;
-    const heights = loop.members.flatMap((m) => picking.edges[m]?.points.map((p) => p[2]) ?? []);
-    if (heights.length === 0) return;
-    const z = Math.round(Math.min(...heights) * 1000) / 1000;
-    const f = fields.value.find((x) => x.key === "depthBottom");
-    if (!f || staged.value.depthBottom || typeof f.value !== "number" || typeof f.default !== "number") return;
-    if (Math.abs(f.value - f.default) > 1e-9 || Math.abs(f.value - z) < 1e-9) return;
-    stageKey("depthBottom", z);
-    notify(`Depth bottom set to Z ${z} from the picked edge. Change it on the Geometry tab if needed.`);
-  },
-);
-
 // Cancel discards the staged edits. For an operation the ribbon has just added, it also removes the
 // add (spec 8.4): the card held the tree and Undo, so the add is still the newest undo step.
 async function cancel() {
@@ -522,7 +512,7 @@ watch(
   { immediate: true },
 );
 
-// Picking is on while the Geometry tab is shown (spec 8.4). The viewport shows the edges then.
+// Picking is on while the Geometry tab is shown (spec 8.4). The viewport highlights faces then.
 watch(
   () => [opId.value, tab.value] as const,
   ([id, t]) => {
@@ -581,14 +571,14 @@ onBeforeUnmount(() => {
 const outlineText = computed(() => {
   const o = picking.outline;
   if (!o) return "none";
-  return `${o.vertices.length} vertices${o.members.length === 0 ? " (stored)" : ""}`;
+  return `${o.vertices.length} vertices`;
 });
 const pickHint = computed(() =>
   picking.kind === "points"
-    ? "Click a circle on the model to add or remove a drill point at its centre."
+    ? "Click a hole on the model to add or remove a drill point at its centre. Its bottom is the hole's bottom."
     : picking.mode === "island"
-      ? "Click an edge to pick the loop it closes as an island. Click an island again to remove it."
-      : "Click an edge to pick the loop it closes as the outline. The loop must close on lines and arcs.",
+      ? "Click a horizontal face to make its outline an island. Click an island again to remove it."
+      : "Click a horizontal floor face. Its outer boundary is the outline, its inner boundaries are the islands, and its height is the floor.",
 );
 </script>
 
@@ -653,12 +643,14 @@ const pickHint = computed(() =>
             <button @click="clearPicks()">Clear</button>
           </div>
           <div class="muted small">Outline: {{ outlineText }}. Islands: {{ picking.islands.length }}.</div>
+          <div class="muted small">Floor Z: {{ picking.bottom === null ? "not picked" : picking.bottom }}</div>
         </template>
         <template v-else>
           <div class="pick-modes">
             <span class="muted small">Drill points: {{ picking.points.length }}</span>
             <button @click="clearPicks()">Clear</button>
           </div>
+          <div class="muted small">Hole bottom Z: {{ picking.bottom === null ? "not picked" : picking.bottom }}</div>
         </template>
         <div class="muted small">{{ pickHint }}</div>
         <div v-if="picking.error" class="errors">{{ picking.error }}</div>
@@ -673,7 +665,7 @@ const pickHint = computed(() =>
             :value="String(current(f) ?? '')"
             @change="onSelect(f, $event)"
           >
-            <option v-for="a in f.allowed" :key="a" :value="a">{{ a }}</option>
+            <option v-for="a in f.allowed" :key="a" :value="a">{{ ENUM_LABEL[a] ?? a }}</option>
           </select>
           <input
             v-else-if="f.ty === 'boolean'"

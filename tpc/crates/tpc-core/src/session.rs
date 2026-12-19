@@ -43,6 +43,11 @@ impl Session {
         })
     }
 
+    /// The model's top Z, for a depth that starts from the model top (D-81). `None` without a model.
+    pub fn model_top(&self) -> Option<f64> {
+        self.model.map(|b| b.1[2])
+    }
+
     /// The model's bounding box, or None with no model (D-68).
     pub fn model_bounds(&self) -> Option<Bounds> {
         self.model
@@ -191,12 +196,13 @@ impl Session {
             tools: self.doc.project.tools.clone(),
             extra: Default::default(),
         };
+        let model_top = self.model_top();
         if proceed {
-            let clearance = crate::plan::clearance_check(&self.doc.project)?.program_clearance;
+            let clearance = crate::plan::clearance_check(&self.doc.project, model_top)?.program_clearance;
             let copy = crate::plan::with_program_clearance(&self.doc.project, clearance)?;
-            return plan(&copy, &tools);
+            return plan(&copy, &tools, model_top);
         }
-        plan(&self.doc.project, &tools)
+        plan(&self.doc.project, &tools, model_top)
     }
 
     fn write(&mut self, path: &Path) -> Result<(), String> {
@@ -238,10 +244,13 @@ mod tests {
         std::env::temp_dir().join(format!("tpc-session-{}-{name}.tpc", std::process::id()))
     }
 
-    /// A copy of F1's container at a scratch path, so a test can save over it.
+    /// A copy of F1's container at a scratch path, so a test can save over it. The copy carries
+    /// the F1 depths to the picked-floor form (D-81), as the tests of planning need.
     fn scratch_copy(name: &str) -> PathBuf {
         let dst = scratch(name);
-        std::fs::copy(f1_path(), &dst).unwrap();
+        let mut lp = load_project(&f1_path()).unwrap();
+        crate::project::carry_legacy_depths(&mut lp.project);
+        save_project(&dst, &lp.project, &lp.step).unwrap();
         dst
     }
 
@@ -257,7 +266,8 @@ mod tests {
     }
 
     fn f1_doc() -> Document {
-        let loaded = load_project(&f1_path()).unwrap();
+        let mut loaded = load_project(&f1_path()).unwrap();
+        crate::project::carry_legacy_depths(&mut loaded.project);
         Document { project: loaded.project, step: loaded.step }
     }
 
@@ -405,10 +415,11 @@ mod tests {
     #[test]
     fn post_refuses_a_project_whose_stored_checks_are_stale_and_stores_the_fresh_ones() {
         // F1's stored checks say every operation is valid, but this model lowers the bottom to Z -6,
-        // so OP03 (zBottom -8) now fails. Only the stored result is stale.
+        // so the hole floor OP03 was picked on (Z -8) is no longer on the model. Only the stored
+        // result is stale.
         let mut s = Session::new_unsaved(Document { project: f1_doc().project, step: step_bytes("f4/f4-d-shallow-bottom.step") });
         let err = s.plan_for_post(false).unwrap_err();
-        assert!(err.contains("OP03") && err.contains("depth bottom"), "{err}");
+        assert!(err.contains("OP03") && err.contains("not a level"), "{err}");
         assert!(s.document().project.operations[2].model_check.is_some(), "the fresh result is stored");
         assert_eq!(s.undo_label().as_deref(), Some("Check model"));
         assert!(s.is_dirty());

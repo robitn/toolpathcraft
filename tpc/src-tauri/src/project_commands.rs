@@ -28,7 +28,8 @@ use tpc_core::userdir::{
     load_profile, load_tool_library, load_ui_state, load_user_defaults, save_ui_state, user_dir, CardPos, UiState,
     UserDefaults, DEFAULT_PROFILE_ID,
 };
-use tpc_geom::edges::{chain_of, loop_vertices, model_edges, ModelEdge};
+use tpc_geom::edges::{model_edges, ModelEdge};
+use tpc_geom::faces::{floor_loops, hole_target, model_faces, triangle_faces, FaceKind, ModelFace};
 use tpc_geom::{pack_mesh_for_ipc, tessellate_display};
 
 /// The open project. Held by Tauri, so each command sees the same session. It starts as an empty
@@ -623,11 +624,13 @@ pub fn post_in(slot: &mut Option<Session>, proceed: bool) -> Result<(String, Ses
 }
 
 /// The open project's model as a display mesh, packed for IPC (spec 8.3). Nothing is changed.
+/// Each triangle carries the number of its face, so the viewport can pick a face (D-81).
 pub fn model_mesh_in(slot: &Option<Session>) -> Result<Vec<u8>, String> {
     let s = slot.as_ref().ok_or_else(|| "no project is open".to_string())?;
     let solids = read_solids(&s.document().step)?;
     let mesh = tessellate_display(&solids).map_err(|e| e.to_string())?;
-    Ok(pack_mesh_for_ipc(&mesh))
+    let faces = model_faces(&solids);
+    Ok(pack_mesh_for_ipc(&mesh, &triangle_faces(&mesh, &faces)))
 }
 
 /// The model's bounding box, in model mm, rounded to 1 µm like the stock box (D-68). The operation
@@ -647,7 +650,7 @@ pub fn model_bounds_in(slot: &Option<Session>) -> Result<ModelBounds, String> {
 /// The toolpath of one operation as binary segments (see `tpc_core::preview::pack`).
 pub fn operation_toolpath_in(slot: &Option<Session>, op_id: &str) -> Result<Vec<u8>, String> {
     let s = slot.as_ref().ok_or_else(|| "no project is open".to_string())?;
-    let segs = operation_segments(&s.document().project, op_id)?;
+    let segs = operation_segments(&s.document().project, op_id, s.model_top())?;
     Ok(pack(&segs))
 }
 
@@ -818,7 +821,7 @@ pub fn add_operation_in(
         };
         let same = project.operations.iter().filter(|o| o.strategy.id == strategy_id).count();
         let name = format!("{} {}", strategy_label(strategy_id), same + 1);
-        let empty = Geometry { outline: None, islands: vec![], points: vec![], face_name: None, extra: Params::new() };
+        let empty = Geometry { outline: None, islands: vec![], points: vec![], bottom: None, face_name: None, extra: Params::new() };
         // The tool must be in the project for its values to resolve, so resolve against a copy.
         let mut probe = project.clone();
         probe.tools.extend(tool_copy.clone());
@@ -1045,13 +1048,24 @@ pub struct CircleView {
     pub radius: f64,
 }
 
-/// A loop picked on the model: the edges it uses, and its vertices as `[x, y, bulge]` in the
-/// model frame (spec 4.5).
+/// A floor face picked on the model (D-81): its outline and islands as `[x, y, bulge]` vertices in
+/// the model frame (spec 4.5), and the Z of the floor.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct LoopPick {
-    pub members: Vec<usize>,
-    pub vertices: Vec<[f64; 3]>,
+pub struct FloorPick {
+    pub outline: Vec<[f64; 3]>,
+    pub islands: Vec<Vec<[f64; 3]>>,
+    pub bottom: f64,
+}
+
+/// A hole face picked on the model (D-81): its centre, its radius, and its bottom Z.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HolePick {
+    pub x: f64,
+    pub y: f64,
+    pub radius: f64,
+    pub bottom: f64,
 }
 
 fn model_edges_of(slot: &Option<Session>) -> Result<Vec<ModelEdge>, String> {
@@ -1074,13 +1088,35 @@ pub fn model_edge_views_in(slot: &Option<Session>) -> Result<Vec<EdgeView>, Stri
         .collect())
 }
 
-/// The closed loop through a picked edge (spec 4.5). Fails with the reason when the edge does not
-/// close into a loop of lines and circular arcs.
-pub fn pick_loop_in(slot: &Option<Session>, edge_id: usize) -> Result<LoopPick, String> {
-    let edges = model_edges_of(slot)?;
-    let steps = chain_of(&edges, edge_id)?;
-    let vertices = loop_vertices(&edges, &steps)?;
-    Ok(LoopPick { members: steps.iter().map(|(i, _)| *i).collect(), vertices })
+/// The faces of the open model, numbered as the viewport's mesh numbers them.
+fn model_faces_of(slot: &Option<Session>) -> Result<Vec<ModelFace>, String> {
+    let s = slot.as_ref().ok_or_else(|| "no project is open".to_string())?;
+    let solids = read_solids(&s.document().step)?;
+    Ok(model_faces(&solids))
+}
+
+fn face_at(faces: &[ModelFace], face: usize) -> Result<&ModelFace, String> {
+    faces.get(face).ok_or_else(|| format!("there is no model face {face}"))
+}
+
+/// The floor face (a horizontal flat face) picked for a contour or pocket: its boundary is the
+/// outline, its inner boundaries are islands, and its Z is the floor (D-81). Fails with the reason
+/// when the face is not a floor, or its boundary is not lines and arcs.
+pub fn pick_floor_in(slot: &Option<Session>, face: usize) -> Result<FloorPick, String> {
+    let faces = model_faces_of(slot)?;
+    let f = face_at(&faces, face)?;
+    let FaceKind::Floor(bottom) = f.kind else {
+        return Err("that face is not a horizontal flat face; pick a floor".into());
+    };
+    let (outline, islands) = floor_loops(f)?;
+    Ok(FloorPick { outline, islands, bottom })
+}
+
+/// The hole face picked for a drill (D-81): its centre is the point, and its lowest Z is the bottom.
+pub fn pick_hole_in(slot: &Option<Session>, face: usize) -> Result<HolePick, String> {
+    let faces = model_faces_of(slot)?;
+    let t = hole_target(face_at(&faces, face)?)?;
+    Ok(HolePick { x: t.centre[0], y: t.centre[1], radius: t.radius, bottom: t.bottom })
 }
 
 #[tauri::command]
@@ -1090,9 +1126,15 @@ pub fn get_model_edges(state: State<SessionState>) -> Result<Vec<EdgeView>, Stri
 }
 
 #[tauri::command]
-pub fn pick_loop(edge_id: usize, state: State<SessionState>) -> Result<LoopPick, String> {
+pub fn pick_floor(face: usize, state: State<SessionState>) -> Result<FloorPick, String> {
     let guard = lock(&state)?;
-    pick_loop_in(&guard, edge_id)
+    pick_floor_in(&guard, face)
+}
+
+#[tauri::command]
+pub fn pick_hole(face: usize, state: State<SessionState>) -> Result<HolePick, String> {
+    let guard = lock(&state)?;
+    pick_hole_in(&guard, face)
 }
 
 /// The UI state the frontend keeps between sessions (spec 8.5): the card position and the
@@ -1145,7 +1187,7 @@ pub fn post_project(proceed: bool, state: State<SessionState>) -> Result<(String
 pub fn clearance_check(state: State<SessionState>) -> Result<tpc_core::plan::ClearanceCheck, String> {
     let guard = lock(&state)?;
     let s = guard.as_ref().ok_or_else(|| "no project is open".to_string())?;
-    tpc_core::plan::clearance_check(&s.document().project)
+    tpc_core::plan::clearance_check(&s.document().project, s.model_top())
 }
 
 /// Write a posted program to the path the user chose in the save dialog (spec 4.6). The text goes
@@ -1248,8 +1290,11 @@ mod tests {
     }
 
     fn scratch_copy(name: &str) -> PathBuf {
+        // The F1 file predates D-81; the copy carries its depths to picked floors.
         let dst = scratch(name);
-        std::fs::copy(testdata("f1.tpc"), &dst).unwrap();
+        let mut lp = load_project(&testdata("f1.tpc")).unwrap();
+        tpc_core::project::carry_legacy_depths(&mut lp.project);
+        tpc_core::project::save_project(&dst, &lp.project, &lp.step).unwrap();
         dst
     }
 
@@ -1264,8 +1309,9 @@ mod tests {
         let v = u32::from_le_bytes(bytes[0..4].try_into().unwrap()) as usize;
         let i = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
         assert!(v > 0 && i > 0 && i.is_multiple_of(3));
-        // Positions and normals are 3 f32 each per vertex; indices are u32.
-        assert_eq!(bytes.len(), 8 + 24 * v + 4 * i);
+        // Positions and normals are 3 f32 each per vertex; indices are u32; each triangle has one
+        // u32 face number (D-81).
+        assert_eq!(bytes.len(), 8 + 24 * v + 4 * i + 4 * (i / 3));
     }
 
     #[test]
@@ -1288,21 +1334,20 @@ mod tests {
         let Ok(path) = std::env::var("TPC_PROBE") else { return };
         let mut slot = None;
         open_in(&mut slot, std::path::Path::new(&path)).unwrap();
-        let edges = model_edge_views_in(&slot).unwrap();
-        println!("edges {}", edges.len());
-        let mut tried = 0;
-        for e in edges.iter().filter(|e| e.pickable) {
-            let Ok(pick) = pick_loop_in(&slot, e.id) else { continue };
-            if tried >= 12 { break; }
-            tried += 1;
+        let faces = model_faces_of(&slot).unwrap();
+        let floors: Vec<usize> = (0..faces.len()).filter(|&i| matches!(faces[i].kind, FaceKind::Floor(_))).collect();
+        println!("faces {} floors {}", faces.len(), floors.len());
+        for face in floors.into_iter().take(12) {
+            let Ok(pick) = pick_floor_in(&slot, face) else { continue };
             let (id, _) = add_operation_in(&mut slot, "contour", None, &UserDefaults::new(), &[]).unwrap();
             let req = EditRequest {
                 changes: vec![],
                 tool_id: None,
                 geometry: Some(Geometry {
-                    outline: Some(tpc_core::project::Loop { vertices: pick.vertices.clone(), extra: Default::default() }),
+                    outline: Some(tpc_core::project::Loop { vertices: pick.outline.clone(), extra: Default::default() }),
                     islands: vec![],
                     points: vec![],
+                    bottom: Some(pick.bottom),
                     face_name: None,
                     extra: Params::new(),
                 }),
@@ -1311,8 +1356,7 @@ mod tests {
             let r = edit_operation_in(&mut slot, &id, req, &UserDefaults::new(), &[]);
             let s = slot.as_ref().unwrap();
             let op = s.document().project.operations.iter().find(|o| o.id == id).unwrap();
-            let segs = operation_segments(&s.document().project, &id);
-            println!("edge {} verts {} edit {:?} check {:?} toolpath {:?}", e.id, pick.vertices.len(), r.as_ref().err(), op.model_check.as_ref().map(|c| c.failed_checks.clone()), segs.as_ref().map(|v| v.len()).map_err(|e| e.clone()));
+            println!("face {face} floor {} -> edit {:?} check {:?}", pick.bottom, r.is_ok(), op.model_check);
         }
     }
 
@@ -1533,45 +1577,54 @@ mod tests {
     }
 
     #[test]
-    fn a_picked_edge_closes_into_a_loop_on_the_model() {
+    fn a_picked_floor_face_gives_its_outline_islands_and_floor_z() {
         let path = scratch_copy("pick");
         let mut slot = None;
         open_in(&mut slot, &path).unwrap();
-        let edges = model_edge_views_in(&slot).unwrap();
-        assert!(edges.iter().any(|e| e.pickable), "the F1 model has pickable edges");
-        let start = edges.iter().find(|e| e.pickable).unwrap().id;
-        let pick = pick_loop_in(&slot, start).unwrap();
-        assert!(pick.members.contains(&start));
-        assert!(pick.vertices.len() >= 3, "a loop has at least three vertices");
-        assert!(pick_loop_in(&slot, 100_000).is_err(), "an unknown edge is refused");
+        let faces = model_faces_of(&slot).unwrap();
+        let floor = faces.iter().position(|f| matches!(f.kind, FaceKind::Floor(_))).expect("the F1 model has a floor");
+        let pick = pick_floor_in(&slot, floor).unwrap();
+        assert!(pick.outline.len() >= 3, "a loop has at least three vertices");
+        assert!(pick_floor_in(&slot, 100_000).is_err(), "an unknown face is refused");
+        // A hole is not a floor, and a hole picks its centre and bottom instead (D-81).
+        let hole = faces.iter().position(|f| matches!(f.kind, FaceKind::Hole(_))).expect("the F1 model has a hole");
+        assert!(pick_floor_in(&slot, hole).is_err(), "a hole is not a floor");
+        let h = pick_hole_in(&slot, hole).unwrap();
+        assert!(h.radius > 0.0 && h.bottom < h.radius + 100.0, "{h:?}");
+        assert!(pick_hole_in(&slot, floor).is_err(), "a floor is not a hole");
         std::fs::remove_file(&path).ok();
     }
 
     #[test]
     fn a_contour_picked_on_the_model_bottom_is_valid_and_has_a_toolpath() {
-        // The F1 block runs from Z -20 to 0 and its outer bottom edges are at Z -20. Each pickable
-        // edge at Z -20 must give a valid contour with a toolpath, not an operation that is silently
-        // dropped (spec 4.6 check 2, D-53, D-74).
+        // The F1 block's bottom face is at Z -20 (D-74, D-81). Each bottom floor must give a valid
+        // contour with a toolpath, not an operation that is silently dropped.
         let path = scratch_copy("bottom-contour");
         let mut slot = None;
         open_in(&mut slot, &path).unwrap();
-        let edges = model_edge_views_in(&slot).unwrap();
-        let bottom: Vec<usize> = edges
+        let faces = model_faces_of(&slot).unwrap();
+        let bottom: Vec<usize> = faces
             .iter()
-            .filter(|e| e.pickable && e.points.iter().all(|p| (p[2] + 20.0).abs() < 1e-6))
-            .map(|e| e.id)
+            .enumerate()
+            .filter(|(_, f)| matches!(f.kind, FaceKind::Floor(z) if (z + 20.0).abs() < 1e-6))
+            .map(|(i, _)| i)
             .collect();
-        assert!(!bottom.is_empty(), "the F1 model has pickable edges at its bottom");
-        for edge in bottom {
-            let pick = pick_loop_in(&slot, edge).unwrap();
+        assert!(!bottom.is_empty(), "the F1 model has a floor at its bottom");
+        for face in bottom {
+            let pick = pick_floor_in(&slot, face).unwrap();
             let (id, _) = add_operation_in(&mut slot, "contour", None, &UserDefaults::new(), &[]).unwrap();
             let req = EditRequest {
                 changes: vec![],
                 tool_id: None,
                 geometry: Some(Geometry {
-                    outline: Some(tpc_core::project::Loop { vertices: pick.vertices.clone(), extra: Default::default() }),
-                    islands: vec![],
+                    outline: Some(tpc_core::project::Loop { vertices: pick.outline.clone(), extra: Default::default() }),
+                    islands: pick
+                        .islands
+                        .iter()
+                        .map(|v| tpc_core::project::Loop { vertices: v.clone(), extra: Default::default() })
+                        .collect(),
                     points: vec![],
+                    bottom: Some(pick.bottom),
                     face_name: None,
                     extra: Params::new(),
                 }),
@@ -1581,9 +1634,9 @@ mod tests {
             let s = slot.as_ref().unwrap();
             let op = s.document().project.operations.iter().find(|o| o.id == id).unwrap();
             let failed = op.model_check.as_ref().map(|c| c.failed_checks.clone()).unwrap_or_default();
-            assert!(failed.is_empty(), "edge {edge} on the bottom fails: {failed:?}");
-            let segs = operation_segments(&s.document().project, &id).unwrap();
-            assert!(!segs.is_empty(), "edge {edge} on the bottom has no toolpath");
+            assert!(failed.is_empty(), "face {face} on the bottom fails: {failed:?}");
+            let segs = operation_segments(&s.document().project, &id, s.model_top()).unwrap();
+            assert!(!segs.is_empty(), "face {face} on the bottom has no toolpath");
         }
         std::fs::remove_file(&path).ok();
     }
@@ -1712,7 +1765,7 @@ mod tests {
         let mut slot = None;
         open_in(&mut slot, &path).unwrap();
         let geometry: tpc_core::project::Geometry =
-            serde_json::from_value(json!({ "points": [{ "x": -25.0, "y": 1.0 }] })).unwrap();
+            serde_json::from_value(json!({ "points": [{ "x": -25.0, "y": 1.0 }], "bottom": -8.0 })).unwrap();
         let edited = set_geometry_in(&mut slot, "OP03", geometry).unwrap();
         std::fs::remove_file(&path).ok();
         assert!(edited.dirty);
@@ -1742,8 +1795,9 @@ mod tests {
         std::fs::remove_file(&path).ok();
         // The same program as planning and emitting F1 directly. The motion is compared with the
         // golden file in tpc-post; the gate must not change the program.
-        let lp = load_project(&testdata("f1.tpc")).unwrap();
-        let events = tpc_core::plan::plan(&lp.project, &lp.tools).unwrap();
+        let mut lp = load_project(&testdata("f1.tpc")).unwrap();
+        tpc_core::project::carry_legacy_depths(&mut lp.project);
+        let events = tpc_core::plan::plan(&lp.project, &lp.tools, None).unwrap();
         let direct = tpc_post::emit(&events, &lp.profile, &tpc_post::Dialect::centroid_cnc12()).unwrap();
         assert_eq!(gcode, direct.join("\n") + "\n");
         assert!(!summary.dirty);
@@ -1753,17 +1807,17 @@ mod tests {
     fn post_refuses_a_stale_file_with_the_failed_checks_and_stores_the_fresh_ones() {
         // The F1 stored checks say every operation is valid, but the embedded model is F4 (d), which
         // lowers the bottom to Z -6. This is the stale file that post must catch (D-59).
-        let mut archive = read_archive(&testdata("f1.tpc")).unwrap();
-        archive.step = step("f4/f4-d-shallow-bottom.step");
+        let mut lp = load_project(&testdata("f1.tpc")).unwrap();
+        tpc_core::project::carry_legacy_depths(&mut lp.project);
         let path = scratch("post-stale");
-        write_archive(&path, &archive).unwrap();
+        tpc_core::project::save_project(&path, &lp.project, &step("f4/f4-d-shallow-bottom.step")).unwrap();
         let mut slot = None;
         open_in(&mut slot, &path).unwrap();
         std::fs::remove_file(&path).ok();
         assert!(state_in(&slot).unwrap().operations.iter().all(|o| o.valid), "the stored results start valid");
 
         let err = post_in(&mut slot, false).unwrap_err();
-        assert!(err.contains("OP03") && err.contains("depth bottom"), "{err}");
+        assert!(err.contains("OP03") && err.contains("not a level"), "{err}");
         let after = state_in(&slot).unwrap();
         assert_eq!(after.undo_label.as_deref(), Some("Check model"));
         assert!(after.operations.iter().any(|o| o.id == "OP03" && !o.valid));

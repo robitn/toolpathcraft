@@ -9,6 +9,45 @@
 
 ---
 
+## Entry 64 — 2026-12-18
+
+**Summary:** Operation geometry is picked by face (spec v4.71, D-81). A contour or pocket takes its outline, islands and floor from one picked floor face, and its top from a start point (stock top or model top) plus an offset. A drill takes its point and bottom from the picked hole face. The passes split the old stock to leave into radial and axial allowances. The backend and the viewport are built and their tests pass; the change is not yet checked in the running app and is not committed.
+
+**Decisions**
+* **Geometry by face (D-81, spec v4.71; amends D-63 and D-74).** Owner direction, 2026-12-18, after a survey of the operation card: the bottom comes from the picked model face, not the stock. The top is the stock top unless "Start from" is model top. Offsets are signed Z, positive up. Old operations are replaced, not converted; the owner will re-pick them.
+* **Architect's calls, pending owner confirmation (D-81).** Key names: `depthTopFrom`, `depthTopOffset`, `depthBottomOffset`, `zBottomOffset`, `axialStockToLeave`. Offsets and axial allowance default to zero. A face with no single outer boundary is refused with a reason. A floor face above the top is refused.
+
+**Work completed**
+1. **Core depths** (`tpc-core/src/strategy.rs`, `project.rs`). The top is the stock top or the model top, plus `depthTopOffset`. The bottom is the picked floor Z (`geometry.bottom`) plus `depthBottomOffset`, or the picked hole bottom plus `zBottomOffset` for a drill. With no pick, the bottom is empty and the planner refuses the operation ("needs its floor face picked" or "needs its hole face picked"), so an empty new operation can still be added.
+2. **Passes and planner** (`plan.rs`, `toolpath.rs`). Contour and pocket use `radialStockToLeave` for the sideways allowance and `axialStockToLeave` for the floor allowance.
+3. **Update model** (`update.rs`, `command.rs`). Check 5 (new): a picked floor Z must still be a level of the new model, within 0.01 mm. Check 4 now uses the derived depths.
+4. **Face data** (`tpc-geom/src/faces.rs`, new; `edges.rs`, `lib.rs`). Faces are classed as floor (horizontal plane), hole (vertical cylinder) or other. A floor face gives its outline, islands and Z. A hole gives its centre, radius and bottom. The packed mesh carries one face number per triangle.
+5. **Tauri** (`project_commands.rs`, `main.rs`). `pick_floor(face)` and `pick_hole(face)` replace `pick_loop`. `get_model_mesh` sends the face numbers.
+6. **Viewport** (`viewport/scene.ts`, `Viewport.vue`, `meshCodec.ts`). The face under the pointer is raycast, outlined on hover, and picked on click. The staged picks are drawn over the part. The edge pick is no longer used.
+7. **Operation card** (`OperationPanel.vue`, `picking.ts`, `session.ts`). Labels: Start from, Top offset, Bottom offset from floor, Bottom offset from hole, Radial stock to leave, Axial stock to leave. The Geometry tab shows the picked floor or hole Z. The old D-74 watch, which set Depth bottom from an edge, is removed.
+8. **Spec** (`Project Specification.md`). v4.71 revision notes, D-81, and the D-63 and D-74 amendments. The status line now says the code is built and not yet checked in the app. The live references to the old keys (JSON examples, strategy and common-group tables, the drill row, F4 (d)) now use the v4.71 keys. The model-update check list is now 4 depths, 5 picked floor level (D-81), 6 retract (D-3). The code comment on the retract check is renumbered to match.
+
+**Checks**
+* `cargo test`: tpc-geom 44 passed. tpc-core 211 passed, with f4 5 passed and f5 2 passed. tpc-post golden 2 passed, with 1 ignored. tpc-app 35 passed, with 1 ignored (the probe, as before).
+* `vue-tsc --noEmit` clean. `vite build` passes.
+* `pick.test.ts` (the screen-edge pick, now unused): 7 passed.
+* In the running app (dev build, not saved): F1-fusion.step imported into a new project. Pocket OP01: the ring at the stock top picked as the floor (Z 0, outline 8 vertices, 1 island). The pocket floor (Z -4, 4 vertices, the boss as island) was picked and kept. Axial stock to leave 0.5 gave the first pass at Z -2.117 and the floor pass at Z -3.500, as expected. The toolpath stayed inside the outline. Drill OP02: the boss wall picked as a hole (bottom Z -4). Bottom offset from hole -2 was stored and the card reopened with -2. The playback read Z -5.558 on the plunge, then a rapid retract. The exact bottom (-6 expected) was not read, because the playback scrub is too coarse to catch it.
+* A click off the part gives "No model face under the pointer. Click on a face." The picked floor was drawn over the part (blue fill, outline and island lines). The hover overlay was not confirmed on screen.
+* Not checked in the app: Update model on a moved floor (check 5), Post, and a hole picked on a true through hole.
+
+**Records created**
+* In the app, an untitled project with OP01 (pocket) and OP02 (drill) is open and not saved. Nothing was saved, and nothing was written to `testdata/`. `testdata/f1/f1.tpc` still has the old keys (depthTop, depthBottom, zBottom, stockToLeave). Its tests carry the old values in memory, so the file is not changed.
+
+**Open**
+* Owner to confirm the D-81 architect's calls above.
+* Owner to decide whether to migrate `testdata/f1/f1.tpc` to the new keys. That overwrites an existing file, so it needs confirmation.
+* Owner to decide whether to delete the unused `tpc/src/viewport/pick.ts` and `pick.test.ts`, and the edge-only backend (`get_model_edges`, `EdgeView`). Deletion needs confirmation.
+* Real-app check of the picks and offsets, in a new test project (not in `testdata/`).
+* Carried from Entry 63: the Update model warning for a fixed box that no longer holds the model; the Setup viewport ghost.
+* Nothing is committed. The uncommitted work is listed in `git status`.
+
+---
+
 ## Entry 63 — 2026-12-18
 
 **Summary:** The Setup card's stock has two modes, as in Fusion. A relative size box is the model's bounding box plus side, top and bottom offsets, with round up to nearest, and it follows the model when the model is updated. A fixed size box is a width, depth and height, and for each axis a model position (Center, Min or Max) with an offset; it keeps its size and follows its position when the model is updated. The Mode choice replaces the greyed "Stock offset (tbd)" row (D-80, spec v4.69 and v4.70).

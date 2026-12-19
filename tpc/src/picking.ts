@@ -1,25 +1,24 @@
-// Picking of geometry for the operation card (spec 8.4, D-63). A click on a model edge picks
-// the closed loop through it, for the outline or an island. A click on a circle picks a drill
-// point at its centre. The picks are staged here and sent with OK, as one undo step (D-39). The
-// viewport shows them and reports clicks. The loops are built by the backend (pick_loop), so
-// the bulges and the arc splits come from the model edges, not from the screen.
+// Picking of geometry for the operation card (spec 8.4, D-81). A click on a model face picks it.
+// A horizontal floor face picks the outline (its outer boundary), its islands (its inner
+// boundaries) and the floor Z. A vertical hole face picks a drill point at its centre and the
+// hole's bottom. The picks are staged here and sent with OK, as one undo step (D-39). The backend
+// builds the loops from the model (pick_floor, pick_hole), so the bulges come from the model.
 import { reactive } from "vue";
-import { modelEdges, pickLoop, type EdgeView, type Geometry } from "./session";
+import { pickFloor, pickHole, type FloorPick, type Geometry, type HolePick } from "./session";
 
 export type PickMode = "outline" | "island" | "point";
 
+// A picked loop: model-frame vertices as [x, y, bulge] (spec 4.5). Its floor is `picking.bottom`.
 export interface PickedLoop {
-  // The model edges the loop uses. Empty for a loop that was stored in the file, which is
-  // shown without highlight.
-  members: number[];
   vertices: [number, number, number][];
 }
 
+// A drill point: the hole's centre, and its radius (0 for a point stored in the file, which has
+// no hole to measure).
 export interface PickedPoint {
-  // The circle's edge, or -1 for a point stored in the file.
-  edge: number;
   x: number;
   y: number;
+  radius: number;
 }
 
 export const picking = reactive<{
@@ -27,10 +26,11 @@ export const picking = reactive<{
   enabled: boolean;
   kind: "loops" | "points";
   mode: PickMode;
-  edges: EdgeView[];
   outline: PickedLoop | null;
   islands: PickedLoop[];
   points: PickedPoint[];
+  // The Z of the picked floor, or of the picked holes' bottom. One per operation. Null until picked.
+  bottom: number | null;
   // True once a pick has changed the staged geometry.
   touched: boolean;
   error: string;
@@ -38,27 +38,30 @@ export const picking = reactive<{
   enabled: false,
   kind: "loops",
   mode: "outline",
-  edges: [],
   outline: null,
   islands: [],
   points: [],
+  bottom: null,
   touched: false,
   error: "",
 });
 
-// Starts a picking session on an operation's stored geometry. The stored loops have no edges
-// to highlight, so they show as stored.
+// Two Z values or two XY points within this distance are the same, in mm.
+const SAME_MM = 1e-3;
+
+// Starts a picking session on an operation's stored geometry.
 export function startPicking(stored: Geometry, kind: "loops" | "points") {
   picking.kind = kind;
   picking.mode = kind === "points" ? "point" : "outline";
-  picking.outline = stored.outline ? { members: [], vertices: stored.outline.vertices } : null;
-  picking.islands = stored.islands.map((l) => ({ members: [], vertices: l.vertices }));
-  picking.points = stored.points.map((p) => ({ edge: -1, x: p.x, y: p.y }));
+  picking.outline = stored.outline ? { vertices: stored.outline.vertices } : null;
+  picking.islands = stored.islands.map((l) => ({ vertices: l.vertices }));
+  picking.points = stored.points.map((p) => ({ x: p.x, y: p.y, radius: 0 }));
+  picking.bottom = stored.bottom ?? null;
   picking.touched = false;
   picking.error = "";
 }
 
-// Ends the session: the viewport stops showing edges, and the staged picks are dropped by the
+// Ends the session: the viewport stops highlighting, and the staged picks are dropped by the
 // card, which owns them until OK.
 export function stopPicking() {
   picking.enabled = false;
@@ -66,24 +69,15 @@ export function stopPicking() {
 }
 
 export function clearPicks() {
-  if (picking.kind === "points") picking.points = [];
-  else {
+  if (picking.kind === "points") {
+    picking.points = [];
+  } else {
     picking.outline = null;
     picking.islands = [];
   }
+  picking.bottom = null;
   picking.touched = true;
   picking.error = "";
-}
-
-// The edges are read once per project state. The card and the viewport both use them.
-export async function loadEdges(): Promise<void> {
-  try {
-    picking.edges = await modelEdges();
-    picking.error = "";
-  } catch (err) {
-    picking.edges = [];
-    picking.error = String(err);
-  }
 }
 
 // The geometry the staged picks would store, in the shape the backend takes (spec 4.5).
@@ -92,38 +86,29 @@ export function pickedGeometry(): Geometry {
     outline: picking.kind === "loops" && picking.outline ? { vertices: picking.outline.vertices } : null,
     islands: picking.kind === "loops" ? picking.islands.map((l) => ({ vertices: l.vertices })) : [],
     points: picking.kind === "points" ? picking.points.map((p) => ({ x: p.x, y: p.y })) : [],
+    bottom: picking.bottom,
   };
 }
 
-const SAME_POINT = 1e-3;
+function sameLoop(a: [number, number, number][], b: [number, number, number][]): boolean {
+  return a.length === b.length && a.length > 0 && Math.hypot(a[0][0] - b[0][0], a[0][1] - b[0][1]) < SAME_MM;
+}
 
-// A click on a model edge while picking is on. A click that missed every edge says so.
-export async function clickEdge(id: number | null): Promise<void> {
+// A click on a model face, or null when the pointer was not over one. The face number is the
+// viewport's (see the mesh's face numbers, D-81).
+export async function clickFace(face: number | null): Promise<void> {
   if (!picking.enabled) return;
-  if (id === null) {
-    picking.error = "No model edge under the pointer. Click closer to an edge.";
+  if (face === null) {
+    picking.error = "No model face under the pointer. Click on a face.";
     return;
   }
-  const edge = picking.edges.find((e) => e.id === id);
-  if (!edge) return;
-
   if (picking.kind === "points") {
-    if (!edge.pickable || !edge.circle) {
-      picking.error = "A drill point is picked on a horizontal circle.";
-      return;
-    }
-    const [x, y] = edge.circle.centre;
-    const at = picking.points.findIndex((p) => Math.hypot(p.x - x, p.y - y) < SAME_POINT);
-    if (at >= 0) picking.points.splice(at, 1);
-    else picking.points.push({ edge: id, x, y });
-    picking.touched = true;
-    picking.error = "";
+    await clickHole(face);
     return;
   }
-
-  let pick: Awaited<ReturnType<typeof pickLoop>>;
+  let floor: FloorPick;
   try {
-    pick = await pickLoop(id);
+    floor = await pickFloor(face);
   } catch (err) {
     picking.error = String(err);
     return;
@@ -131,26 +116,107 @@ export async function clickEdge(id: number | null): Promise<void> {
   picking.error = "";
   picking.touched = true;
   if (picking.mode === "outline") {
-    picking.outline = pick;
+    // The face's outer boundary is the outline, its inner boundaries are islands, and its Z is the floor.
+    picking.outline = { vertices: floor.outline };
+    picking.islands = floor.islands.map((v) => ({ vertices: v }));
+    picking.bottom = floor.bottom;
     return;
   }
-  // An island click on a loop already picked as an island removes it.
-  const at = picking.islands.findIndex((l) => l.members.some((m) => pick.members.includes(m)));
+  // Island mode: this face's outline becomes an island. Clicking an island again removes it. The
+  // floor is not changed, because the island is not cut to a depth.
+  const at = picking.islands.findIndex((l) => sameLoop(l.vertices, floor.outline));
   if (at >= 0) picking.islands.splice(at, 1);
-  else picking.islands.push(pick);
+  else picking.islands.push({ vertices: floor.outline });
 }
 
-// The circle at a drill point's centre, for a point stored in the file (it has no edge yet).
-function circleAt(x: number, y: number): number {
-  const hit = picking.edges.find((e) => e.circle && Math.hypot(e.circle.centre[0] - x, e.circle.centre[1] - y) < SAME_POINT);
-  return hit ? hit.id : -1;
+async function clickHole(face: number): Promise<void> {
+  let hole: HolePick;
+  try {
+    hole = await pickHole(face);
+  } catch (err) {
+    picking.error = String(err);
+    return;
+  }
+  if (picking.bottom !== null && Math.abs(hole.bottom - picking.bottom) > SAME_MM) {
+    picking.error =
+      `This hole's bottom is Z ${hole.bottom}, but the operation's bottom is Z ${picking.bottom}. ` +
+      "One operation cuts to one bottom, so pick holes that share a bottom.";
+    return;
+  }
+  picking.touched = true;
+  picking.error = "";
+  const at = picking.points.findIndex((p) => Math.hypot(p.x - hole.x, p.y - hole.y) < SAME_MM);
+  if (at >= 0) {
+    picking.points.splice(at, 1);
+    if (picking.points.length === 0) picking.bottom = null;
+  } else {
+    picking.points.push({ x: hole.x, y: hole.y, radius: hole.radius });
+    picking.bottom = hole.bottom;
+  }
 }
 
-// The edges to highlight: the outline, the islands and the drill points (for the viewport).
-export function highlighted(): { outline: number[]; islands: number[][]; points: number[] } {
+// The outline's loop as a polyline in model mm, at the floor Z. Each arc is sampled from its bulge
+// (tan of a quarter of its sweep), so a picked arc is drawn as the model's arc.
+export function loopPolyline(vertices: [number, number, number][], z: number): [number, number, number][] {
+  const out: [number, number, number][] = [];
+  const n = vertices.length;
+  for (let i = 0; i < n; i++) {
+    const [x0, y0, bulge] = vertices[i];
+    const [x1, y1] = vertices[(i + 1) % n];
+    out.push([x0, y0, z]);
+    if (bulge === 0) continue;
+    const chord = Math.hypot(x1 - x0, y1 - y0);
+    if (chord < SAME_MM) continue;
+    const sweep = 4 * Math.atan(bulge);
+    const radius = chord / (2 * Math.sin(Math.abs(sweep) / 2));
+    const ux = (x1 - x0) / chord;
+    const uy = (y1 - y0) / chord;
+    const nx = -uy;
+    const ny = ux;
+    const side = Math.sign(sweep) * radius * Math.cos(sweep / 2);
+    const cx = (x0 + x1) / 2 + nx * side;
+    const cy = (y0 + y1) / 2 + ny * side;
+    const a0 = Math.atan2(y0 - cy, x0 - cx);
+    const steps = Math.max(4, Math.ceil(Math.abs(sweep) / (Math.PI / 24)));
+    for (let k = 1; k < steps; k++) {
+      const a = a0 + (sweep * k) / steps;
+      out.push([cx + radius * Math.cos(a), cy + radius * Math.sin(a), z]);
+    }
+  }
+  if (n > 0) out.push([out[0][0], out[0][1], z]);
+  return out;
+}
+
+// A drill point's mark: its circle when the hole's radius is known, else a small cross.
+export function pointPolyline(p: PickedPoint, z: number): [number, number, number][] {
+  if (p.radius > 0) {
+    const steps = 48;
+    return Array.from({ length: steps + 1 }, (_, k) => {
+      const a = (2 * Math.PI * k) / steps;
+      return [p.x + p.radius * Math.cos(a), p.y + p.radius * Math.sin(a), z] as [number, number, number];
+    });
+  }
+  const s = 1;
+  return [
+    [p.x - s, p.y, z],
+    [p.x + s, p.y, z],
+    [p.x, p.y - s, z],
+    [p.x, p.y + s, z],
+  ];
+}
+
+// What the viewport draws for the staged picks: polylines in model mm.
+export interface Highlight {
+  outline: [number, number, number][] | null;
+  islands: [number, number, number][][];
+  points: [number, number, number][][];
+}
+
+export function highlighted(): Highlight {
+  const z = picking.bottom ?? 0;
   return {
-    outline: picking.outline?.members ?? [],
-    islands: picking.islands.map((l) => l.members),
-    points: picking.points.map((p) => (p.edge >= 0 ? p.edge : circleAt(p.x, p.y))).filter((e) => e >= 0),
+    outline: picking.outline ? loopPolyline(picking.outline.vertices, z) : null,
+    islands: picking.islands.map((l) => loopPolyline(l.vertices, z)),
+    points: picking.points.map((p) => pointPolyline(p, z)),
   };
 }

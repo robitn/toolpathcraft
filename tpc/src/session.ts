@@ -121,17 +121,29 @@ export interface PresetChoice {
   chipLoad: number;
 }
 
-// A picked loop: the model-frame vertices as [x, y, bulge] (spec 4.5), and the model edges it uses.
-export interface LoopPick {
-  members: number[];
-  vertices: [number, number, number][];
+// A floor face picked for a contour or pocket (D-81): the outline and islands as model-frame
+// vertices [x, y, bulge] (spec 4.5), and the floor's Z.
+export interface FloorPick {
+  outline: [number, number, number][];
+  islands: [number, number, number][][];
+  bottom: number;
+}
+
+// A hole face picked for a drill (D-81): its centre, radius, and bottom Z.
+export interface HolePick {
+  x: number;
+  y: number;
+  radius: number;
+  bottom: number;
 }
 
 // The picked geometry of an operation: loops for a milling strategy, points for a drill (spec 4.5).
+// `bottom` is the Z of the picked floor or hole bottom (D-81), null until picked.
 export interface Geometry {
   outline: { vertices: [number, number, number][] } | null;
   islands: { vertices: [number, number, number][] }[];
   points: { x: number; y: number }[];
+  bottom?: number | null;
 }
 
 // The fields of one operation, the cutter they are linked to, the tools it may use, and its
@@ -619,15 +631,17 @@ export async function discardNewOperation(id: string): Promise<void> {
 
 // The model's edges for the viewport and for picking (spec 8.4). Nothing is changed.
 export const modelEdges = () => invoke<EdgeView[]>("get_model_edges");
-// The model's bounding box, in model mm. Used to fill Depth top and Depth bottom on an outline pick.
+// The model's bounding box, in model mm.
 export const modelBounds = () => invoke<{ min: [number, number, number]; max: [number, number, number] }>("get_model_bounds");
 
 // The toolpath of one operation as the packed binary (decode with toolpathCodec.ts). It is
 // derived from the project; it rejects with the reason when the operation has no toolpath.
 export const operationToolpath = (opId: string) => invoke<ArrayBuffer>("get_operation_toolpath", { opId });
 
-// The closed loop through a picked edge. The reason is thrown when the edge does not close.
-export const pickLoop = (edgeId: number) => invoke<LoopPick>("pick_loop", { edgeId });
+// The floor face picked for a contour or pocket, and the hole face picked for a drill (D-81). The
+// reason is thrown when the face cannot be picked. The face number is the viewport's.
+export const pickFloor = (face: number) => invoke<FloorPick>("pick_floor", { face });
+export const pickHole = (face: number) => invoke<HolePick>("pick_hole", { face });
 
 // "Set as default" and "Restore factory default" for one field (spec 8.4, D-31). Neither is an
 // undoable project edit.

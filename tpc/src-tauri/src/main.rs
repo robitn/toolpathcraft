@@ -28,8 +28,10 @@ fn f1_project_path() -> PathBuf {
 
 /// Plan the F1 project. Returns events and the profile used to emit them.
 fn f1_events() -> Result<(Vec<Event>, MachineProfile), String> {
-    let lp = load_project(&f1_project_path())?;
-    let events = plan(&lp.project, &lp.tools)?;
+    let mut lp = load_project(&f1_project_path())?;
+    // The F1 file predates D-81; its depths become picked floors here, as in the tests.
+    tpc_core::project::carry_legacy_depths(&mut lp.project);
+    let events = plan(&lp.project, &lp.tools, None)?;
     Ok((events, lp.profile))
 }
 
@@ -46,7 +48,8 @@ fn get_f1_gcode() -> Result<String, String> {
 fn get_test_mesh() -> Result<tauri::ipc::Response, String> {
     let part = m0_test_part().map_err(|e| e.to_string())?;
     let mesh = tessellate_display(&part).map_err(|e| e.to_string())?;
-    Ok(tauri::ipc::Response::new(pack_mesh_for_ipc(&mesh)))
+    let faces = tpc_geom::faces::model_faces(&part);
+    Ok(tauri::ipc::Response::new(pack_mesh_for_ipc(&mesh, &tpc_geom::faces::triangle_faces(&mesh, &faces))))
 }
 
 /// Load the user folder at startup (D-22). Settings, profile, and tool library errors stop
@@ -246,7 +249,8 @@ fn main() {
             project_commands::delete_setup,
             project_commands::delete_operation,
             project_commands::get_model_edges,
-            project_commands::pick_loop,
+            project_commands::pick_floor,
+            project_commands::pick_hole,
             project_commands::set_user_default,
             project_commands::restore_user_default,
             project_commands::set_user_defaults,

@@ -220,6 +220,10 @@ pub struct Geometry {
     pub islands: Vec<Loop>,
     #[serde(default)]
     pub points: Vec<DrillPoint>,
+    /// The model Z of the picked floor face, or of the picked hole's bottom (D-81). Absent until a
+    /// face is picked. The depths are this value plus the operation's offsets.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bottom: Option<f64>,
     /// Reserved: SolidCraft persistent face name (not supported in M1).
     #[serde(default)]
     pub face_name: Option<String>,
@@ -319,6 +323,8 @@ fn ctx_of(setup: &Setup, tool: &Tool, profile: &MachineProfile) -> Ctx {
         flutes: tool.flutes,
         drill: matches!(tool.kind, ToolKind::Drill),
         machine: machine_of(profile),
+        model_top: None,
+        picked_bottom: None,
     }
 }
 
@@ -353,13 +359,50 @@ fn resolve_op(
     Ok(filled)
 }
 
-/// Typed settings for one operation. Validates; does not fill. The planner uses this.
-pub fn settings_for(op: &Operation, setup: &Setup, tool: &Tool, profile: &MachineProfile) -> Result<OpSettings, String> {
+/// Carries an operation saved before D-81 to the picked-floor form, in memory only: the stored
+/// `depthBottom` or `zBottom` becomes the picked floor, the stored `depthTop` becomes an offset
+/// from the stock top, and `stockToLeave` becomes `radialStockToLeave`. The F1 fixture predates
+/// D-81; the tests and the golden comparison call this on it. The app does not call it: an old
+/// operation with no picked floor is refused (the owner's "old operations will be replaced").
+pub fn carry_legacy_depths(project: &mut Project) {
+    let tops: std::collections::HashMap<String, f64> =
+        project.setups.iter().map(|s| (s.id.clone(), s.stock_box.max[2])).collect();
+    for op in &mut project.operations {
+        let stock_top = tops.get(&op.setup_id).copied().unwrap_or(0.0);
+        let params = &mut op.strategy.parameters;
+        let is_drill = op.strategy.id == "drill.cycle";
+        let bottom_key = if is_drill { "zBottom" } else { "depthBottom" };
+        if let Some(b) = params.remove(bottom_key).and_then(|v| v.as_f64()) {
+            if op.geometry.bottom.is_none() {
+                op.geometry.bottom = Some(b);
+            }
+            params.insert(if is_drill { "zBottomOffset" } else { "depthBottomOffset" }.into(), Value::from(0.0));
+        }
+        if let Some(t) = params.remove("depthTop").and_then(|v| v.as_f64()) {
+            params.insert("depthTopFrom".into(), Value::from("stockTop"));
+            params.insert("depthTopOffset".into(), Value::from(t - stock_top));
+        }
+        if let Some(r) = params.remove("stockToLeave") {
+            params.insert("radialStockToLeave".into(), r);
+            params.insert("axialStockToLeave".into(), Value::from(0.0));
+        }
+    }
+}
+
+/// Typed settings for one operation. Validates; does not fill. The planner uses this. `model_top`
+/// is the model's top Z, or `None` when no model is loaded (D-81).
+pub fn settings_for(
+    op: &Operation,
+    setup: &Setup,
+    tool: &Tool,
+    profile: &MachineProfile,
+    model_top: Option<f64>,
+) -> Result<OpSettings, String> {
     let s = check_strategy(&op.id, &op.strategy.id, op.strategy.schema_version, profile)?;
-    let ctx = ctx_of(setup, tool, profile);
+    let ctx = Ctx { model_top, picked_bottom: op.geometry.bottom, ..ctx_of(setup, tool, profile) };
     strategy::validate(s, ctx, &op.strategy.parameters).map_err(|e| format!("operation '{}': {e}", op.id))?;
     strategy::check_machine_limits(s, ctx, &op.strategy.parameters).map_err(|e| format!("operation '{}': {e}", op.id))?;
-    strategy::settings(s, &op.strategy.parameters).map_err(|e| format!("operation '{}': {e}", op.id))
+    strategy::settings(s, ctx, &op.strategy.parameters).map_err(|e| format!("operation '{}': {e}", op.id))
 }
 
 /// One declared field of an operation, resolved for its setup and tool (spec 8.4).
@@ -696,7 +739,9 @@ mod tests {
     }
 
     fn f1() -> LoadedProject {
-        load_project(&f1_path()).unwrap()
+        let mut lp = load_project(&f1_path()).unwrap();
+        carry_legacy_depths(&mut lp.project);
+        lp
     }
 
     /// The F1 project.json as a JSON value, to edit in a test.
@@ -727,9 +772,19 @@ mod tests {
         assert_eq!(lp.tools.tools.len(), 2);
         assert_eq!(lp.profile.g0_interpolation, crate::profile::G0Interpolation::PerAxis);
         assert_eq!(lp.project.machine.profile_id, "centroid-cnc12");
-        // The F1 file predates cutDirection (D-71), so each operation reports it as filled from
-        // the built-in default. Nothing else may be filled.
-        assert!(lp.warnings.iter().all(|w| w.contains("cutDirection (built-in)")), "{:?}", lp.warnings);
+        // The F1 file predates cutDirection (D-71) and the D-81 depth keys. Each operation reports
+        // those as filled from the built-in default, and its old depth keys as not declared. Nothing
+        // else may be reported.
+        let expected = |w: &str| {
+            w.contains("cutDirection (built-in) filled")
+                || ["depthTopFrom", "depthTopOffset", "depthBottomOffset", "zBottomOffset", "radialStockToLeave", "axialStockToLeave"]
+                    .iter()
+                    .any(|k| w.contains(&format!("{k} (built-in) filled")))
+                || ["depthTop", "depthBottom", "zBottom", "stockToLeave"]
+                    .iter()
+                    .any(|k| w.contains(&format!("parameter '{k}' is not declared; kept")))
+        };
+        assert!(lp.warnings.iter().all(|w| expected(w)), "{:?}", lp.warnings);
     }
 
     #[test]
@@ -864,9 +919,9 @@ mod tests {
     fn new_operation_resolves_every_value_from_the_layers() {
         let p = f1().project;
         let preset = crate::strategy::Params::from_iter([("stepover".to_string(), Value::from(1.5))]);
-        let geometry = Geometry { outline: None, islands: vec![], points: vec![], face_name: None, extra: Map::new() };
+        let geometry = Geometry { outline: None, islands: vec![], points: vec![], bottom: None, face_name: None, extra: Map::new() };
         let explicit = crate::strategy::Params::from_iter([
-            ("depthBottom".to_string(), Value::from(-4.0)),
+            ("depthBottomOffset".to_string(), Value::from(0.0)),
             ("stepdown".to_string(), Value::from(2.0)),
             ("feedXY".to_string(), Value::from(1200.0)),
             ("feedZ".to_string(), Value::from(400.0)),
@@ -879,8 +934,10 @@ mod tests {
             .unwrap();
         let params = &op.strategy.parameters;
         assert_eq!(params["stepover"], 1.5, "preset fills stepover");
-        assert_eq!(params["depthTop"], 0.0, "stock top fills depthTop");
-        assert_eq!(params["stockToLeave"], 0.0, "built-in fills stockToLeave");
+        assert_eq!(params["depthTopFrom"], "stockTop", "the stock top is the built-in start");
+        assert_eq!(params["depthTopOffset"], 0.0, "the built-in top offset is zero");
+        assert_eq!(params["radialStockToLeave"], 0.0, "built-in fills radialStockToLeave");
+        assert_eq!(params["axialStockToLeave"], 0.0, "built-in fills axialStockToLeave");
         assert_eq!(params["heights"]["retract"], 5.0, "stock top + 5 fills retract");
         assert_eq!(op.strategy.schema_version, 1);
     }
@@ -960,9 +1017,9 @@ mod tests {
             o.strategy.parameters.insert("spindleRpm".into(), Value::from(rpm));
             o
         };
-        let err = settings_for(&with_speed(9000.0), &setup, &tool, &profile).unwrap_err();
+        let err = settings_for(&with_speed(9000.0), &setup, &tool, &profile, None).unwrap_err();
         assert!(err.contains("above the machine's maximum 8000"), "{err}");
-        settings_for(&with_speed(8000.0), &setup, &tool, &profile).expect("equal to the maximum is allowed");
+        settings_for(&with_speed(8000.0), &setup, &tool, &profile, None).expect("equal to the maximum is allowed");
         // The card's maximum for the speed is the profile's (the limit text and the red value use it).
         let fields = p.operation_fields(&op).unwrap();
         let spindle = fields.iter().find(|f| f.decl.key == "spindleRpm").unwrap();
@@ -971,16 +1028,16 @@ mod tests {
         // or editing, not on load.
         p.machine.snapshot.max_spindle_rpm = Some(5000.0);
         let stored = with_speed(9000.0);
-        assert!(settings_for(&stored, &setup, &tool, &p.machine.snapshot).is_err());
+        assert!(settings_for(&stored, &setup, &tool, &p.machine.snapshot, None).is_err());
         assert_eq!(p.operation_fields(&stored).unwrap().iter().find(|f| f.decl.key == "spindleRpm").unwrap().value, Some(Value::from(9000.0)));
     }
 
     #[test]
     fn new_operation_rejects_a_bad_explicit_value() {
         let p = f1().project;
-        let geometry = Geometry { outline: None, islands: vec![], points: vec![], face_name: None, extra: Map::new() };
+        let geometry = Geometry { outline: None, islands: vec![], points: vec![], bottom: None, face_name: None, extra: Map::new() };
         let explicit = crate::strategy::Params::from_iter([
-            ("depthBottom".to_string(), Value::from(-4.0)),
+            ("depthBottomOffset".to_string(), Value::from(0.0)),
             ("stepdown".to_string(), Value::from(2.0)),
             ("feedXY".to_string(), Value::from("fast")),
             ("feedZ".to_string(), Value::from(400.0)),
@@ -999,7 +1056,7 @@ mod tests {
         let p = f1().project;
         let mut profile = p.machine.snapshot.clone();
         profile.allowed_strategies = vec!["contour".into()];
-        let err = settings_for(&p.operations[0], &p.setups[0], &library().tools[0], &profile).unwrap_err();
+        let err = settings_for(&p.operations[0], &p.setups[0], &library().tools[0], &profile, None).unwrap_err();
         assert!(err.contains("not allowed"), "{err}");
     }
 }

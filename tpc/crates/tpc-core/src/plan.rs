@@ -29,7 +29,8 @@ const MAX_POCKET_LEVELS: usize = 1000;
 const TOL: f64 = 1e-9;
 
 /// Plan a whole project. `tools` is validated (duplicates, numbers, units) inside.
-pub fn plan(project: &Project, tools: &ToolLibrary) -> Result<Vec<Event>, String> {
+/// Plan the program. `model_top` is the model's top Z, or `None` when no model is loaded (D-81).
+pub fn plan(project: &Project, tools: &ToolLibrary, model_top: Option<f64>) -> Result<Vec<Event>, String> {
     if project.schema_version != 1 {
         return Err(format!("project schemaVersion {} is not supported", project.schema_version));
     }
@@ -94,7 +95,7 @@ pub fn plan(project: &Project, tools: &ToolLibrary) -> Result<Vec<Event>, String
         let tool = tools
             .by_id(&op.tool_id)
             .ok_or_else(|| format!("operation '{}' references unknown toolId '{}'", op.id, op.tool_id))?;
-        let s = settings_for(op, setup, tool, profile)?;
+        let s = settings_for(op, setup, tool, profile, model_top)?;
         check_op_tool(op, &s, tool)?;
         planned.push((op, setup, tool, s));
     }
@@ -207,7 +208,7 @@ pub fn plan(project: &Project, tools: &ToolLibrary) -> Result<Vec<Event>, String
                 if p.pos[2] != op_clearance {
                     p.rapid(&setup.id, &op.id, [UNDEFINED, UNDEFINED, op_clearance])?;
                 }
-                let z_bottom = s.z_bottom.ok_or_else(|| format!("drill operation '{}' needs zBottom", op.id))?;
+                let z_bottom = s.z_bottom.ok_or_else(|| format!("drill operation '{}' needs its hole face picked", op.id))?;
                 let name = s.cycle.as_deref().ok_or_else(|| format!("drill operation '{}' has no cycle", op.id))?;
                 let kind = match name {
                     "G81" => CycleKind::G81,
@@ -275,8 +276,9 @@ fn loops_for_op(op: &Operation, s: &OpSettings, tool: &Tool) -> Result<(Vec<Plin
         .ok_or_else(|| format!("operation '{}' needs an outline", op.id))?;
     let outline = closed_pline(&to_verts(&outline.vertices))?;
     let tool_r = tool.diameter / 2.0;
-    let stock_to_leave = s.stock_to_leave.ok_or_else(|| format!("operation '{}' needs stockToLeave", op.id))?;
-    let offset_r = tool_r + stock_to_leave;
+    let radial = s.radial_stock_to_leave.ok_or_else(|| format!("operation '{}' needs radialStockToLeave", op.id))?;
+    let axial = s.axial_stock_to_leave.ok_or_else(|| format!("operation '{}' needs axialStockToLeave", op.id))?;
+    let offset_r = tool_r + radial;
 
     let uncut: Vec<(Pline, Material)> = match s.kind {
         Kind::Pocket => {
@@ -302,9 +304,10 @@ fn loops_for_op(op: &Operation, s: &OpSettings, tool: &Tool) -> Result<(Vec<Plin
         .collect::<Result<_, _>>()?;
 
     let depth_top = s.depth_top.ok_or_else(|| format!("operation '{}' needs depthTop", op.id))?;
-    let depth_bottom = s.depth_bottom.ok_or_else(|| format!("operation '{}' needs depthBottom", op.id))?;
+    let depth_bottom = s.depth_bottom.ok_or_else(|| format!("operation '{}' needs its floor face picked", op.id))?;
     let stepdown = s.stepdown.ok_or_else(|| format!("operation '{}' needs stepdown", op.id))?;
-    let depths = depth_levels(depth_top, depth_bottom, stepdown)?;
+    // The axial allowance is left above the floor, so the last level stops that far above it.
+    let depths = depth_levels(depth_top, depth_bottom + axial, stepdown)?;
     Ok((loops, depths))
 }
 
@@ -486,7 +489,7 @@ pub struct ClearanceCheck {
     pub warnings: Vec<ClearanceWarning>,
 }
 
-pub fn clearance_check(project: &Project) -> Result<ClearanceCheck, String> {
+pub fn clearance_check(project: &Project, model_top: Option<f64>) -> Result<ClearanceCheck, String> {
     let profile = &project.machine.snapshot;
     let mut rows = Vec::with_capacity(project.operations.len());
     for op in &project.operations {
@@ -500,7 +503,7 @@ pub fn clearance_check(project: &Project) -> Result<ClearanceCheck, String> {
             .iter()
             .find(|t| t.id == op.tool_id)
             .ok_or_else(|| format!("operation '{}' references unknown toolId '{}'", op.id, op.tool_id))?;
-        let settings = crate::project::settings_for(op, setup, tool, profile)?;
+        let settings = crate::project::settings_for(op, setup, tool, profile, model_top)?;
         rows.push((op, crate::strategy::standard_clearance(setup.stock_box.max[2], &crate::project::machine_of(profile)), settings.clearance));
     }
     if rows.is_empty() {
@@ -544,7 +547,8 @@ mod tests {
 
     fn f1() -> (Project, ToolLibrary) {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/f1");
-        let lp = crate::project::load_project(&dir.join("f1.tpc")).unwrap();
+        let mut lp = crate::project::load_project(&dir.join("f1.tpc")).unwrap();
+        crate::project::carry_legacy_depths(&mut lp.project);
         (lp.project, lp.tools)
     }
 
@@ -564,7 +568,7 @@ mod tests {
             failed_checks: vec!["drill point 0 (-26, 0) is 5.000 mm from the nearest circle centre".into()],
             extra: Default::default(),
         });
-        let err = plan(&p, &t).unwrap_err();
+        let err = plan(&p, &t, None).unwrap_err();
         assert!(err.contains("OP03"), "{err}");
         assert!(err.contains("invalid"), "{err}");
     }
@@ -574,13 +578,13 @@ mod tests {
         let (mut p, t) = f1();
         p.operations[0].model_check =
             Some(crate::project::ModelCheck { valid: false, failed_checks: Vec::new(), extra: Default::default() });
-        assert!(plan(&p, &t).unwrap_err().contains("OP01"));
+        assert!(plan(&p, &t, None).unwrap_err().contains("OP01"));
     }
 
     #[test]
     fn f1_plans_two_tool_changes() {
         let (p, t) = f1();
-        let ev = plan(&p, &t).unwrap();
+        let ev = plan(&p, &t, None).unwrap();
         let changes = ev.iter().filter(|e| matches!(e, Event::ToolChange { .. })).count();
         assert_eq!(changes, 2);
         assert_eq!(ev.last(), Some(&Event::ProgramEnd));
@@ -589,7 +593,7 @@ mod tests {
     #[test]
     fn clearance_check_is_quiet_when_every_operation_is_at_the_program_clearance() {
         let (p, _) = f1();
-        let c = clearance_check(&p).unwrap();
+        let c = clearance_check(&p, None).unwrap();
         assert_eq!(c.program_clearance, 25.0, "F1's stock top is 0, so the standard is 25 above it");
         assert!(c.warnings.is_empty(), "{:?}", c.warnings);
     }
@@ -598,14 +602,14 @@ mod tests {
     fn an_operation_off_the_program_clearance_is_named_and_proceeding_plans_at_the_program_clearance() {
         let (mut p, t) = f1();
         set_param(&mut p.operations[1], "heights.clearance", Value::from(40.0));
-        let c = clearance_check(&p).unwrap();
+        let c = clearance_check(&p, None).unwrap();
         assert_eq!(c.program_clearance, 25.0);
         assert_eq!(c.warnings.len(), 1, "{:?}", c.warnings);
         assert_eq!(c.warnings[0].op_id, p.operations[1].id);
         assert_eq!(c.warnings[0].clearance, 40.0);
-        assert!(plan(&p, &t).unwrap_err().contains("must share one clearance"));
+        assert!(plan(&p, &t, None).unwrap_err().contains("must share one clearance"));
         let copy = with_program_clearance(&p, c.program_clearance).unwrap();
-        assert!(plan(&copy, &t).is_ok(), "the copy plans");
+        assert!(plan(&copy, &t, None).is_ok(), "the copy plans");
         assert_eq!(p.operations[1].strategy.parameters["heights"]["clearance"], 40.0, "the project is unchanged");
     }
 
@@ -613,7 +617,7 @@ mod tests {
     fn duplicate_tool_number_is_rejected() {
         let (p, mut t) = f1();
         t.tools[1].number = 1;
-        let err = plan(&p, &t).unwrap_err();
+        let err = plan(&p, &t, None).unwrap_err();
         assert!(err.contains("T number 1 is used by"), "{err}");
     }
 
@@ -621,14 +625,14 @@ mod tests {
     fn unknown_tool_is_rejected() {
         let (mut p, t) = f1();
         p.operations[0].tool_id = "nope".into();
-        assert!(plan(&p, &t).unwrap_err().contains("unknown toolId"));
+        assert!(plan(&p, &t, None).unwrap_err().contains("unknown toolId"));
     }
 
     #[test]
     fn retract_below_stock_top_is_rejected() {
         let (mut p, t) = f1();
         set_param(&mut p.operations[0], "heights.retract", Value::from(-1.0));
-        assert!(plan(&p, &t).unwrap_err().contains("heights.retract"));
+        assert!(plan(&p, &t, None).unwrap_err().contains("heights.retract"));
     }
 
     /// F1 plus a second setup, moved to `origin` and selecting G55, with a copy of OP01 on it.
@@ -650,7 +654,7 @@ mod tests {
     #[test]
     fn the_program_selects_the_first_setup_before_its_first_move() {
         let (p, t) = f1();
-        let events = plan(&p, &t).expect("F1 plans");
+        let events = plan(&p, &t, None).expect("F1 plans");
         assert_eq!(events[0], Event::ProgramStart { clearance_z: 25.0, work_offset: 1, origin: [0.0; 3] });
         assert!(!events.iter().any(|e| matches!(e, Event::WorkOffset { .. })), "one setup, one selection");
     }
@@ -658,7 +662,7 @@ mod tests {
     #[test]
     fn a_second_setup_retracts_selects_its_work_offset_and_its_points_are_in_its_frame() {
         let (p, t) = two_setups([100.0, 50.0, 0.0]);
-        let events = plan(&p, &t).expect("plans");
+        let events = plan(&p, &t, None).expect("plans");
         let offsets: Vec<u32> = events
             .iter()
             .filter_map(|e| match e {
@@ -691,7 +695,7 @@ mod tests {
     fn two_setups_on_one_work_offset_are_refused() {
         let (mut p, t) = two_setups([100.0, 50.0, 0.0]);
         p.setups[1].wcs_slot = "G54".into();
-        let err = plan(&p, &t).unwrap_err();
+        let err = plan(&p, &t, None).unwrap_err();
         assert!(err.contains("both use G54"), "{err}");
     }
 
@@ -699,7 +703,7 @@ mod tests {
     fn a_work_offset_outside_g54_to_g59_is_refused() {
         let (mut p, t) = two_setups([100.0, 50.0, 0.0]);
         p.setups[1].wcs_slot = "G60".into();
-        let err = plan(&p, &t).unwrap_err();
+        let err = plan(&p, &t, None).unwrap_err();
         assert!(err.contains("G60"), "{err}");
     }
 
@@ -708,7 +712,7 @@ mod tests {
         let (mut p, t) = two_setups([0.0; 3]);
         p.setups[1].wcs.x = [0.0, 1.0, 0.0];
         p.setups[1].wcs.y = [-1.0, 0.0, 0.0];
-        let err = plan(&p, &t).unwrap_err();
+        let err = plan(&p, &t, None).unwrap_err();
         assert!(err.contains("turns its X or Y axis"), "{err}");
     }
 
@@ -716,35 +720,35 @@ mod tests {
     fn rotated_setup_is_rejected() {
         let (mut p, t) = f1();
         p.setups[0].wcs = Wcs { origin: [0.0; 3], x: [1.0, 0.0, 0.0], y: [0.0, 0.0, 1.0], z: [0.0, -1.0, 0.0], extra: Map::new() };
-        assert!(plan(&p, &t).unwrap_err().contains("rotated"));
+        assert!(plan(&p, &t, None).unwrap_err().contains("rotated"));
     }
 
     #[test]
     fn reflected_wcs_is_rejected() {
         let (mut p, t) = f1();
         p.setups[0].wcs.y = [0.0, -1.0, 0.0];
-        assert!(plan(&p, &t).unwrap_err().contains("not a rotation"));
+        assert!(plan(&p, &t, None).unwrap_err().contains("not a rotation"));
     }
 
     #[test]
     fn unsupported_cycle_is_rejected() {
         let (mut p, t) = f1();
         set_param(&mut p.operations[2], "cycle", Value::from("G84"));
-        assert!(plan(&p, &t).unwrap_err().contains("G84"));
+        assert!(plan(&p, &t, None).unwrap_err().contains("G84"));
     }
 
     #[test]
     fn over_180_degree_bulge_is_rejected() {
         let (mut p, t) = f1();
         p.operations[0].geometry.outline = Some(Loop { vertices: vec![[15.0, -10.0, 2.0], [15.0, 10.0, 0.0]], extra: Map::new() });
-        assert!(plan(&p, &t).unwrap_err().contains("bulge"));
+        assert!(plan(&p, &t, None).unwrap_err().contains("bulge"));
     }
 
     #[test]
     fn tool_kind_must_fit_operation() {
         let (p, mut t) = f1();
         t.tools[0].kind = ToolKind::Drill;
-        assert!(plan(&p, &t).unwrap_err().contains("cannot use tool"));
+        assert!(plan(&p, &t, None).unwrap_err().contains("cannot use tool"));
     }
 
     #[test]
@@ -778,7 +782,7 @@ mod tests {
     fn no_coolant_off_before_tool_change() {
         // M6 stops spindle and coolant, so no M9 is emitted before it (D-17).
         let (p, t) = f1();
-        let ev = plan(&p, &t).unwrap();
+        let ev = plan(&p, &t, None).unwrap();
         let coolant_offs = ev.iter().filter(|e| matches!(e, Event::CoolantOff)).count();
         assert_eq!(coolant_offs, 1, "only the program-end M9");
         for (i, e) in ev.iter().enumerate() {
@@ -794,7 +798,7 @@ mod tests {
         // moves XY starts straight from a cut. A Z-only lift at the same XY is fine.
         let (mut p, t) = f1();
         p.machine.snapshot.g0_interpolation = crate::profile::G0Interpolation::Linear;
-        let ev = plan(&p, &t).unwrap();
+        let ev = plan(&p, &t, None).unwrap();
         let mut prev: Option<&ClPoint> = None;
         for e in &ev {
             if let Event::Point(pt) = e {

@@ -105,7 +105,7 @@ impl Server {
                 Ok(to_json(&import_in(&mut self.slot, &step, &name, DEFAULT_PROFILE_ID, &profile)?))
             }
             "save_project_as" => {
-                let path = str_arg(args, "path")?;
+                let path = output_path(args, "path", &["tpc"])?;
                 Ok(to_json(&save_as_in(&mut self.slot, Path::new(&path))?))
             }
             "add_setup" => {
@@ -136,7 +136,7 @@ impl Server {
                 Ok(to_json(&preview_update_in(&self.slot, &step)?))
             }
             "post" => {
-                let program = str_arg(args, "programPath")?;
+                let program = output_path(args, "programPath", &["nc", "gcode", "tap"])?;
                 let proceed = args.get("proceed").and_then(Value::as_bool).unwrap_or(false);
                 let (text, summary) = post_in(&mut self.slot, proceed)?;
                 write_program(program.clone(), text.clone())?;
@@ -173,6 +173,33 @@ fn to_json<T: serde::Serialize>(value: &T) -> Value {
 
 fn str_arg(args: &Value, key: &str) -> Result<String, String> {
     args.get(key).and_then(Value::as_str).map(str::to_string).ok_or_else(|| format!("{key} is required (a string)"))
+}
+
+/// A path a tool may write (spec 9.1, D-86). It must be absolute, with no `..` and no symlink as its
+/// target, and end in one of `extensions`. An existing file is refused unless the call sets
+/// `overwrite` to true. A check on the path only: the client is the owner's own tool, and the
+/// reads (`open_project`, `import_step`) are not limited.
+fn output_path(args: &Value, key: &str, extensions: &[&str]) -> Result<String, String> {
+    let path = str_arg(args, key)?;
+    let p = Path::new(&path);
+    if !p.is_absolute() {
+        return Err(format!("{key} must be an absolute path"));
+    }
+    if p.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+        return Err(format!("{key} must not contain .."));
+    }
+    let ext = p.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).unwrap_or_default();
+    if !extensions.contains(&ext.as_str()) {
+        return Err(format!("{key} must end in .{}", extensions.join(" or .")));
+    }
+    if p.is_symlink() {
+        return Err(format!("{path} is a symbolic link: refused"));
+    }
+    let overwrite = args.get("overwrite").and_then(Value::as_bool).unwrap_or(false);
+    if p.exists() && !overwrite {
+        return Err(format!("{path} exists: set overwrite to true to replace it"));
+    }
+    Ok(path)
 }
 
 fn opt_str_arg(args: &Value, key: &str) -> Result<Option<String>, String> {
@@ -242,8 +269,8 @@ fn tool_list() -> Value {
             json!({ "path": { "type": "string" } })),
         tool("import_step", "Import a STEP file as a new project (or into an empty project, keeping its setups). Uses the default machine.",
             json!({ "path": { "type": "string" } })),
-        tool("save_project_as", "Save the open project to a .tpc path. The UI can open that file.",
-            json!({ "path": { "type": "string" } })),
+        tool("save_project_as", "Save the open project to an absolute .tpc path, which the UI can open. An existing file is refused unless overwrite is true.",
+            json!({ "path": { "type": "string" }, "overwrite": { "type": "boolean" } })),
         tool("add_setup", "Add a setup. It is named Setup n, takes the first free WCS slot, and starts at the stock top centre.", json!({})),
         tool("add_operation", "Add an operation of a strategy, such as pocket.contour_parallel, contour or drill.cycle, to a setup (the first setup by default). Its geometry is set with set_geometry.",
             json!({ "strategy": { "type": "string" }, "setupId": { "type": "string" } })),
@@ -254,8 +281,8 @@ fn tool_list() -> Value {
             json!({ "operationId": op, "key": { "type": "string" }, "value": {} })),
         tool("preview_model_update", "Preview a STEP file as the new model: the frame shift and each operation's checks. Nothing is changed.",
             json!({ "path": { "type": "string" } })),
-        tool("post", "Post the open project to a G-code file. The checks run first, and a refusal writes nothing unless proceed is true.",
-            json!({ "programPath": { "type": "string" }, "proceed": { "type": "boolean" } })),
+        tool("post", "Post the open project to an absolute .nc, .gcode or .tap file. The checks run first, and a refusal writes nothing unless proceed is true. An existing file is refused unless overwrite is true.",
+            json!({ "programPath": { "type": "string" }, "proceed": { "type": "boolean" }, "overwrite": { "type": "boolean" } })),
     ])
 }
 
@@ -354,6 +381,31 @@ mod tests {
         let reply = server.handle(&msg).expect("a reply");
         assert_eq!(reply["result"]["isError"], json!(true), "an operation with no geometry is refused");
         assert!(!Path::new(&program).exists(), "nothing is written");
+    }
+
+    #[test]
+    fn an_output_path_is_absolute_has_a_known_extension_and_is_not_overwritten_by_default() {
+        let mut server = Server::new();
+        call(&mut server, 1, "import_step", json!({ "path": f1_step() }));
+        call(&mut server, 2, "add_operation", json!({ "strategy": "pocket.contour_parallel" }));
+        let op = json!({ "operationId": "OP01", "outline": [[15, -10, 0], [15, 10, 0], [-15, 10, 0], [-15, -10, 0]],
+            "bottom": -4 });
+        call(&mut server, 3, "set_geometry", op);
+        let refused = |server: &mut Server, id: u64, name: &str, args: Value| {
+            let msg = json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": { "name": name, "arguments": args } });
+            let reply = server.handle(&msg).expect("a reply");
+            assert_eq!(reply["result"]["isError"], json!(true), "{name} {args} should be refused");
+            reply["result"]["content"][0]["text"].as_str().unwrap().to_string()
+        };
+        let program = scratch("guard.nc");
+        assert!(refused(&mut server, 4, "post", json!({ "programPath": "relative.nc" })).contains("absolute"));
+        assert!(refused(&mut server, 5, "post", json!({ "programPath": scratch("../escape.nc") })).contains(".."));
+        assert!(refused(&mut server, 6, "post", json!({ "programPath": scratch("guard.txt") })).contains(".nc"));
+        assert!(refused(&mut server, 7, "save_project_as", json!({ "path": scratch("guard.nc") })).contains(".tpc"));
+        call(&mut server, 8, "post", json!({ "programPath": program }));
+        assert!(refused(&mut server, 9, "post", json!({ "programPath": program })).contains("overwrite"));
+        call(&mut server, 10, "post", json!({ "programPath": program, "overwrite": true }));
+        let _ = std::fs::remove_file(&program);
     }
 
     #[test]

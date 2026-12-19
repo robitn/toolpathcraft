@@ -37,6 +37,8 @@
 
 **Open**
 * **Decided (owner, 2026-12-19, D-86, spec v4.82):** the stdio transport stays. No server inside the running window.
+* **Output paths guarded (automated security review, 2026-12-19).** The review flagged that `post` and `save_project_as` could write any path and overwrite files. Now a write path must be absolute, have no `..`, not be a symlink, and end in `.nc`, `.gcode` or `.tap` (post) or `.tpc` (save). An existing file is refused unless the call sets `overwrite: true`. Reads (`open_project`, `import_step`, `preview_model_update`) are not limited; whether the reads and the write folder need a configured root is an open decision for the owner.
+* **Demo, seen in the app (2026-12-19).** A stdio session built a pocket on `f1-fusion.step`, saved `TPC_SandBucket/MCP-pocket.tpc` and posted `MCP-pocket.nc`. The app opened the saved file, showed OP01 Pocket 1 on the model, and posted it through the UI to `TPC_SandBucket/MCP-pocket-ui.nc`. The two programs are byte-identical (`diff` empty). The program uses the default tool T6 (6.35 mm square endmill) and the default feeds F100/F300, because the MCP tool set has no tool choice yet and the client did not set feeds. Records created: `TPC_SandBucket/MCP-pocket.tpc`, `MCP-pocket.nc`, `MCP-pocket-ui.nc`.
 * Auto setup and Optimise (9.4) are not built.
 * Operations beyond the pocket, contour and drill are not in the MCP tool set (no delete, move or undo tools yet).
 * Commit of the M1.5 work: not done. The owner has not asked for one.

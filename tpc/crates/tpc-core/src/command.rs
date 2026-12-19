@@ -420,8 +420,8 @@ fn resolve_setup_stock(doc: &Document, setup: &mut Setup) -> Result<(), String> 
     crate::stock::resolve(&mut setup.stock_box, model).map_err(|e| format!("setup '{}': {e}", setup.id))
 }
 
-/// Check a setup before it is added or replaced (spec 5.3, D-66): a name, a free id, a WCS slot
-/// G54 to G59 that no other setup uses, a finite origin, and a stock box with extent on every axis.
+/// Check a setup before it is added or replaced (spec 5.3, D-66, D-84): a name, a free id, a WCS slot
+/// G54 to G59 (setups may share one, D-84), a finite origin, and a stock box with extent on every axis.
 /// `replacing` is the index of the setup being replaced, which is not a clash with itself.
 fn check_setup(p: &Project, s: &Setup, replacing: Option<usize>) -> Result<(), String> {
     if s.id.trim().is_empty() {
@@ -435,9 +435,6 @@ fn check_setup(p: &Project, s: &Setup, replacing: Option<usize>) -> Result<(), S
         return Err(format!("setup id '{}' is already in use by '{}'", s.id, o.name));
     }
     wcs_number(&s.wcs_slot).map_err(|e| format!("setup '{}': {e}", s.id))?;
-    if let Some(o) = others().find(|o| o.wcs_slot == s.wcs_slot) {
-        return Err(format!("setup '{}': {} is already used by setup '{}'", s.id, s.wcs_slot, o.id));
-    }
     if s.wcs.origin.iter().any(|v| !v.is_finite()) {
         return Err(format!("setup '{}': the origin must be a finite number", s.id));
     }
@@ -1436,14 +1433,18 @@ mod tests {
         assert_eq!(d.project.setups.len(), 2);
         assert_eq!(st.undo_label(), Some("Add setup".to_string()));
 
-        // A second setup cannot take G54, which S1 uses, and a slot outside G54 to G59 is refused.
-        let mut clash = s2.clone();
-        clash.wcs_slot = "G54".into();
-        assert!(st.execute(&mut d, Box::new(EditSetup::new(clash))).unwrap_err().contains("G54"));
+        // A slot outside G54 to G59 is refused, and a refused edit changes nothing.
         let mut far = s2.clone();
         far.wcs_slot = "G60".into();
         assert!(st.execute(&mut d, Box::new(EditSetup::new(far))).is_err());
         assert_eq!(d.project.setups[1].wcs_slot, "G55", "a refused edit changes nothing");
+        // Setups may share a slot with S1 (D-84); the edit is one undo step.
+        let mut shared = s2.clone();
+        shared.wcs_slot = "G54".into();
+        st.execute(&mut d, Box::new(EditSetup::new(shared))).unwrap();
+        assert_eq!(d.project.setups[1].wcs_slot, "G54");
+        assert_eq!(st.undo(&mut d).as_deref(), Some("Edit setup"));
+        assert_eq!(d.project.setups[1].wcs_slot, "G55");
 
         let mut moved = s2.clone();
         moved.wcs.origin = [25.0, 10.0, 0.0];

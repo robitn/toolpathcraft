@@ -104,8 +104,8 @@ async function removeSetup(setupId: string) {
             :title="setup.id === activeId ? 'Active setup: new operations go here' : 'Click to make this the active setup'"
             tabindex="0"
             @click="browser.setActiveSetup(setup.id)"
-            @focus="browser.setStockShown(setup.id, true)"
-            @blur="browser.setStockShown(setup.id, false)"
+            @focus="browser.setStockShown(setup.id, true); browser.setFocusedSetup(setup.id)"
+            @blur="browser.setStockShown(setup.id, false); browser.setFocusedSetup(null)"
             @mouseleave="menuFor = null"
           >
             <button

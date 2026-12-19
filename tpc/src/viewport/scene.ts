@@ -55,6 +55,8 @@ export interface ViewportScene {
   // The stock boxes, one per setup, in model mm (spec 8.9). An empty box is not drawn. A box with
   // visible false is kept but hidden.
   setStock(boxes: StockBox[]): void;
+  // The X Y Z triad drawn at a setup's origin, in model mm (spec 8.9). Null hides it.
+  setOriginTriad(origin: Vec3 | null): void;
   dispose(): void;
 }
 
@@ -139,6 +141,11 @@ export function createScene(container: HTMLElement): ViewportScene {
   // depth, so the part and the toolpaths show through them.
   const stockLayer = new THREE.Group();
   scene.add(stockLayer);
+
+  // The origin triad of the focused setup (spec 8.9). It is drawn over the part, so it stays visible
+  // when the origin is on the top face.
+  const originLayer = new THREE.Group();
+  scene.add(originLayer);
 
   let partMesh: THREE.Mesh | null = null;
 
@@ -285,6 +292,17 @@ export function createScene(container: HTMLElement): ViewportScene {
       }
     }
     pathLayer.visible = displayOn.toolpath;
+  }
+
+  function rebuildOrigin(origin: Vec3 | null) {
+    clearGroup(originLayer);
+    if (!origin) return;
+    const triad = new THREE.AxesHelper(Math.max(10, radius * 0.2));
+    triad.position.set(origin[0], origin[1], origin[2]);
+    const mat = triad.material as THREE.LineBasicMaterial;
+    mat.depthTest = false;
+    triad.renderOrder = 999;
+    originLayer.add(triad);
   }
 
   function rebuildStock(boxes: StockBox[]) {
@@ -602,6 +620,9 @@ export function createScene(container: HTMLElement): ViewportScene {
     setStock(boxes: StockBox[]) {
       rebuildStock(boxes);
     },
+    setOriginTriad(origin: Vec3 | null) {
+      rebuildOrigin(origin);
+    },
     dispose() {
       cancelAnimationFrame(raf);
       ro.disconnect();
@@ -612,6 +633,7 @@ export function createScene(container: HTMLElement): ViewportScene {
       if (partMesh) disposeObject(partMesh);
       clearGroup(grid);
       clearGroup(axes);
+      clearGroup(originLayer);
       clearGroup(pathLayer);
       clearGroup(stockLayer);
       clearGroup(highlightLayer);

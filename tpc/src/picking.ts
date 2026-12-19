@@ -80,6 +80,14 @@ export function clearPicks() {
   picking.error = "";
 }
 
+// Drops the islands and keeps the outline and the floor. A contour needs this when its outline
+// face carries a pocket as an inner loop (spec 8.4, D-82).
+export function clearIslands() {
+  picking.islands = [];
+  picking.touched = true;
+  picking.error = "";
+}
+
 // The geometry the staged picks would store, in the shape the backend takes (spec 4.5).
 export function pickedGeometry(): Geometry {
   return {

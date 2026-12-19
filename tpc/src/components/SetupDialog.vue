@@ -143,7 +143,7 @@ async function ok() {
               <option v-for="w in WCS_SLOTS" :key="w" :value="w">{{ w }}</option>
             </select>
           </label>
-          <div class="muted small">Each setup needs its own WCS. The control reads it when the program selects it.</div>
+          <div class="muted small">Setups may share a WCS. The program selects it; set the control's offset to this origin before the setup runs.</div>
         </section>
 
         <section>

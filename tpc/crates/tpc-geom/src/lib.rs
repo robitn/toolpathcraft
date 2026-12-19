@@ -333,7 +333,7 @@ fn nearest_z_in_xy(pts: &[DVec3], x: f64, y: f64) -> Option<f64> {
         let t = if len2 > 0.0 { (((x - a.x) * abx + (y - a.y) * aby) / len2).clamp(0.0, 1.0) } else { 0.0 };
         let d = (a.x + abx * t - x).hypot(a.y + aby * t - y);
         let z = a.z + (b.z - a.z) * t;
-        if best.map_or(true, |(bd, _)| d < bd) {
+        if best.is_none_or(|(bd, _)| d < bd) {
             best = Some((d, z));
         }
     }

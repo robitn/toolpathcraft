@@ -12,7 +12,7 @@ use tauri::State;
 use tpc_core::container::sha256_hex;
 use tpc_core::command::{
     AddSetup, DeleteOperation, DeleteSetup, EditOperation, EditSetup, ImportStep, InsertOperation, OpEdit, SetGeometry,
-    RefreshTools, SetMachine, SetParameter,
+    MoveOperation, RefreshTools, SetMachine, SetParameter,
 };
 use tpc_core::import::{self, new_project_from_step};
 use tpc_core::preview::pack;
@@ -28,7 +28,6 @@ use tpc_core::userdir::{
     load_profile, load_tool_library, load_ui_state, load_user_defaults, save_ui_state, user_dir, CardPos, UiState,
     UserDefaults, DEFAULT_PROFILE_ID,
 };
-use tpc_geom::edges::{model_edges, ModelEdge};
 use tpc_geom::faces::{floor_loops, hole_target, model_faces, triangle_faces, FaceKind, ModelFace};
 use tpc_geom::{pack_mesh_for_ipc, tessellate_display};
 
@@ -875,7 +874,8 @@ pub fn add_setup_in(slot: &mut Option<Session>) -> Result<(String, SessionSummar
             }
             None => StockBox::fixed([0.0; 3], [0.0; 3]),
         };
-        let stock_max = stock_box.max;
+        // The work zero is at the Top Centre of the stock (D-83), like an imported setup.
+        let origin = import::top_centre(&stock_box.min, &stock_box.max);
         let n = project
             .setups
             .iter()
@@ -883,17 +883,17 @@ pub fn add_setup_in(slot: &mut Option<Session>) -> Result<(String, SessionSummar
             .max()
             .unwrap_or(0)
             + 1;
+        // The first slot no setup uses yet; once all six are used, a new setup shares G54 (D-84).
         let slot = ["G54", "G55", "G56", "G57", "G58", "G59"]
             .into_iter()
             .find(|w| !project.setups.iter().any(|st| st.wcs_slot == *w))
-            .ok_or("all six work offsets (G54 to G59) are used")?;
+            .unwrap_or("G54");
         Setup {
             id: format!("S{n}"),
             name: format!("Setup {n}"),
             wcs_slot: slot.to_string(),
             wcs: Wcs {
-                // The work zero sits at the stock top (D-66 amended), like an imported setup.
-                origin: [0.0, 0.0, stock_max[2]],
+                origin,
                 x: [1.0, 0.0, 0.0],
                 y: [0.0, 1.0, 0.0],
                 z: [0.0, 0.0, 1.0],
@@ -1010,6 +1010,19 @@ pub fn delete_operation(id: String, state: State<SessionState>) -> Result<Sessio
     delete_operation_in(&mut guard, &id)
 }
 
+/// Move an operation to index `to` of program order (spec 8.2, D-38). One undo step, "Move operation".
+pub fn move_operation_in(slot: &mut Option<Session>, id: &str, to: usize) -> Result<SessionSummary, String> {
+    let s = open_session_mut(slot)?;
+    s.execute(Box::new(MoveOperation::new(id, to)))?;
+    Ok(summarize(s))
+}
+
+#[tauri::command]
+pub fn move_operation(id: String, to: usize, state: State<SessionState>) -> Result<SessionSummary, String> {
+    let mut guard = lock(&state)?;
+    move_operation_in(&mut guard, &id, to)
+}
+
 /// Set one field's user default from the card's "Set as default" (spec 8.4, D-31). The value
 /// is the field's stored value. It is written at once and is not an undoable edit.
 #[tauri::command]
@@ -1030,24 +1043,6 @@ pub fn restore_user_default(strategy_id: String, key: String) -> Result<(), Stri
     tpc_core::userdir::restore_user_default(&user_dir()?, &strategy_id, &key)
 }
 
-/// One model edge for the viewport (spec 8.4). `pickable` is true for a horizontal line or a
-/// circular arc. Only those can make a loop or a drill point.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct EdgeView {
-    pub id: usize,
-    pub points: Vec<[f64; 3]>,
-    pub pickable: bool,
-    pub circle: Option<CircleView>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CircleView {
-    pub centre: [f64; 3],
-    pub radius: f64,
-}
-
 /// A floor face picked on the model (D-81): its outline and islands as `[x, y, bulge]` vertices in
 /// the model frame (spec 4.5), and the Z of the floor.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -1066,26 +1061,6 @@ pub struct HolePick {
     pub y: f64,
     pub radius: f64,
     pub bottom: f64,
-}
-
-fn model_edges_of(slot: &Option<Session>) -> Result<Vec<ModelEdge>, String> {
-    let s = slot.as_ref().ok_or_else(|| "no project is open".to_string())?;
-    let solids = read_solids(&s.document().step)?;
-    Ok(model_edges(&solids))
-}
-
-pub fn model_edge_views_in(slot: &Option<Session>) -> Result<Vec<EdgeView>, String> {
-    let edges = model_edges_of(slot)?;
-    Ok(edges
-        .iter()
-        .enumerate()
-        .map(|(id, e)| EdgeView {
-            id,
-            points: e.points.iter().map(|p| [p.x, p.y, p.z]).collect(),
-            pickable: e.pickable(),
-            circle: e.circle.map(|c| CircleView { centre: [c.centre.x, c.centre.y, c.centre.z], radius: c.radius }),
-        })
-        .collect())
 }
 
 /// The faces of the open model, numbered as the viewport's mesh numbers them.
@@ -1117,12 +1092,6 @@ pub fn pick_hole_in(slot: &Option<Session>, face: usize) -> Result<HolePick, Str
     let faces = model_faces_of(slot)?;
     let t = hole_target(face_at(&faces, face)?)?;
     Ok(HolePick { x: t.centre[0], y: t.centre[1], radius: t.radius, bottom: t.bottom })
-}
-
-#[tauri::command]
-pub fn get_model_edges(state: State<SessionState>) -> Result<Vec<EdgeView>, String> {
-    let guard = lock(&state)?;
-    model_edge_views_in(&guard)
 }
 
 #[tauri::command]
@@ -1456,7 +1425,8 @@ mod tests {
         let s = edit_setup_in(&mut slot, edit.clone()).unwrap();
         let back = s.setups.iter().find(|x| x.id == "S2").unwrap();
         assert_eq!((back.name.as_str(), back.wcs_slot.as_str(), back.origin), ("Back", "G56", [25.0, 10.0, 0.0]));
-        assert!(edit_setup_in(&mut slot, SetupEdit { wcs_slot: "G54".into(), ..edit.clone() }).is_err());
+        assert!(edit_setup_in(&mut slot, SetupEdit { wcs_slot: "G60".into(), ..edit.clone() }).is_err(), "G60 is outside G54 to G59");
+        assert!(edit_setup_in(&mut slot, SetupEdit { wcs_slot: "G54".into(), ..edit.clone() }).is_ok(), "setups may share G54 (D-84)");
 
         let (op, _) = add_operation_in(&mut slot, "drill.cycle", Some("S2"), &UserDefaults::new(), &[]).unwrap();
         let st = state_in(&slot).unwrap();
@@ -1505,6 +1475,22 @@ mod tests {
         let u = undo_in(&mut slot).unwrap();
         let after: Vec<String> = u.operations.iter().map(|o| o.id.clone()).collect();
         assert_eq!(after, before, "undo restores OP02 at its position");
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn an_operation_moves_in_program_order_as_one_undo_step() {
+        let path = scratch_copy("move-operation");
+        let mut slot = None;
+        open_in(&mut slot, &path).unwrap();
+        let before: Vec<String> = state_in(&slot).unwrap().operations.iter().map(|o| o.id.clone()).collect();
+        let s = move_operation_in(&mut slot, "OP01", 2).unwrap();
+        let moved: Vec<String> = s.operations.iter().map(|o| o.id.clone()).collect();
+        assert_eq!(moved[2], "OP01", "OP01 is at index 2 after the move");
+        assert_eq!(s.undo_label.as_deref(), Some("Move operation"));
+        let u = undo_in(&mut slot).unwrap();
+        let after: Vec<String> = u.operations.iter().map(|o| o.id.clone()).collect();
+        assert_eq!(after, before, "undo puts OP01 back");
         std::fs::remove_file(&path).ok();
     }
 

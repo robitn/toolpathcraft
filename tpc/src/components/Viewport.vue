@@ -61,6 +61,18 @@ onMounted(() => {
   scn.setStock(stockBoxes());
 });
 
+// The origin triad of the focused setup (spec 8.9): drawn at its origin while its browser row has focus.
+function focusedOrigin(): Vec3 | null {
+  const s = (session.summary?.setups ?? []).find((x) => x.id === browser.focusedSetupId);
+  return s ? s.origin : null;
+}
+
+watch(
+  () => [browser.focusedSetupId, session.summary],
+  () => scn?.setOriginTriad(focusedOrigin()),
+  { deep: true },
+);
+
 // Each setup's stock box, in model mm (spec 8.9). A box is hidden while its browser row is not focused.
 function stockBoxes(): StockBox[] {
   return (session.summary?.setups ?? []).map((s) => ({

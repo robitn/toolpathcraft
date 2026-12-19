@@ -193,7 +193,7 @@ input:disabled { color: #6b7480; }
 .field.dis { opacity: .5; }
 
 .toast {
-  position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); background: #22303d;
+  position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #22303d;
   border: 1px solid #3f5f7a; border-radius: 6px; padding: 8px 14px; z-index: 30; cursor: pointer;
   box-shadow: 0 6px 18px rgba(0, 0, 0, .45);
 }

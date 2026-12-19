@@ -25,6 +25,8 @@ export const useBrowserStore = defineStore("browser", {
     // The setups whose stock box is hidden. A setup's box is hidden when its browser row loses focus
     // and shown again when the row takes focus. Boxes start shown.
     stockHidden: [] as string[],
+    // The setup whose browser row has focus. Its origin triad is drawn in the viewport (spec 8.9).
+    focusedSetupId: null as string | null,
     // The setup whose Setup card is open (D-66). The card is a manager (managers.ts).
     setupCardId: null as string | null,
     operationsOpen: true,
@@ -65,6 +67,9 @@ export const useBrowserStore = defineStore("browser", {
     },
     setActiveSetup(id: string) {
       this.activeSetupId = id;
+    },
+    setFocusedSetup(id: string | null) {
+      this.focusedSetupId = id;
     },
     setStockShown(id: string, shown: boolean) {
       this.stockHidden = shown ? this.stockHidden.filter((s) => s !== id) : [...this.stockHidden.filter((s) => s !== id), id];

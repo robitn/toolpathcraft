@@ -73,10 +73,8 @@ pub fn plan(project: &Project, tools: &ToolLibrary, model_top: Option<f64>) -> R
         if !same(s.wcs.x, [1.0, 0.0, 0.0]) || !same(s.wcs.y, [0.0, 1.0, 0.0]) {
             return Err(format!("setup '{}' turns its X or Y axis; M1 supports a moved WCS only", s.id));
         }
+        // Setups may share a WCS slot (D-84): the program selects the slot, and the operator sets its offset.
         wcs_number(&s.wcs_slot).map_err(|e| format!("setup '{}': {e}", s.id))?;
-        if let Some(o) = project.setups[..i].iter().find(|o| o.wcs_slot == s.wcs_slot) {
-            return Err(format!("setups '{}' and '{}' both use {}", o.id, s.id, s.wcs_slot));
-        }
         let (mn, mx) = (s.stock_box.min, s.stock_box.max);
         if !(mx[0] > mn[0] && mx[1] > mn[1] && mx[2] > mn[2]) {
             return Err(format!("setup '{}' stock box has zero or negative extent", s.id));
@@ -692,11 +690,13 @@ mod tests {
     }
 
     #[test]
-    fn two_setups_on_one_work_offset_are_refused() {
+    fn two_setups_may_share_a_work_offset_and_each_selects_it() {
+        // D-84: the program selects the slot; the operator sets its offset to each setup's origin.
         let (mut p, t) = two_setups([100.0, 50.0, 0.0]);
         p.setups[1].wcs_slot = "G54".into();
-        let err = plan(&p, &t, None).unwrap_err();
-        assert!(err.contains("both use G54"), "{err}");
+        let events = plan(&p, &t, None).expect("a shared slot plans");
+        let at = events.iter().position(|e| *e == Event::WorkOffset { number: 1, origin: [100.0, 50.0, 0.0] });
+        assert!(at.is_some(), "the second setup selects G54 with its own origin");
     }
 
     #[test]

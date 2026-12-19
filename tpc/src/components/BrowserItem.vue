@@ -1,10 +1,10 @@
 <script setup lang="ts">
 // One operation row in the browser (spec 8.2). Ported from the mockup's BrowserItem.vue. The row
 // shows real data from the session. Selection and visibility are UI state (browser.ts). Edit
-// opens the operation card (M1b step 4). Rename, Duplicate and Move are greyed: they need the undoable commands for them, which are not
-// wired yet. Delete is wired: one undo step (D-69).
+// opens the operation card (M1b step 4). Rename and Duplicate are greyed: they need the undoable commands for them, which are not
+// wired yet. Move up and Move down swap with the neighbour in the same setup (one undo step). Delete is wired: one undo step (D-69).
 import { computed, ref } from "vue";
-import { deleteOperation, notify, type OperationStatus } from "../session";
+import { deleteOperation, moveOperation, notify, session, type OperationStatus } from "../session";
 import { useBrowserStore } from "../browser";
 import iPocket from "../assets/ribbon-icons/14-pocket-placeholder.svg";
 import iContour from "../assets/ribbon-icons/13-contour-placeholder.svg";
@@ -30,6 +30,18 @@ const TOOL_KIND: Record<string, string> = {
   drill: "Drill",
 };
 
+// Move targets are program-order indices (the backend inserts at `to` after removal), so each move
+// goes to the neighbour's global index. Neighbours are taken within the same setup.
+const programOrder = computed(() => session.summary?.operations ?? []);
+const sameSetup = computed(() => programOrder.value.filter((o) => o.setupId === props.op.setupId));
+const sibling = computed(() => sameSetup.value.findIndex((o) => o.id === props.op.id));
+const upTarget = computed(() => (sibling.value > 0 ? programOrder.value.findIndex((o) => o.id === sameSetup.value[sibling.value - 1].id) : -1));
+const downTarget = computed(() =>
+  sibling.value >= 0 && sibling.value < sameSetup.value.length - 1
+    ? programOrder.value.findIndex((o) => o.id === sameSetup.value[sibling.value + 1].id)
+    : -1,
+);
+
 const expanded = ref(false);
 const menu = ref<{ x: number; y: number } | null>(null);
 
@@ -53,6 +65,12 @@ function closeMenu() {
 }
 function onKey(e: KeyboardEvent) {
   if (e.key === "Escape") closeMenu();
+}
+// Reorder runs at once, with no dialog: Undo puts the operation back (UX rule, D-69).
+async function moveTo(to: number) {
+  closeMenu();
+  const refusal = await moveOperation(props.op.id, to);
+  if (refusal) notify(refusal);
 }
 // Delete runs at once, with no dialog: Undo restores the operation at its position (UX rule, D-69).
 async function removeOperation() {
@@ -126,8 +144,8 @@ function openMenu(e: MouseEvent) {
         <button role="menuitem" disabled title="Rename is an undoable command; not wired yet">Rename</button>
         <button role="menuitem" disabled title="Duplicate is an undoable command; not wired yet">Duplicate</button>
         <hr />
-        <button role="menuitem" disabled title="Reorder is an undoable command; not wired yet">Move up</button>
-        <button role="menuitem" disabled title="Reorder is an undoable command; not wired yet">Move down</button>
+        <button role="menuitem" :disabled="upTarget < 0" @click="moveTo(upTarget)">Move up</button>
+        <button role="menuitem" :disabled="downTarget < 0" @click="moveTo(downTarget)">Move down</button>
         <hr />
         <button role="menuitem" class="danger" @click="removeOperation()">Delete</button>
       </div>

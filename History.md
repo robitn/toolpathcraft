@@ -9,6 +9,73 @@
 
 ---
 
+## Entry 65 — 2026-12-19
+
+**Summary:** The F1 check in the running app is complete for the cut shapes, and the F1 end-to-end part of the M1b exit is met (spec v4.74). The owner counts the two D-81 checks in the exit: both pass on their test parts. The exit stays open until the owner decides the stepper mount sample (see Open). The open-item answers from the survey are applied: the edge-pick code is deleted, the contour's island problem has a Clear islands button (D-82), and the operation row menu now moves operations up and down through the undoable `MoveOperation` command. The two D-81 checks the owner asked for are run in the app. Check 5 on a moved floor passes its test. A hole picked on a true through hole passes on the M0 block. The owner's stepper mount sample has no vertical holes (its holes run along Y), so the drill pick refuses them; that is an open decision for the owner. Later in the session the owner asked for two things, both now built and checked in the app: the ribbon Setup command adds "Setup n" and opens its card, and an X, Y, Z triad is drawn at the origin of a setup whose folder has focus (spec v4.76).
+
+**Decisions**
+* **Owner answers applied (2026-12-19).** D-81 stands as written. The F1 test file is a scratch copy, and `testdata/f1/f1.tpc` is not changed. The edge-pick code (`viewport/pick.ts`, `pick.test.ts`, `get_model_edges`, `EdgeView`) is deleted. The owner confirmed D-62 to D-81. The stock-top origin is confirmed. The stock item from Entry 60 is closed by D-80. G-code line sync is deferred past M1b. The Scrapbook mockup is to be archived outside the repository after the exit passes; that move is not done.
+* **Clear islands (D-82, spec v4.73, owner direction).** A floor-picked operation has a Clear islands button on the Geometry tab. It drops the islands and keeps the outline and the floor, and is staged until OK.
+* **Import work zero at Top Centre of the stock (spec v4.75, D-83).** Owner direction, 2026-12-19. A new import and an empty setup put the work zero at the middle of the stock in X and Y and at its top in Z. Before this, only Z was at the stock top, and the spec and a code comment said identity WCS; both are corrected. The Setup card will offer Top Centre, one of four Top Corners, or Bottom Centre or Bottom Corner. Only Top Centre is built for M1b. Tests: the import tests pass (14), the workspace passes (303), and clippy is clean. `StepperMount.tpc` keeps its stored origin 0. In the running app, `z_axis_motor_ap242.step` imported into a new untitled project gives Setup 1 an origin of X 0, Y 12, Z 46: the middle of its stock in X and Y, and its top in Z. The Setup card has no origin choice yet; its origin is typed in.
+* **Move up and Move down (spec v4.74, 8.2, 8.7).** Architect's call, within the owner's "finish M1b": the row menu uses the existing `MoveOperation` command, so it is one undo step with the label "Move operation". The target is the neighbour's program index, within the same setup. Drag-to-reorder is not built.
+* **Setup from the ribbon; origin triad (spec v4.76, owner direction, 2026-12-19).** The ribbon Setup command adds the setup, makes it active, and opens its card. A setup added this way takes the Top Centre origin (D-83), so the card and an import agree. The triad is a view aid: it is not saved and not part of the program. Architect's call: the triad shows while the setup's folder has focus (the same rule as the stock box), not for the active setup alone.
+* **Setups may share a WCS (D-84, amends D-66, spec v4.77).** Owner correction, 2026-12-19: "All setups added to a project can share the same WCS." The unique-slot refusal is removed from the setup add and edit checks and from the planner. The slot must still be G54 to G59. A new setup takes the first free slot, or G54 when all six are used. The program selects the slot and writes no offset. Owner confirmed the rationale: standard G-code carries only the modal WCS word, so the program cannot see the control's offset table, and the operator re-zeroes the slot between part flips, as in common CNC practice. The program does not check the offsets.
+
+**Work completed**
+1. **Reorder** (`project_commands.rs`, `main.rs`, `session.ts`, `BrowserItem.vue`). `move_operation_in` and the `move_operation` Tauri command call `MoveOperation`. `moveOperation(id, to)` wraps it in the session. The row menu's Move up and Move down are enabled; each is greyed at the ends of its setup. A new test, `an_operation_moves_in_program_order_as_one_undo_step`, checks the move and its undo.
+2. **Edge-pick removal** (`project_commands.rs`, `main.rs`, `session.ts`). Deleted with the owner's approval (see Decisions).
+3. **Clippy fixes** (`tpc-geom/src/faces.rs`, `tpc-geom/src/lib.rs`). `FloorLoops` type alias; `is_none_or` replaces `map_or(true, ...)`.
+4. **Clear islands** (`picking.ts`, `OperationPanel.vue`). See Decisions.
+5. **Spec** (`Project Specification.md`). v4.72 and v4.73 notes (from earlier in the session), v4.74 (this entry's reorder note and F1 status), and v4.76 (the ribbon and triad).
+6. **Setup from the ribbon, origin triad, setup origin** (`project_commands.rs`, `Ribbon.vue`, `browser.ts`, `BrowserTree.vue`, `Viewport.vue`, `viewport/scene.ts`). `add_setup_in` sets the new setup's origin with `import::top_centre`, and drops an unused variable. `Ribbon.vue` runs `addSetup()`, then sets the setup active, opens its card, and opens the Setup manager (the card only renders when that manager is open). Focus on a setup row sets `focusedSetupId`. The viewport's `setOriginTriad` draws an `AxesHelper` at that setup's origin, drawn over the part (depth test off), and hides it on blur.
+
+**Checks**
+* `cargo test --workspace`: all suites pass, no failures. The new reorder test passes on its own.
+* `cargo clippy --workspace --all-targets`: no warnings.
+* `vue-tsc --noEmit` exit 0. `vite build` exit 0.
+* In the running app, on the saved scratch project `F1-d81-full.tpc`:
+  * Pocket (OP01, T1): the pocket floor is picked at Z -4 with the island.
+  * Contour (OP04, T1): the boss top is picked at Z 0 (outline 8 vertices, one island), the island is cleared, and the bottom offset is -4. Stepdown 2, climb. Committed. The toolpath is drawn 3 mm outside the boss.
+  * Drills: OP02 is G83 at (26, 0), and OP03 is G81 at (-26, 0), both to Z -8 with R5.
+  * Reorder: Move up is used on OP03, then on OP04 twice. The order is now Pocket, Contour, G81, G83. Undo restores the previous order as one step, and Redo reapplies it.
+  * Post output (`F1-d81-full.nc`, 1789 bytes): the pocket levels Z -2 and -4, the contour at Z -2 and Z -4 with the corner arcs (R8, centres at ±15, ±10), G81 at -26 and G83 at +26 with Q2 and G80 after each. Compared with `testdata/f1/F1-golden.nc` by cut shape (D-75): the pocket and contour loops match. The drill lines match exactly. Differences: feeds (F100/F300 for the project's defaults, against F400/F1200 in the golden); spindles (S2610, S2800, S1910, against S12000 and S2000); the drill tool (T4, the project's 3.3 mm test tool, against golden T2); and the app omits repeated axis words, and does not split the contour at (23, 0). **Correction (2026-12-19, after the owner's question):** the feed difference is a cut-shape difference. D-75 counts each piece's feed, so the in-app run does not yet meet D-75 and needs the golden feeds set on the operations, then a re-post and compare. The spindle speeds, the drill tool number and the omitted axis words are not part of the cut shape.
+  * Update model on `testdata/f1/f1-fusion.step`: the report opens, reads "Frame shift 0.000 mm. Nothing has changed yet.", and lists every operation as passing. Escape closes it without applying (Save stays greyed).
+  * Quit (Cmd+Q) with unsaved edits (one Undo): the dialog reads "Save changes to 'F1-d81-full.tpc' before quitting?" with Don't Save, Cancel and Save. Cancel keeps the app open. Save and Don't Save were not clicked.
+* Update model check 5 on a moved floor, `testdata/f1/f4/f4-d-shallow-bottom.step`, on the saved scratch project: frame shift 14.000 mm. OP01 (pocket) and OP04 (contour) pass. The two drills fail: "the picked floor at Z -8 is not a level of the new model" and "depth bottom -8 is below the new model bottom -6.000". This matches `f4_d_shallower_model_invalidates_the_two_drills_on_depth`. Cancelled, nothing applied.
+* Through hole, `testdata/m0_block_ap214.step` (a new untitled project, not saved): the M0 block's Ø6.6 through hole picked by a click on its wall. The card shows "Drill points: 1" and "Hole bottom Z: 0", which is the model bottom (block Z 0 to 20). Cancelled, no operation kept.
+* The owner's stepper mount, `testdata/z_axis_stepper_mount_ap214.step`: the bore and the small holes are circles on the large face, so their axes run along Y. A click on the bore wall reports "that face is not a vertical hole". The drill pick accepts only vertical cylinders (`tpc-geom/src/faces.rs`), so the sample's through holes cannot be drilled on the Z axis in S1 as the part is placed.
+* Not checked: the Save and Don't Save branches of the quit prompt. Entry 65 is written before these checks, so the verdict above supersedes the earlier "not checked" list.
+* Build after the triad and ribbon changes: `cargo test --workspace` 303 passed, 0 failed; `cargo clippy --workspace --all-targets` 0 warnings; `vue-tsc --noEmit` exit 0.
+* **F1 with the golden feeds, in the running app (D-75, 2026-12-19).** The scratch project `TPC_SandBucket/F1-d81-full.tpc` was opened and its feeds were set on the cards and staged until OK: OP01 pocket Feed XY 1200 and Feed Z 400 (was 300 and 100); OP04 contour Feed XY 1200 and Feed Z 400 (was 300 and 100); OP03 drill (G81) Feed Z 150, already the golden's. Posted to `TPC_SandBucket/F1-golden-feeds.nc` (1799 bytes, a new file). `F1_COMPARE_FILE=… cargo test -p tpc-post --test golden_f1 f1_compare_posted_file -- --ignored` reports "cut shape matches the golden". Control: the earlier default-feed post, `F1-d81-full.nc`, fails with 148 pieces only in each side, each differing by feed (300 against 1200, and 100 against 400 for the plunges). Spindle speeds and the drill tool number are not compared. The scratch project was not saved: its unsaved feed edits are in the app only, and `F1-d81-full.tpc` on disk still holds the default feeds.
+* Build after the shared-WCS change (D-84): `cargo test --workspace` 303 passed, 0 failed (the refusal tests became acceptance tests, and the planner test now checks that a shared slot selects its origin); `cargo clippy --workspace --all-targets` 0 warnings; `vue-tsc --noEmit` exit 0. Not yet checked in the running app.
+* In the running app (dev build, untitled project, not saved): the Setup ribbon button added "Setup 2" (WCS G55) and opened its card at once. Its origin is X 0, Y 12, Z 46, the Top Centre of the stock. Escape closed the card, and the setup was kept. Focusing the "Setup 2" row drew the triad at the origin on the stock's top face. Clicking the Tool Library row blurred it, and the triad hid. (That click also opened the Tool Library Manager, which was cancelled with no change.)
+* A batch of keystrokes went to VS Code once, because the app was behind it. It typed into VS Code's Source Control panel and saved the open spec unchanged. Nothing was committed or staged, and no repo file changed beyond the intended edits. The app must be frontmost before keystrokes.
+
+**Records created (CLAUDE.md, owner's libraries)**
+* `Developer/TPC_SandBucket/F1-d81-full.tpc` (saved, the project used for the checks, contains OP01 to OP04 in the golden order).
+* `Developer/TPC_SandBucket/F1-d81-full.nc` (post output from the checks).
+* In the untitled project (not saved, not written to disk): `z_axis_motor_ap242.step` imported, and "Setup 2" added through the ribbon. Nothing was written to `TPC_SandBucket/` in this part of the session.
+* `Developer/TPC_SandBucket/F1-d81-moved.nc` (post output after the first reorder, before the contour was re-added; kept).
+* Earlier scratch files `F1-d81.tpc` and `F1-d81.nc` are left unchanged. Tools, machines and fixtures were used, not created: T1 (6 mm, F1 test), T4 (3.3 mm drill, F1 test) and the default preset.
+* Nothing was written to `testdata/`. Nothing was committed.
+
+**Observations (not investigated)**
+* The Preset dropdown on the operation card lists "Default preset" twice.
+* After Undo then Redo, the project is marked modified (dot) even though its content matches the last save. Undo and Redo dirty tracking may be counting the redo as a change.
+* The app restarted when the Rust code was rebuilt by `tauri dev`. Unsaved work was lost. The dev app now needs a save before a backend rebuild.
+* Pre-existing uncommitted changes that were not made in this session are still in the tree: `TOAST_MS` 4000 to 6000 in `session.ts`, and the toast bottom 18 px to 24 px in `styles.css`.
+
+**Open**
+* **M1b exited (owner, 2026-12-19, spec v4.80).** Section 12 is marked exited. Its exit conditions are on the record: F1 with the golden feeds passes D-75 (v4.78), Undo/Redo and Update model work in the UI, and the stepper mount question is closed. M1.5 (MCP server) is next and is not started.
+* **Decided (owner, 2026-12-19, D-85, spec v4.79):** the stepper mount sample's horizontal holes are left out of S1. Orienting a part so such holes are vertical is S3 work. The M1b exit no longer depends on this sample. The M0 block shows the vertical through-hole pick works.
+* Drag-to-reorder is not built (menu only).
+* Later, not M1b (D-84): the post-processor inserts comments advising the operator to set a shared WCS's offset to the setup's origin before that setup runs.
+* Scrapbook: moved out of the project folder by the owner (2026-12-19). Closed.
+* F1 in the app with the golden feeds: done (2026-12-19), see Checks. The F1 item of the M1b exit is met on this evidence. The stepper mount decision is still open.
+* Commit: not done. The owner has not asked for one.
+
+---
+
 ## Entry 64 — 2026-12-18
 
 **Summary:** Operation geometry is picked by face (spec v4.71, D-81). A contour or pocket takes its outline, islands and floor from one picked floor face, and its top from a start point (stock top or model top) plus an offset. A drill takes its point and bottom from the picked hole face. The passes split the old stock to leave into radial and axial allowances. The backend and the viewport are built and their tests pass; the change is not yet checked in the running app and is not committed.

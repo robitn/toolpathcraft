@@ -123,8 +123,13 @@ function reasonFor(c: { label: string; off: string }): string | null {
 async function run(c: { label: string }) {
   if (c.label === "Setup") {
     // A new setup folder becomes the active one, so operations added next go into it (D-66).
+    // The new setup's card opens, so its name, WCS and origin can be set at once (spec 8.2, D-66).
     const id = await addSetup();
-    if (id) browser.setActiveSetup(id);
+    if (id) {
+      browser.setActiveSetup(id);
+      browser.openSetupCard(id);
+      managers.openManager("setup");
+    }
     return;
   }
   if (c.label in ADDS) {

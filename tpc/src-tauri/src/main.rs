@@ -248,7 +248,7 @@ fn main() {
             project_commands::refresh_tools,
             project_commands::delete_setup,
             project_commands::delete_operation,
-            project_commands::get_model_edges,
+            project_commands::move_operation,
             project_commands::pick_floor,
             project_commands::pick_hole,
             project_commands::set_user_default,

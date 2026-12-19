@@ -64,10 +64,13 @@ fn face_of(f: &cadrum::Face) -> ModelFace {
     ModelFace { id: f.id(), kind, z_min, z_max, edges }
 }
 
+/// A floor's loops (see `floor_loops`).
+pub type FloorLoops = (Vec<[f64; 3]>, Vec<Vec<[f64; 3]>>);
+
 /// A floor's loops: the outline (its outer boundary, the largest loop) and the islands, as
 /// `[x, y, bulge]` vertices in the model frame (spec 4.5). Fails for a face that is not a floor,
 /// and for a boundary that is not made of horizontal lines and circular arcs.
-pub fn floor_loops(face: &ModelFace) -> Result<(Vec<[f64; 3]>, Vec<Vec<[f64; 3]>>), String> {
+pub fn floor_loops(face: &ModelFace) -> Result<FloorLoops, String> {
     if !matches!(face.kind, FaceKind::Floor(_)) {
         return Err("that face is not a horizontal flat face".into());
     }

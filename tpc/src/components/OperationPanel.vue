@@ -21,7 +21,7 @@ import {
 } from "../session";
 import type { CutterStatus, FieldStatus, OperationEdit, ParamChange, PresetChoice, PresetValues, ToolChoice } from "../session";
 import { useBrowserStore } from "../browser";
-import { clearPicks, picking, pickedGeometry, startPicking, stopPicking } from "../picking";
+import { clearIslands, clearPicks, picking, pickedGeometry, startPicking, stopPicking } from "../picking";
 
 const browser = useBrowserStore();
 
@@ -641,6 +641,7 @@ const pickHint = computed(() =>
             <button :class="{ on: picking.mode === 'outline' }" @click="picking.mode = 'outline'">Outline</button>
             <button :class="{ on: picking.mode === 'island' }" @click="picking.mode = 'island'">Island</button>
             <button @click="clearPicks()">Clear</button>
+            <button :disabled="picking.islands.length === 0" @click="clearIslands()">Clear islands</button>
           </div>
           <div class="muted small">Outline: {{ outlineText }}. Islands: {{ picking.islands.length }}.</div>
           <div class="muted small">Floor Z: {{ picking.bottom === null ? "not picked" : picking.bottom }}</div>

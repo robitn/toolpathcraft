@@ -9,8 +9,8 @@ use crate::strategy::SCHEMA_VERSION;
 use serde_json::Map;
 
 /// Start a project from STEP bytes. The project is unsaved and dirty. `source.sha256` is the hash
-/// of the bytes. The one setup, `S1` "Top", has the identity WCS and a stock box equal to the
-/// model's bounding box, with no allowance. The machine profile is a copy of `profile` (D-22).
+/// of the bytes. The one setup, `S1` "Top", has the work zero at the top centre of the stock (D-83)
+/// and a stock box equal to the model's bounding box, with no allowance. The machine profile is a copy of `profile` (D-22).
 pub fn new_project_from_step(
     step: &[u8],
     original_name: &str,
@@ -22,9 +22,10 @@ pub fn new_project_from_step(
     // A new setup's stock is relative to the model, with no offsets (D-55, D-80).
     let fitted = stock_from_bounds([min.x, min.y, min.z], [max.x, max.y, max.z])?;
     let stock_box = StockBox::relative(fitted.min, fitted.max);
-    // The work zero sits at the stock top, so Z0 is the top of the part and not the STEP's own zero.
-    let identity = Wcs {
-        origin: [0.0, 0.0, stock_box.max[2]],
+    // The work zero sits at the top centre of the stock (D-83): Z0 is the top of the part, and X and Y
+    // are the middle of the stock, not the STEP's own zero.
+    let work_zero = Wcs {
+        origin: top_centre(&stock_box.min, &stock_box.max),
         x: [1.0, 0.0, 0.0],
         y: [0.0, 1.0, 0.0],
         z: [0.0, 0.0, 1.0],
@@ -46,7 +47,7 @@ pub fn new_project_from_step(
             id: "S1".into(),
             name: "Top".into(),
             wcs_slot: "G54".into(),
-            wcs: identity,
+            wcs: work_zero,
             stock_box,
             extra: Map::new(),
         }],
@@ -93,9 +94,9 @@ pub fn fill_from_step(doc: &mut Document, step: &[u8], original_name: &str) -> R
         let empty = setup.stock_box.min == setup.stock_box.max;
         if empty {
             setup.stock_box = StockBox { extra: setup.stock_box.extra.clone(), ..StockBox::relative(bounds.min, bounds.max) };
-            // An origin still at the STEP's zero moves to the stock top. An origin the user set stays.
+            // An origin still at the STEP's zero moves to the stock's top centre. An origin the user set stays.
             if setup.wcs.origin == [0.0, 0.0, 0.0] {
-                setup.wcs.origin[2] = bounds.max[2];
+                setup.wcs.origin = top_centre(&bounds.min, &bounds.max);
             }
         }
     }
@@ -107,7 +108,7 @@ pub fn fill_from_step(doc: &mut Document, step: &[u8], original_name: &str) -> R
             name: "Top".into(),
             wcs_slot: "G54".into(),
             wcs: Wcs {
-                origin: [0.0, 0.0, bounds.max[2]],
+                origin: top_centre(&bounds.min, &bounds.max),
                 x: [1.0, 0.0, 0.0],
                 y: [0.0, 1.0, 0.0],
                 z: [0.0, 0.0, 1.0],
@@ -120,6 +121,12 @@ pub fn fill_from_step(doc: &mut Document, step: &[u8], original_name: &str) -> R
     doc.project = project;
     doc.step = step.to_vec();
     Ok(())
+}
+
+/// The work zero of Top Centre (D-83, the M1b default): the middle of the stock in X and Y, and its top in Z.
+/// The Setup card's other origin choices (top corners, bottom centre and corner) are not built yet.
+pub fn top_centre(min: &[f64; 3], max: &[f64; 3]) -> [f64; 3] {
+    [(min[0] + max[0]) / 2.0, (min[1] + max[1]) / 2.0, max[2]]
 }
 
 /// The stock box of a model's bounding box. A setup added to a project that already has a model
@@ -159,11 +166,11 @@ mod tests {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/f1").join(rel)
     }
 
-    /// A STEP block from Z 10 to 26, so its top is not at the STEP's zero.
+    /// A STEP block from X 0 to 40, Y 0 to 20, Z 10 to 26: its top and its centre are not the STEP's zero.
     fn raised_block_step() -> Vec<u8> {
         use tpc_geom::{DVec3, Solid};
         let path = std::env::temp_dir().join(format!("tpc-raised-block-{}.step", std::process::id()));
-        let block = vec![Solid::cube(DVec3::new(-20.0, -10.0, 10.0), DVec3::new(20.0, 10.0, 26.0))];
+        let block = vec![Solid::cube(DVec3::new(0.0, 0.0, 10.0), DVec3::new(40.0, 20.0, 26.0))];
         tpc_geom::write_step_file(&block, &path).unwrap();
         let bytes = std::fs::read(&path).unwrap();
         std::fs::remove_file(&path).ok();
@@ -175,8 +182,7 @@ mod tests {
         let s = new_project_from_step(&raised_block_step(), "block.step", "centroid-cnc12", &profile()).unwrap();
         let setup = &s.document().project.setups[0];
         assert!((setup.stock_box.max[2] - 26.0).abs() < 1e-6);
-        assert_eq!(setup.wcs.origin[0..2], [0.0, 0.0], "X and Y stay at the STEP's zero");
-        assert!((setup.wcs.origin[2] - 26.0).abs() < 1e-6, "origin {:?}", setup.wcs.origin);
+        assert!(close(setup.wcs.origin, [20.0, 10.0, 26.0]), "Top Centre of the stock: origin {:?}", setup.wcs.origin);
     }
 
     fn f1_step() -> Vec<u8> {

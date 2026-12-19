@@ -156,14 +156,6 @@ export interface OperationFields {
   geometry: Geometry;
 }
 
-// One model edge for the viewport. `pickable` is true for a horizontal line or circular arc.
-export interface EdgeView {
-  id: number;
-  points: [number, number, number][];
-  pickable: boolean;
-  circle: { centre: [number, number, number]; radius: number } | null;
-}
-
 // The UI state kept between sessions (spec 8.5).
 export interface UiState {
   card: { x: number; y: number } | null;
@@ -217,7 +209,7 @@ export const session = reactive<{ summary: SessionSummary | null; toast: string 
 });
 
 // How long a toast stays up before it clears itself, in ms. Clicking the toast dismisses it at once.
-export const TOAST_MS = 4000;
+export const TOAST_MS = 6000;
 
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -571,6 +563,17 @@ export async function deleteOperation(id: string): Promise<string | null> {
   }
 }
 
+// Moves an operation to index `to` of program order (spec 8.2). One undo step. Returns the refusal, or null.
+export async function moveOperation(id: string, to: number): Promise<string | null> {
+  if (locked()) return "Finish the operation card first (OK or Cancel).";
+  try {
+    session.summary = await invoke<SessionSummary>("move_operation", { id, to });
+    return null;
+  } catch (err) {
+    return String(err);
+  }
+}
+
 // Applies a Setup card (D-66). One undo step. Returns the refusal, or null.
 export async function editSetup(edit: SetupEdit): Promise<string | null> {
   if (locked()) return "Finish the operation card first (OK or Cancel).";
@@ -632,8 +635,6 @@ export async function discardNewOperation(id: string): Promise<void> {
   if (browser.selectedId === id) browser.selectedId = null;
 }
 
-// The model's edges for the viewport and for picking (spec 8.4). Nothing is changed.
-export const modelEdges = () => invoke<EdgeView[]>("get_model_edges");
 // The model's bounding box, in model mm.
 export const modelBounds = () => invoke<{ min: [number, number, number]; max: [number, number, number] }>("get_model_bounds");
 

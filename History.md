@@ -9,6 +9,38 @@
 
 ---
 
+## Entry 66 — 2026-12-19
+
+**Summary:** The M1b exit is committed (commit on `m1b-stock-and-tool-refresh`, not pushed), and M1.5 is started: a local MCP server in the app binary, run with `--mcp`, that builds and posts a program through the same command layer as the UI (spec v4.81, D-86). Its exit test is met on the test path. The transport is an architect's call pending owner confirmation.
+
+**Decisions**
+* **Commit of the M1b exit (owner, 2026-12-19).** All working-tree changes went into one commit: the ribbon Setup, the origin triad, shared WCS (D-84), Top Centre import (D-83), move up and down, Clear islands, the edge-pick removal, D-85, the F1 check, and the toast timer (`TOAST_MS` 6000, bottom 24 px). The toast change was an uncommitted owner edit that this log had noted as pre-existing; it went into the commit with the rest.
+* **M1.5 transport (D-86, architect's call, pending owner confirmation).** The server is `tpc-app --mcp`, a headless JSON-RPC 2.0 server on stdio. It is not a server inside the running window, which would need an HTTP transport (a new dependency) and a live link to the open session. The spec's "inside the app" is kept in the sense of one binary and one command layer.
+
+**Work completed**
+1. **MCP server** (`src-tauri/src/mcp.rs`, new; `main.rs`). `initialize`, `ping`, `tools/list` and `tools/call` are answered. A notification gets no reply. A tool failure is a result with `isError: true`. Protocol errors are JSON-RPC errors (-32601 unknown method, -32700 parse). `main` runs the server before the Tauri builder when `--mcp` is given.
+2. **Tools.** `state`, `open_project`, `import_step`, `save_project_as`, `add_setup`, `add_operation`, `set_geometry`, `set_parameter`, `preview_model_update`, `post`. The tools call the existing `*_in` functions, so checks, undo and the post are the UI's. `user_folder_data` is `pub(crate)` for the defaults and the tool library.
+3. **Geometry format.** Loops are `[x, y, bulge]`, as spec 4.5 says (not `[x, y, z]`: the third value is the bulge). The client sets the outline, the islands, the floor Z (`bottom`) and the drill points, so the server does not pick from the viewport.
+4. **Spec** (`Project Specification.md`). v4.81 note, 9.4 "Built", Section 12 M1.5 status, D-86.
+
+**Checks**
+* `cargo test -p tpc-app mcp`: 3 passed. The pocket test imports `testdata/f1/f1-fusion.step`, adds a `pocket.contour_parallel` operation, sets its geometry (outline 30 × 20, a three-arc island of radius 3, floor Z -4), saves to a temp `.tpc`, posts, then opens that file in a fresh session and posts it the UI way. The two programs are equal, and the program cuts. The refusal test: an operation with no geometry gives `isError` and writes no file. The protocol test covers initialize, notifications, tools/list, the unknown method and a parse error.
+* `cargo test --workspace`: all suites pass (tpc-app 39 passed, 1 ignored, including the 3 new).
+* `cargo clippy --workspace --all-targets`: exit 0, no warnings.
+* stdio end to end: `tpc-app --mcp` with a scripted session (initialize, tools/list, import_step, add_operation, set_geometry, save_project_as, post). All replies are `isError: false`. The post wrote `/tmp/tpc-mcp-smoke.nc`, 74 lines. The file is in `/tmp`, not in the repository.
+* Not done: the GUI was not driven for the M1.5 exit. The UI's post is the same function as the test's UI path, so the two programs are the same by construction, not by a separate GUI run.
+* No new crate. `serde_json` is already a dependency of `tpc-app`.
+
+**Records created**
+* `/tmp/tpc-mcp-smoke.tpc` and `/tmp/tpc-mcp-smoke.nc` (scratch, outside the repository).
+* The test writes its own temp files and removes them.
+
+**Open**
+* **Decided (owner, 2026-12-19, D-86, spec v4.82):** the stdio transport stays. No server inside the running window.
+* Auto setup and Optimise (9.4) are not built.
+* Operations beyond the pocket, contour and drill are not in the MCP tool set (no delete, move or undo tools yet).
+* Commit of the M1.5 work: not done. The owner has not asked for one.
+
 ## Entry 65 — 2026-12-19
 
 **Summary:** The F1 check in the running app is complete for the cut shapes, and the F1 end-to-end part of the M1b exit is met (spec v4.74). The owner counts the two D-81 checks in the exit: both pass on their test parts. The exit stays open until the owner decides the stepper mount sample (see Open). The open-item answers from the survey are applied: the edge-pick code is deleted, the contour's island problem has a Clear islands button (D-82), and the operation row menu now moves operations up and down through the undoable `MoveOperation` command. The two D-81 checks the owner asked for are run in the app. Check 5 on a moved floor passes its test. A hole picked on a true through hole passes on the M0 block. The owner's stepper mount sample has no vertical holes (its holes run along Y), so the drill pick refuses them; that is an open decision for the owner. Later in the session the owner asked for two things, both now built and checked in the app: the ribbon Setup command adds "Setup n" and opens its card, and an X, Y, Z triad is drawn at the origin of a setup whose folder has focus (spec v4.76).

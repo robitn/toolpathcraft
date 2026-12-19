@@ -703,7 +703,7 @@ pub fn set_parameter(
 }
 
 /// The user folder's defaults and tool library, read for each card command.
-fn user_folder_data() -> Result<(UserDefaults, Vec<Tool>), String> {
+pub(crate) fn user_folder_data() -> Result<(UserDefaults, Vec<Tool>), String> {
     let dir = user_dir()?;
     Ok((load_user_defaults(&dir)?, load_tool_library(&dir)?.tools))
 }

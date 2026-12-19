@@ -5,6 +5,7 @@
 //! a development path. A project picker comes later.
 
 mod library_commands;
+mod mcp;
 mod project_commands;
 
 use std::path::{Path, PathBuf};
@@ -206,6 +207,14 @@ fn quit_app(app: tauri::AppHandle) {
 }
 
 fn main() {
+    // `--mcp` runs the MCP server on stdio with no window (spec 9.4, D-86).
+    if std::env::args().any(|a| a == "--mcp") {
+        if let Err(e) = mcp::run_stdio() {
+            eprintln!("tpc-app --mcp: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     tauri::Builder::default()
         .menu(build_menu)
         .on_menu_event(|app, event| {

@@ -1,4 +1,4 @@
-# ToolpathCraft — Technical Specification (v4.80)
+# ToolpathCraft — Technical Specification (v4.82)
 
 > **Status:** Active. Standalone CAM application for a single user. Replaces the Fusion-based design (archived in `archive/Project Specification - Fusion Archive (v2.2).md`).
 > **Project name:** `ToolpathCraft` (alias `tpc`)
@@ -24,6 +24,13 @@
 13. [Open Decisions](#13-open-decisions)
 14. [Resolution Record (2026-12-11)](#14-resolution-record-2026-12-11)
 15. [Parked Idea: Tool-Setup Sync (OD-11, not scheduled)](#15-parked-idea-tool-setup-sync-od-11-not-scheduled)
+
+**Revision notes (v4.82, 2026-12-19):**
+- **MCP transport confirmed: stdio (D-86).** Owner direction, 2026-12-19: keep the stdio transport (`tpc-app --mcp`, a headless JSON-RPC 2.0 server). The in-window server is not built. D-86 is no longer pending.
+
+**Revision notes (v4.81, 2026-12-19):**
+- **M1.5 started: the MCP server is built (9.4, 12, D-86).** Owner direction, 2026-12-19: "start M1.5". The server is the app binary run with `--mcp`: JSON-RPC 2.0 over stdio, one message a line, no window. Its tools call the same command layer as the UI (`project_commands`), so a post is the UI's post. The tools are `state`, `open_project`, `import_step`, `save_project_as`, `add_setup`, `add_operation`, `set_geometry`, `set_parameter`, `preview_model_update` and `post`. Geometry is set by the client in the D-81 shape (outline and islands as `[x, y, bulge]` loops, the floor Z, drill points), so the server needs no viewport pick. Tool failures are results with `isError`. A test over the server matches an MCP-built pocket's program with the same project's program from the UI path, and the stdio binary was run end to end (import, pocket, post: 74 lines). The M1.5 exit is met by the test; the GUI was not driven for it.
+- **Transport is an architect's call, pending owner confirmation (D-86).** The spec says "inside the app". The first build is a headless stdio mode of the same binary, not a server inside the running window. An in-window server would need an HTTP transport, a new dependency, and a live link to the open session. The owner may override.
 
 **Revision notes (v4.80, 2026-12-19):**
 - **M1b exited (Section 12).** Owner direction, 2026-12-19: M1b is marked exited. The exit conditions are on the record as listed in v4.78 and v4.79. The Windows build check stays outside the exit (D-76). M1.5 (MCP server) is next in Section 12, and it is not started until the owner asks.
@@ -1176,6 +1183,7 @@ The layout is the draft in `Scrapbook/ui-main-window-v1.svg` (local, not in the 
 * **Auto setup of operations:** propose operations (strategy, tool, depths, feeds) from the geometry, using the defaults layers in Section 4.4. Proposals only. The user accepts them into the project. Architect's decision, 2026-12-12; the owner may override.
 * **Optimise operations:** adjust parameters within their declared ranges (Section 4.4) toward a stated goal, such as cycle time or tool load. Changes are shown as edits and are not applied silently. Cycle-time goals need the cycle-time estimate, which is in M2 (Section 12).
 * **Posting from MCP:** a post from the MCP server writes the same `.nc` or `.gcode` file as the UI, with the same rules (Section 7).
+* **Built (M1.5, v4.81, D-86):** the server is `tpc-app --mcp` (`src-tauri/src/mcp.rs`), a JSON-RPC 2.0 server on stdio. Its tools are `state`, `open_project`, `import_step`, `save_project_as`, `add_setup`, `add_operation`, `set_geometry`, `set_parameter`, `preview_model_update` and `post`. Auto setup and Optimise are not built.
 
 ---
 
@@ -1338,6 +1346,7 @@ Every 3+1 program is dry-run on the machine (air cut, spindle off, or stock remo
 * Local MCP server in the app: open a STEP, create setups and operations, run model-update checks, generate and post a program.
 * Scheduled after M1 exit and before M2. This ordering is my call (D-28). The owner may move it.
 * Exit: an MCP client opens a STEP, adds a pocket, posts a program, and the output matches the same project opened in the UI.
+* **Status (v4.81, 2026-12-19): started.** The server and its ten tools are built and tested (`cargo test --workspace`, clippy clean). The exit test is met on the test path: the MCP-built program equals the program posted by the UI path for the saved project. The transport is D-86, pending owner confirmation.
 
 **M2 — Stage 2**
 * Stock heightfield, collision and holder checks, cycle-time estimate, full ingest validation, material-removal display in the simulation run (D-36).
@@ -1477,6 +1486,7 @@ Every 3+1 program is dry-run on the machine (air cut, spindle off, or stock remo
 | **D-83** | Owner direction, 2026-12-19. A STEP import starts the setup's work zero at the Top Centre of the stock: X and Y are the middle of the stock, and Z is its top. This is the convention for a model in its stock: Z up, zero at the top, material below at negative Z. The Setup card will offer the origin as a choice: Top Centre; one of four Top Corners; or Bottom Centre or Bottom Corner. Only Top Centre is built for M1b; the other choices are open work for the Setup card. Projects already saved keep their stored origin. |
 | **D-84** | Owner direction, 2026-12-19 (the owner corrected the D-66 rule: "All setups added to a project can share the same WCS"). Amends D-66. A WCS slot (G54 to G59) need not be unique in a project. The check that refused a second setup on a used slot is removed from the setup add and edit commands and from the planner. A new setup takes the first slot no setup uses; when all six are used, it takes G54. The program selects the slot at each setup change, and writes no offset. Setting the control's offset for a shared slot to each setup's origin is the operator's job, before that setup runs. Owner confirmed, 2026-12-19: the program cannot see the control's live offsets, because standard G-code carries only the modal WCS word (G54), not the offset values. So it does not check them, and the operator re-zeroes the slot between part flips, as in common CNC practice. Later, not M1b: the post-processor will insert comments that advise the operator to set the offset before the setup runs. |
 | **D-85** | Owner direction, 2026-12-19, answering the stepper mount question raised in the M1b check. The sample `z_axis_stepper_mount_ap214.step` has its bore and holes along Y. The hole pick accepts vertical cylinders only (D-81), so the horizontal holes are not drilled in S1, and the M1b exit does not depend on them. Orienting a part so that such holes are vertical is S3 work, with rotated setups (Section 5.3). The M0 block's vertical through hole already passes the hole pick. |
+| **D-86** | Architect's call, 2026-12-19, for M1.5 (Section 9.4): the MCP server is the app binary run with `--mcp`, a headless JSON-RPC 2.0 server on stdio, using the same command layer as the UI. It is not a server inside the running window. An in-window server would need an HTTP transport (a new dependency under the licence rules) and a live link to the open session. The first build's tools and their geometry format are in Section 9.4 (v4.81). Owner confirmed the stdio transport, 2026-12-19 (v4.82). |
 
 ---
 

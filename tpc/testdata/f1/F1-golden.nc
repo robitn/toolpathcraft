@@ -8,7 +8,7 @@ G0 Z25.000
 ; --- OP01 pocket with island, T1 (6.0 mm flat endmill), climb (spec D-71) ---
 T1 M6
 G43 H1
-S12000 M3
+S3000 M3
 M8
 
 ; level Z-2: loops in order outer, island, crescent left (x < 0), crescent right (x > 0)

@@ -1,4 +1,4 @@
-# ToolpathCraft — Technical Specification (v4.84)
+# ToolpathCraft — Technical Specification (v4.85)
 
 > **Status:** Active. Standalone CAM application for a single user. Replaces the Fusion-based design (archived in `archive/Project Specification - Fusion Archive (v2.2).md`).
 > **Project name:** `ToolpathCraft` (alias `tpc`)
@@ -24,6 +24,9 @@
 13. [Open Decisions](#13-open-decisions)
 14. [Resolution Record (2026-12-11)](#14-resolution-record-2026-12-11)
 15. [Parked Idea: Tool-Setup Sync (OD-11, not scheduled)](#15-parked-idea-tool-setup-sync-od-11-not-scheduled)
+
+**Revision notes (v4.85, 2026-12-19):**
+- **Golden spindle within the machine maximum (11.2, D-64).** Owner direction, 2026-12-19: the real spindle maximum is 3000 rpm, and the F1 golden spindle is changed to match. The pocket's S12000 becomes S3000 in `F1-golden.nc`, and `F1.md` says so. The drill's S2000 is within the maximum and is unchanged. The feeds are unchanged, so the cut-shape comparison (D-75) is unaffected; spindle speed is not part of it. The machine feed maximum (600 mm/min in the profile) is still a placeholder until a real machine is available.
 
 **Revision notes (v4.84, 2026-12-19):**
 - **MCP tool and preset tools (9.4, 4.3, D-62, D-64).** Owner direction, 2026-12-19: "Build the tool and preset tools." Three tools are added. `list_tools` gives the user's tool library, each tool's id, kind, `isDrill`, diameter, flutes and presets. `machine_limits` gives the project's maximum spindle speed and feed (null when the machine sets none). `set_operation_tool` sets an operation's tool and preset, as the card does: a drill for `drill.cycle` and a mill otherwise, with the preset one of the tool's (or `""` for the Default preset). A chosen preset stages its linked spindle and feed (D-61, D-62), so a stored speed does not stay in place of the preset's. The reply gives the linked `spindleRpm`, `feedXY` and `feedZ`. The client chooses the tool and the preset from the list, which holds the material; the server applies the linked rule and the machine caps.

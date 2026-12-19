@@ -43,7 +43,8 @@
 * Auto setup and Optimise (9.4) are not built.
 * Operations beyond the pocket, contour and drill are not in the MCP tool set (no delete, move or undo tools yet).
 * Machine limits: the real spindle maximum is 3000 rpm (owner, 2026-12-19). The maximum feed in the CNC12 profile (600 mm/min) is a placeholder until a real machine is available; the owner will edit it then.
-* The F1 golden program (`F1-golden.nc`) uses S12000 and S2000, above the 3000 rpm maximum. The golden test does not check spindle speed, so it still passes. Whether the golden spindles should change is for the owner.
+* Golden spindle (spec v4.85, owner direction, 2026-12-19): `F1-golden.nc` pocket S12000 changed to S3000, and `F1.md` updated. The drill's S2000 is within the maximum and is unchanged. The feeds are unchanged, so the D-75 check still holds.
+* `testdata/f1/f1.tpc` still stores spindle 12000 on OP01 and OP02 (the project file was not changed; the golden is what the owner asked to change).
 
 ## Entry 65 — 2026-12-19
 

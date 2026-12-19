@@ -84,19 +84,32 @@ const ORIGIN_CHOICES = [
   { id: "bottom-back-left", label: "Bottom back left" },
   { id: "bottom-back-right", label: "Bottom back right" },
 ];
-const originChoice = ref("");
+// The point a choice names on the stock box of the document (the summary's stockMin and stockMax).
+function choicePoint(id: string, lo: number[], hi: number[]): number[] {
+  const x = id.includes("left") ? lo[0] : id.includes("right") ? hi[0] : (lo[0] + hi[0]) / 2;
+  const y = id.includes("front") ? lo[1] : id.includes("back") ? hi[1] : (lo[1] + hi[1]) / 2;
+  const z = id.startsWith("top") ? hi[2] : lo[2];
+  return [x, y, z];
+}
 
 function setOriginFromChoice(e: Event) {
   const id = (e.target as HTMLSelectElement).value;
   const s = setup.value;
   if (!s || !id) return;
-  originChoice.value = id;
-  const [lo, hi] = [s.stockMin, s.stockMax];
-  const x = id.includes("left") ? lo[0] : id.includes("right") ? hi[0] : (lo[0] + hi[0]) / 2;
-  const y = id.includes("front") ? lo[1] : id.includes("back") ? hi[1] : (lo[1] + hi[1]) / 2;
-  const z = id.startsWith("top") ? hi[2] : lo[2];
-  origin.value = [x, y, z];
+  origin.value = choicePoint(id, s.stockMin, s.stockMax);
 }
+
+// The choice the origin sits on, so the menu shows the current state (its checkmark). Empty when
+// the origin is not a point of the stock box, or the box is flat (every choice would then coincide).
+const originChoice = computed(() => {
+  const s = setup.value;
+  if (!s || s.stockMin.some((v, i) => s.stockMax[i] - v <= 0)) return "";
+  const match = ORIGIN_CHOICES.find((c) => {
+    const p = choicePoint(c.id, s.stockMin, s.stockMax);
+    return p.every((v, i) => Math.abs(v - origin.value[i]) < 1e-6);
+  });
+  return match?.id ?? "";
+});
 
 // Escape is Cancel, as in the managers.
 function onKey(e: KeyboardEvent) {

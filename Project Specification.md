@@ -1,4 +1,4 @@
-# ToolpathCraft — Technical Specification (v4.85)
+# ToolpathCraft — Technical Specification (v4.86)
 
 > **Status:** Active. Standalone CAM application for a single user. Replaces the Fusion-based design (archived in `archive/Project Specification - Fusion Archive (v2.2).md`).
 > **Project name:** `ToolpathCraft` (alias `tpc`)
@@ -24,6 +24,9 @@
 13. [Open Decisions](#13-open-decisions)
 14. [Resolution Record (2026-12-11)](#14-resolution-record-2026-12-11)
 15. [Parked Idea: Tool-Setup Sync (OD-11, not scheduled)](#15-parked-idea-tool-setup-sync-od-11-not-scheduled)
+
+**Revision notes (v4.86, 2026-12-19):**
+- **Later: MCP follows the app live, and the API analyses STEP geometry (9.4, D-86 to be revisited).** Owner direction, 2026-12-19, after first use from Claude Desktop. Three items, not scheduled. (1) The app must show what an LLM client does, live. That needs a shared session, so the in-window server of D-86 is wanted after all. (2) The API needs tools to analyse STEP geometry (faces, holes, pockets, floor heights, bounds), so a client does not unzip the `.tpc` to read the model; Claude did that on first use. (3) Setting up an operation through the API took about as long as by hand. A single tool that builds an operation from a geometry description should cut the number of calls.
 
 **Revision notes (v4.85, 2026-12-19):**
 - **Golden spindle within the machine maximum (11.2, D-64).** Owner direction, 2026-12-19: the real spindle maximum is 3000 rpm, and the F1 golden spindle is changed to match. The pocket's S12000 becomes S3000 in `F1-golden.nc`, and `F1.md` says so. The drill's S2000 is within the maximum and is unchanged. The feeds are unchanged, so the cut-shape comparison (D-75) is unaffected; spindle speed is not part of it. The machine feed maximum (600 mm/min in the profile) is still a placeholder until a real machine is available.

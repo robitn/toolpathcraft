@@ -1,4 +1,4 @@
-# ToolpathCraft — Technical Specification (v4.85)
+# ToolpathCraft — Technical Specification (v4.87)
 
 > **Status:** Active. Standalone CAM application for a single user. Replaces the Fusion-based design (archived in `archive/Project Specification - Fusion Archive (v2.2).md`).
 > **Project name:** `ToolpathCraft` (alias `tpc`)
@@ -24,6 +24,10 @@
 13. [Open Decisions](#13-open-decisions)
 14. [Resolution Record (2026-12-11)](#14-resolution-record-2026-12-11)
 15. [Parked Idea: Tool-Setup Sync (OD-11, not scheduled)](#15-parked-idea-tool-setup-sync-od-11-not-scheduled)
+
+**Revision notes (v4.87, 2026-12-19):**
+- **Setup card origin choices built (8.5, D-83).** Owner direction, 2026-12-19: the origin choices come before new operations. The card has a "Set from stock" choice: Top centre, four Top corners, Bottom centre, or four Bottom corners. A choice sets X, Y and Z once, from the setup's stored stock box; the fields stay editable until OK. Front is the lowest Y, back the highest, left the lowest X, right the highest. Not yet checked in the running app.
+- **Bore operation (owner, 2026-12-19).** A bore is more like an inside contour than a drill: owner's reference screenshot is in Documents. Not scheduled; to be specified before it is built.
 
 **Revision notes (v4.85, 2026-12-19):**
 - **Golden spindle within the machine maximum (11.2, D-64).** Owner direction, 2026-12-19: the real spindle maximum is 3000 rpm, and the F1 golden spindle is changed to match. The pocket's S12000 becomes S3000 in `F1-golden.nc`, and `F1.md` says so. The drill's S2000 is within the maximum and is unchanged. The feeds are unchanged, so the cut-shape comparison (D-75) is unaffected; spindle speed is not part of it. The machine feed maximum (600 mm/min in the profile) is still a placeholder until a real machine is available.

@@ -69,6 +69,35 @@ function setAnchor(i: number, e: Event) {
   stockAnchor.value[i] = (e.target as HTMLSelectElement).value as StockAnchor;
 }
 
+// The origin choices (D-83, spec 8.5): a point of the setup's stock box. Front is the lowest Y and
+// back the highest; left is the lowest X and right the highest. A choice sets X, Y and Z once; the
+// fields stay editable until OK.
+const ORIGIN_CHOICES = [
+  { id: "top-centre", label: "Top centre" },
+  { id: "top-front-left", label: "Top front left" },
+  { id: "top-front-right", label: "Top front right" },
+  { id: "top-back-left", label: "Top back left" },
+  { id: "top-back-right", label: "Top back right" },
+  { id: "bottom-centre", label: "Bottom centre" },
+  { id: "bottom-front-left", label: "Bottom front left" },
+  { id: "bottom-front-right", label: "Bottom front right" },
+  { id: "bottom-back-left", label: "Bottom back left" },
+  { id: "bottom-back-right", label: "Bottom back right" },
+];
+const originChoice = ref("");
+
+function setOriginFromChoice(e: Event) {
+  const id = (e.target as HTMLSelectElement).value;
+  const s = setup.value;
+  if (!s || !id) return;
+  originChoice.value = id;
+  const [lo, hi] = [s.stockMin, s.stockMax];
+  const x = id.includes("left") ? lo[0] : id.includes("right") ? hi[0] : (lo[0] + hi[0]) / 2;
+  const y = id.includes("front") ? lo[1] : id.includes("back") ? hi[1] : (lo[1] + hi[1]) / 2;
+  const z = id.startsWith("top") ? hi[2] : lo[2];
+  origin.value = [x, y, z];
+}
+
 // Escape is Cancel, as in the managers.
 function onKey(e: KeyboardEvent) {
   if (e.key === "Escape" && !busy.value) close();
@@ -148,6 +177,13 @@ async function ok() {
 
         <section>
           <div class="sec">Origin (model mm): the point that becomes the work zero</div>
+          <label class="field">
+            <span class="lbl">Set from stock</span>
+            <select :value="originChoice" @change="setOriginFromChoice">
+              <option value="" disabled>Choose a point</option>
+              <option v-for="c in ORIGIN_CHOICES" :key="c.id" :value="c.id">{{ c.label }}</option>
+            </select>
+          </label>
           <div class="row3">
             <NumField
               v-for="(a, i) in AXES"

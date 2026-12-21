@@ -6,7 +6,18 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import type { DecodedMesh } from "../meshCodec";
 import type { Highlight } from "../picking";
+import type { CutterPreview } from "../cutterPreview";
+import type { EdgeView } from "../session";
 import { SEG_STRIDE } from "../toolpathCodec";
+
+// What a click picks: a model face (the floor of a contour or pocket, a hole) or a model edge (the
+// bottom perimeter of an outside contour, D-88).
+export type PickMode = "face" | "edge";
+
+// Screen distance, in px, within which an edge counts as under the pointer (D-63).
+const PICK_PX = 10;
+// A ray to an edge point may stop this much short of it and still count as unhidden, in mm.
+const OCCLUSION_TOL_MM = 0.2;
 
 export type ViewName = "top" | "bottom" | "front" | "back" | "right" | "left" | "iso";
 export type Projection = "persp" | "ortho";
@@ -43,15 +54,20 @@ export interface ViewportScene {
   setDisplay(key: DisplayKey, on: boolean): void;
   onChange(fn: (a: Angles) => void): () => void;
   angles(): Angles;
-  // Face picking (spec 8.4, D-81). While picking is on, the face under the pointer is outlined
-  // when hovered. A click that does not drag reports that face's number, or null off the part.
-  setPicking(on: boolean, onClick: ((face: number | null) => void) | null): void;
+  // Picking (spec 8.4, D-81, D-88). While picking is on, the face under the pointer (mode "face") or
+  // the visible edge nearest it (mode "edge") is outlined when hovered. A click that does not drag
+  // reports that face's or edge's number, or null when it missed.
+  setPicking(on: boolean, mode: PickMode, onClick: ((id: number | null) => void) | null): void;
+  // The model's edges, drawn while picking is on in edge mode (D-63, D-88).
+  setEdges(edges: EdgeView[]): void;
   // The staged picks, drawn over the part while picking is on.
   setHighlight(h: Highlight): void;
   // Toolpaths (spec 8.2): the drawn operations' paths, and the playback cursor on the path
   // (null hides it).
   setToolpaths(layers: ToolpathLayer[]): void;
   setCursor(p: { x: number; y: number; z: number } | null): void;
+  // The open card's cutter, drawn at the cursor (spec 8.9). Null hides it.
+  setCutter(c: CutterPreview | null): void;
   // The stock boxes, one per setup, in model mm (spec 8.9). An empty box is not drawn. A box with
   // visible false is kept but hidden.
   setStock(boxes: StockBox[]): void;
@@ -137,6 +153,26 @@ export function createScene(container: HTMLElement): ViewportScene {
   scene.add(pathLayer, cursorMarker);
   let cursorPoint: { x: number; y: number; z: number } | null = null;
 
+  // The cutter (spec 8.9): the open card's tool, or the selected operation's. A translucent flute
+  // section of the tool diameter rises from the cursor, the toolpath point, by the flute length. The
+  // shank section sits on it at the shank diameter, up to the overall length. Both turn depth
+  // testing off and draw last, so they show over the part and the toolpaths without occlusion. The
+  // unit cylinder is scaled to each section, in mm.
+  const cutterGeo = new THREE.CylinderGeometry(0.5, 0.5, 1, 32);
+  cutterGeo.rotateX(Math.PI / 2); // Y up becomes Z up
+  cutterGeo.translate(0, 0, 0.5); // base at the origin, top at z = 1
+  const cutterMaterial = (color: number, opacity: number) =>
+    new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthTest: false, depthWrite: false });
+  const fluteMesh = new THREE.Mesh(cutterGeo, cutterMaterial(0x8fb8de, 0.3));
+  const shankMesh = new THREE.Mesh(cutterGeo, cutterMaterial(0x8fb8de, 0.15));
+  fluteMesh.renderOrder = 999;
+  shankMesh.renderOrder = 999;
+  const cutterGroup = new THREE.Group();
+  cutterGroup.add(fluteMesh, shankMesh);
+  cutterGroup.visible = false;
+  scene.add(cutterGroup);
+  let cutterSize: CutterPreview | null = null;
+
   // The stock boxes (spec 8.9). Translucent faces with a thin edge outline. The faces write no
   // depth, so the part and the toolpaths show through them.
   const stockLayer = new THREE.Group();
@@ -156,9 +192,23 @@ export function createScene(container: HTMLElement): ViewportScene {
   const hoverLayer = new THREE.Group();
   scene.add(highlightLayer, hoverLayer);
   let pickOn = false;
-  // Called with the picked face's number, or null when the pointer was not over the part.
-  let onPickClick: ((face: number | null) => void) | null = null;
+  let pickMode: PickMode = "face";
+  // Called with the picked face's or edge's number, or null when the pointer missed the part.
+  let onPickClick: ((id: number | null) => void) | null = null;
   let hoverFace: number | null = null;
+
+  // Model edges for picking an outside contour (D-88). Pickable edges are light, the rest dim. The
+  // hovered edge is outlined in white, and the edges show only in edge mode.
+  interface EdgeGeo {
+    id: number;
+    pickable: boolean;
+    pts: [number, number, number][];
+  }
+  let edgeGeo: EdgeGeo[] = [];
+  let hoverEdge: number | null = null;
+  const edgeLayer = new THREE.Group();
+  const edgeHoverLayer = new THREE.Group();
+  scene.add(edgeLayer, edgeHoverLayer);
   let highlight: Highlight = { outline: null, islands: [], points: [] };
 
   function clearGroup(g: THREE.Group) {
@@ -226,7 +276,9 @@ export function createScene(container: HTMLElement): ViewportScene {
   function lineObject(positions: number[], color: number, opacity: number, onTop = false): THREE.LineSegments {
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-    const m = new THREE.LineBasicMaterial({ color, transparent: opacity < 1, opacity });
+    // Overlays are transparent too: three.js draws opaque objects before transparent ones whatever their
+    // renderOrder, and with the depth test off a later opaque line would not be able to cover an earlier one.
+    const m = new THREE.LineBasicMaterial({ color, transparent: opacity < 1 || onTop, opacity });
     if (onTop) {
       m.depthTest = false;
     } else {
@@ -250,6 +302,7 @@ export function createScene(container: HTMLElement): ViewportScene {
   }
 
   function placeCursor() {
+    placeCutter();
     if (!cursorPoint) {
       cursorMarker.visible = false;
       return;
@@ -257,6 +310,24 @@ export function createScene(container: HTMLElement): ViewportScene {
     cursorMarker.position.set(cursorPoint.x, cursorPoint.y, cursorPoint.z);
     cursorMarker.scale.setScalar(Math.max(0.6, radius * 0.012));
     cursorMarker.visible = displayOn.toolpath;
+  }
+
+  // The cutter is drawn at the cursor, with the toolpath display, and only while the tool has a size.
+  // The flute section runs to the flute length, and no further than the overall length. The shank
+  // takes the rest. A shank diameter of zero falls back to the tool diameter.
+  function placeCutter() {
+    const c = cutterSize;
+    const show = displayOn.toolpath && cursorPoint !== null && c !== null && c.diameter > 0 && c.overallLength > 0;
+    cutterGroup.visible = show;
+    if (!show || !cursorPoint || !c) return;
+    cutterGroup.position.set(cursorPoint.x, cursorPoint.y, cursorPoint.z);
+    const flute = c.fluteLength > 0 ? Math.min(c.fluteLength, c.overallLength) : c.overallLength;
+    const shank = c.overallLength - flute;
+    fluteMesh.scale.set(c.diameter, c.diameter, flute);
+    shankMesh.visible = shank > 0;
+    const shankDia = c.shankDiameter > 0 ? c.shankDiameter : c.diameter;
+    shankMesh.position.z = flute;
+    shankMesh.scale.set(shankDia, shankDia, Math.max(shank, 1e-6));
   }
 
   function rebuildPaths(layers: ToolpathLayer[]) {
@@ -353,10 +424,29 @@ export function createScene(container: HTMLElement): ViewportScene {
     }
   }
 
+  function rebuildEdges() {
+    clearGroup(edgeLayer);
+    if (!pickOn || pickMode !== "edge") return;
+    const pickable = edgeGeo.filter((e) => e.pickable).flatMap((e) => polylineSegments(e.pts));
+    const other = edgeGeo.filter((e) => !e.pickable).flatMap((e) => polylineSegments(e.pts));
+    edgeLayer.add(lineObject(pickable, 0x8fa6b8, 0.9, true));
+    edgeLayer.add(lineObject(other, 0x3b4550, 0.7, true));
+  }
+
+  function rebuildEdgeHover() {
+    clearGroup(edgeHoverLayer);
+    if (!pickOn || pickMode !== "edge" || hoverEdge === null) return;
+    const e = edgeGeo.find((x) => x.id === hoverEdge);
+    if (!e) return;
+    const obj = lineObject(polylineSegments(e.pts), 0xffffff, 1, true);
+    obj.renderOrder = 2;
+    edgeHoverLayer.add(obj);
+  }
+
   // The overlay of the hovered face: its triangles, drawn over the part.
   function rebuildHover() {
     clearGroup(hoverLayer);
-    if (!pickOn || hoverFace === null || !meshData) return;
+    if (!pickOn || pickMode !== "face" || hoverFace === null || !meshData) return;
     const { positions, indices, faceOfTriangle } = meshData;
     const out: number[] = [];
     for (let t = 0; t < faceOfTriangle.length; t++) {
@@ -398,6 +488,46 @@ export function createScene(container: HTMLElement): ViewportScene {
     return face === undefined || face === NO_FACE ? null : face;
   }
 
+  // The visible edge nearest the pointer, within PICK_PX (D-63, D-88). Each segment is measured at
+  // its closest point to the pointer, and a segment hidden behind the part is skipped.
+  const edgeRay = new THREE.Raycaster();
+  function visibleFromCamera(point: THREE.Vector3): boolean {
+    if (!partMesh) return true;
+    const dir = point.clone().sub(camera.position);
+    const dist = dir.length();
+    edgeRay.set(camera.position, dir.normalize());
+    const hit = edgeRay.intersectObject(partMesh, false)[0];
+    return !hit || hit.distance > dist - OCCLUSION_TOL_MM;
+  }
+  function nearestEdge(p: { x: number; y: number }): number | null {
+    if (!pickOn || pickMode !== "edge" || edgeGeo.length === 0) return null;
+    const w = container.clientWidth || 1;
+    const h = container.clientHeight || 1;
+    const toScreen = (v: THREE.Vector3) => {
+      const q = v.clone().project(camera);
+      return { x: ((q.x + 1) / 2) * w, y: ((1 - q.y) / 2) * h };
+    };
+    let best: { id: number; d: number } | null = null;
+    for (const e of edgeGeo) {
+      if (!e.pickable) continue;
+      for (let i = 0; i < e.pts.length - 1; i++) {
+        const a = e.pts[i];
+        const b = e.pts[i + 1];
+        const sa = toScreen(new THREE.Vector3(...a));
+        const sb = toScreen(new THREE.Vector3(...b));
+        const ab = [sb.x - sa.x, sb.y - sa.y];
+        const len2 = ab[0] * ab[0] + ab[1] * ab[1];
+        const t = len2 < 1e-12 ? 0 : Math.min(1, Math.max(0, ((p.x - sa.x) * ab[0] + (p.y - sa.y) * ab[1]) / len2));
+        const d = Math.hypot(sa.x + t * ab[0] - p.x, sa.y + t * ab[1] - p.y);
+        if (d > PICK_PX || (best && d >= best.d)) continue;
+        const world = new THREE.Vector3(a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2]));
+        if (!visibleFromCamera(world)) continue;
+        best = { id: e.id, d };
+      }
+    }
+    return best ? best.id : null;
+  }
+
   const canvas = renderer.domElement;
   const localXY = (e: PointerEvent) => {
     const r = canvas.getBoundingClientRect();
@@ -414,11 +544,20 @@ export function createScene(container: HTMLElement): ViewportScene {
     downAt = null;
     // A drag orbits and does not pick (spec 8.4).
     if (moved > 4) return;
-    onPickClick?.(faceAt(p));
+    onPickClick?.(pickMode === "edge" ? nearestEdge(p) : faceAt(p));
   };
   const onMove = (e: PointerEvent) => {
     if (!pickOn) return;
-    const face = faceAt(localXY(e));
+    const p = localXY(e);
+    if (pickMode === "edge") {
+      const id = nearestEdge(p);
+      if (id !== hoverEdge) {
+        hoverEdge = id;
+        rebuildEdgeHover();
+      }
+      return;
+    }
+    const face = faceAt(p);
     if (face !== hoverFace) {
       hoverFace = face;
       rebuildHover();
@@ -598,12 +737,22 @@ export function createScene(container: HTMLElement): ViewportScene {
     setDisplay,
     onChange,
     angles,
-    setPicking(on: boolean, onClick: ((face: number | null) => void) | null) {
+    setPicking(on: boolean, mode: PickMode, onClick: ((id: number | null) => void) | null) {
       pickOn = on;
+      pickMode = mode;
       onPickClick = onClick;
       hoverFace = null;
+      hoverEdge = null;
       rebuildHover();
+      rebuildEdges();
+      rebuildEdgeHover();
       rebuildHighlight();
+    },
+    setEdges(edges: EdgeView[]) {
+      edgeGeo = edges.map((e) => ({ id: e.id, pickable: e.pickable, pts: e.points }));
+      hoverEdge = null;
+      rebuildEdges();
+      rebuildEdgeHover();
     },
     setHighlight(h: Highlight) {
       highlight = h;
@@ -616,6 +765,10 @@ export function createScene(container: HTMLElement): ViewportScene {
     setCursor(p: { x: number; y: number; z: number } | null) {
       cursorPoint = p;
       placeCursor();
+    },
+    setCutter(c: CutterPreview | null) {
+      cutterSize = c;
+      placeCutter();
     },
     setStock(boxes: StockBox[]) {
       rebuildStock(boxes);
@@ -639,6 +792,9 @@ export function createScene(container: HTMLElement): ViewportScene {
       clearGroup(highlightLayer);
       clearGroup(hoverLayer);
       disposeObject(cursorMarker);
+      cutterGeo.dispose();
+      (fluteMesh.material as THREE.Material).dispose();
+      (shankMesh.material as THREE.Material).dispose();
       renderer.dispose();
       renderer.domElement.remove();
     },

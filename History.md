@@ -9,6 +9,323 @@
 
 ---
 
+## Entry 78 — 2026-12-20
+
+**Summary:** Several bores in one operation, and Adaptive, Slot and Bore lift to retract height, not clearance, between moves (spec v5.01, D-97 amended, D-98).
+
+**What changed**
+* `DrillPoint` gains an optional `radius`; a bore is a point with the hole's radius. `command.rs` `check_geometry_kind` takes a bore as points with a radius and a bottom (no outline); `update.rs` checks each bore point's centre and radius against the model's circular edges (`check_bore`). `plan.rs` `bore_plan` returns one path per hole; each hole is cut in full (every level) before the next. MCP `set_geometry` accepts `[x, y, radius]` points. The two-vertex circular outline of Entry 77 is removed (the `circle_of` helper too).
+* `plan.rs` `lift_and_drop` now takes the retract height. A tool already above retract (the approach after a tool change, at clearance) crosses where it is, so the first move stays at clearance; every later lift and crossing in Adaptive, Slot and Bore is at retract. The end-of-operation lift to clearance when the next operation changes tool is unchanged. Facing is unchanged (its lift is to clearance, D-94).
+* Frontend: the bore pick shares the drill pick (`clickHole`): a click adds or removes a hole, the holes share one bottom, the card shows the count and diameters; stored radius round-trips (`session.ts` `Geometry.points[].radius`, `picking.ts`).
+
+**Checks**
+* Tests: `an_adaptive_pocket_lifts_to_retract_before_every_move_across` (replaces the clearance test), `a_bore_lifts_to_retract_between_levels_not_to_clearance`, `two_bores_are_each_cut_in_full_and_crossed_at_retract`, the bore model check with a radius, and a bore with no radius refused. `cargo test --workspace` passes (tpc-core 281); `cargo clippy --workspace --all-targets` clean; `vue-tsc --noEmit` clean.
+* Not checked in the running app this session: the multi-hole pick and the posted G-code of a two-bore part (covered by planner tests only).
+
+**Open**
+* Facing's help text says it lifts to retract between passes but it lifts to clearance (D-94). Retract height is user-set: the machinist must keep it above any clamp the tool crosses.
+* A saved project with a v5.00 bore (circular outline) no longer plans; v5.00 was never committed.
+
+## Entry 77 — 2026-12-20
+
+**Summary:** The Bore strategy is built (spec v5.00, 5.9, D-97): a new `bore.spiral` strategy and Bore ribbon button that clear a round hole picked by its wall, with a helix at each stepdown level, a spiral out to the wall, and the wall circle as two arcs. Checked in the desktop app and posted to G-code.
+
+**What was built**
+* `tpc-core/src/bore.rs` (new): `path()` gives one level's XY path: helix at the centre (path radius held within 0.9 x the tool radius, so no core stands), an Archimedean spiral at the stepover pitch (2 degree steps), and the wall circle's start angle. Refuses a tool as big as the bore ("use a drill").
+* `strategy.rs`: `bore.spiral` (kind Pocket), group `BORE_PASSES` (stepdown 0.5 x D, stepover 0.4 x D, stock to leave, cut direction) plus the Adaptive Entry group; `OpSettings.bore`. `plan.rs`: `bore_plan`, `circle_of`, and an emission arm (lift to clearance, rapid to 1 mm above the level below the first, helix, spiral, two wall arcs). `profile.rs` and `project_commands.rs`: allow-list and label "Bore".
+* Geometry is the pocket's `outline`, as a circle of two vertices with bulge 1 (a change from the approved design, which put a radius on drill points: this needs no file-format change, so one bore per operation). `command.rs`: a bore outline takes two vertices; `update.rs`: a bore is checked as a circle against the model's circular edges, not vertex by vertex.
+* Frontend: Bore button (new icon `20-bore.svg`) in the Drill section, `picking.ts` bore mode (`clickBore` uses the existing `pick_hole`), the card's Geometry tab shows the bore diameter and floor Z, the profile dialog lists Bore.
+
+**Checks**
+* 9 engine tests (independent cutting simulation: whole disc cleared; median load = stepover within 20 percent; peak under twice it) and 6 planner and model-check tests. Mutation checks: doubling the pitch fails the pitch and load tests; removing the helix clamp fails its test; removing the lift fails the lift test.
+* `cargo test --workspace` passes (tpc-core 280, src-tauri 45 and 1 ignored); `cargo clippy --workspace --all-targets` clean; `vue-tsc --noEmit` clean.
+* In the app, on a copy of the owner's part (the 40.5 mm hole, floor Z -9.8, 6.35 mm tool): the wall pick gave diameter 40.500 and floor -9.8 and drew the circle at the floor. The posted program has four levels (Z -3.175, -6.35, -9.525, -9.8), a helix, a spiral and two wall arcs at radius 17.075 each, no cut beyond that radius, a lift to Z25 between levels and a rapid to 1 mm above the next level.
+
+**Open**
+* Several bores in one operation; a short retract inside the cleared disc between levels; a held slug on a through bore; arc-fitted spirals (the spiral is about 180 G1 lines a turn).
+
+**Test data created** (kept, nothing committed): `~/Developer/TPC_SandBucket/bore-check.tpc` (a copy of the owner's project with OP03 Bore 1) and `bore-check.nc`. The dev app I started was stopped.
+
+---
+
+## Entry 76 — 2026-12-20
+
+**Summary:** Fixed the picked-outline highlight being hidden under the model's edge lines in an Outside-profile pick, and checked that the Contour's Stock edge roughing clears a stock larger than the part.
+
+**Highlight**
+* `viewport/scene.ts` `lineObject`: overlay (`onTop`) lines are now transparent. Three.js draws opaque objects before transparent ones whatever the `renderOrder`, so the translucent grey edge layer drew over the opaque orange outline and the hovered white edge. Type check clean. Not yet seen in the app: the Outside profile button did not respond to a scripted click in the last session.
+
+**Stock edge roughing (D-87), checked on a copy of "adaptive clearing outside-in.tpc"**
+* OP01 Contour 1 (T6 6.35 mm, floor Z -25, stepdown 2.12, stepover 2.54): roughing none -> stockEdge raised the toolpath from 216 to 1440 blocks. A swept-area map built from the posted G-code (tool radius 3.175 mm) shows the stock beside the part's lower stem fully covered and a thin finishing ring round the rest.
+* Machining note: full-width cut at the start of each roughing pass and at inside corners; every pass lifts to clearance.
+
+**Test data created** (kept, nothing committed): `~/Developer/TPC_SandBucket/contour-rough-check.tpc` (a copy of the owner's project; the roughing change was not saved into it) and `contour-rough-check.nc`. The dev app I started was stopped.
+
+---
+
+## Entry 75 — 2026-12-20
+
+**Summary:** Fix for the trochoidal slot with a smaller tool (spec v4.99, 5.8): the loops and the helix stopped about one slot width short of each flat end, so the wall pass cut a near full-width slot there.
+
+**Cause and fix**
+* In `trochoid.rs`, stations are isolines of the distance from one end cell. Near a flat end those are arcs round the corner, not cross-sections, and the end-trim (keep stations with reach at least 0.85 of the local maximum) drops them until they span the slot. The shorter the slot is relative to the tool (a smaller tool gives a wider loop region), the longer the loss: about 4 mm at each end for a 3 mm tool in an 8 mm slot.
+* The station line is now carried on at both ends in steps of a quarter advance, along the direction of the last window of stations, re-centred across the slot (roomiest point within half a tool radius) while the reach stays at least 0.85 of the end reach. The helix station is the first, so the helix sits at the end of the slot.
+
+**Checks**
+* New test `a_smaller_tool_still_clears_the_slot_ends` (40 x 8 slot, tool radii 3, 2, 1.5; independent cutting simulation with the wall pass run after the loops): loops reach within 0.3 r of both ends, and the wall pass's widest cut away from the corners is at most 1.4 r. Before the fix: radius 2 gave 3.3 mm and radius 1.5 gave 3.0 mm (a full slot); after: 1.45 mm and 1.85 mm; radius 3 unchanged (0.45 mm). Material left before the wall pass went from 34.2 to 17.9 mm2 (r 2) and 39.2 to 19.5 mm2 (r 1.5).
+* `cargo test --workspace` passes (tpc-core 265); `cargo clippy --workspace --all-targets` clean.
+
+**Open**
+* The wall pass still takes up to about 0.6 of the diameter at the slot's end corners (a round tool cannot reach them with loops).
+* Not yet re-checked in the desktop app with a smaller tool.
+* My edit under `crates/` restarted the owner's running `tauri dev`; any unsaved project in it was dropped.
+
+---
+
+## Entry 74 — 2026-12-20
+
+**Summary:** The trochoidal slot is built (spec v4.98, 5.8, D-96): a new `slot.trochoidal` strategy and Slot ribbon button that clear a slot with circular loops advancing along it, from a helix entry, then the exact wall loops. Checked in the desktop app and posted to G-code.
+
+**What was built**
+* `tpc-core/src/trochoid.rs` (new): `slot()` builds stations from isolines of the distance field from one end, one advance apart; each loop (32 points per turn) has radius equal to the clear distance to the wall at the station less a gap; flat slot ends are trimmed; helix at the first roomy station then one forward chain (a backward chain only if the helix is more than an advance from the start). Climb is clockwise, conventional counter-clockwise. It refuses regions wider than 3 diameters and hairline regions.
+* `adaptive.rs` refactored to share `Grid`, `Raster`, `finish`, `Clear` and helpers (`pub(crate)`); its 15 tests still pass.
+* `strategy.rs`: `slot.trochoidal` (kind Pocket), group `TROCHOID_PASSES` (stepdown 1 x D, advance 0.1 x D, stock to leave, cut direction) plus the adaptive Entry group; `OpSettings.trochoidal`; the advance travels in `stepover`. `plan.rs`: the adaptive emission arm also serves trochoidal; an open outline is refused. `profile.rs`: an old profile also allows `slot.trochoidal`.
+* Frontend: Slot ribbon button (new icon `19-trochoidal-slot.svg`), profile dialog strategy list, label "Advance per loop"; `project_commands.rs` label "Slot".
+
+**Checks**
+* 9 engine tests and 3 planner tests: helix at one end then loops, all inside the walls, full coverage against an independent cutting simulation, engagement against the advance (per-loop snapshot), climb and conventional turning direction (mutation check: flipping the sign fails both), determinism, refusal of a wide region and a hairline region, an L-shaped slot, an open outline refused.
+* Measured, 40 x 8 slot, 6 mm tool, advance 0.6 mm: median engagement 0.604 mm, 95th percentile 1.69 mm, peak 1.83 mm at the walls. Only the four corners a round tool cannot reach are left.
+* `cargo test --workspace` passes (tpc-core 264, src-tauri 45 and 1 ignored); `cargo clippy --workspace --all-targets` clean; `vue-tsc --noEmit` clean.
+* In the app (60 x 40 x 10 block, 40 x 8 slot floor at Z-4, 6.35 mm tool): Slot button, floor face picked (outline 4 vertices, floor Z-4), a row of loops along the slot from a helix at the right end. The G-code shows `G2 ... Z-0.100` helix arcs from Z0 to Z-4, about 1650 motion lines, lifts `G0 Z25 / G0 X Y / G0 Z2 / G1 Z-4 F100` between chains, and the wall loop at X +/-16.825, Y +/-0.825 (the tool-centre limits).
+
+**Open**
+* Loop sides at the walls run up to about three times the advance. No chip-thinning boost, arc fitting or "stay at depth" link; every chain lifts to clearance.
+* Branched slots use one slot path; flat slot ends are left to the wall pass; open outlines are unsupported.
+* A helix in a slot only 1.65 mm wide for the tool centre is a small circle at 3 degrees: it takes 40 turns to reach Z-4. A larger ramp angle in the Entry tab shortens it.
+
+**Test data created** (kept, nothing committed): `~/Developer/TPC_SandBucket/slot-check.step` (block with a slot, made in SolidCraft), `slot-check.tpc` (Slot operation OP01, T6 6.35 mm) and `slot-check.nc`. The dev app I started was stopped.
+
+---
+
+## Entry 73 — 2026-12-20
+
+**Summary:** The adaptive pocket is built (spec v4.97, 5.7, D-95): a new `pocket.adaptive` strategy that clears each level with rings of constant radial engagement from a helix entry, then the exact wall loops. Checked in the desktop app and posted to G-code.
+
+**What was built**
+* `tpc-core/src/adaptive.rs` (new): the engine. It rasterises the tool-centre region, grows a fast-marching distance field from the entry, and takes ring k as the contour of the field k engagements out (marching squares, then smoothing and simplification). Connected regions each get an entry at their roomiest cell: a helix when it fits, a plunge when it does not. A distance-to-cleared-ground field gives the plunge point for each wall loop. Deterministic: scan order, no random numbers.
+* `strategy.rs`: strategy `pocket.adaptive` (kind Pocket, so geometry, depth rules and tool fit are the pocket's), groups Passes (stepdown 1 x D, optimalLoad 0.12 x D, stock to leave, cut direction) and Entry (helixDiameter 0.5 x D, rampAngle 3). `OpSettings` gained `adaptive`, `helix_diameter`, `ramp_angle`; the optimal load travels in `stepover`. `profile.rs`: an old profile also allows `pocket.adaptive`.
+* `plan.rs`: `adaptive_levels` (islands per level as D-88, cached per standing set; open outline uses the stock grown a tool radius less 1.5 loads; wall loops from `pocket_levels_sided`, so an island meeting the wall is clipped) and the emission arm: lift to clearance, cross, drop to the feed height, helix in half-turn arcs (Z interpolated) with a flat turn, rings, then wall loops entered from cleared ground. `Planner::lift_and_drop`, `helix`, `cut_segs`.
+* `tpc-geom/src/offset.rs`: `Footprint::from_pline` and `bounds`; `vertex_points` and `rotate_start`.
+* Frontend: Adaptive ribbon button enabled, profile dialog strategy list, labels Optimal load, Helix diameter and Ramp angle; `project_commands.rs` label "Adaptive".
+
+**Checks**
+* Engine tests use an independent fine raster (a cutting simulation, engagement measured against the material before each chain). 60 x 40 pocket, 6 mm tool, 0.72 mm load: median 0.81 mm, 95th percentile 1.03 mm, peak 1.5 mm after the entry. Rings and wall loop leave only the four corners a round tool cannot reach. Rings stay inside the tool-centre region; an island is never entered; two separate regions get two helices; a narrow slot plunges; climb is clockwise and conventional the reverse; the same input gives the same chains; the wall-loop plunge point has no material under the cutter.
+* Planner tests: the helix descends no steeper than the ramp angle; every cross-move is at clearance (mutation check: it failed with the lift removed); the path stays inside the walls and outside the island; an open outline reaches the stock corner; conventional reverses the helix.
+* `cargo test --workspace` passes (tpc-core 252, src-tauri 45 and 1 ignored); `cargo clippy --workspace --all-targets` clean; `vue-tsc --noEmit` clean.
+* Release timing: 60 x 40 mm 75 ms, 120 x 80 mm 0.3 s, 120 x 80 mm with a 3 mm tool 1.6 s.
+* In the app (scratch project, F1 pocket floor, 6.35 mm tool): two helices (the island splits the ring domain), rings clipped by the island and walls, wall and island loops last. The posted G-code shows `G1 Z0.000 F100`, half-turn `G2 ... Z-0.250` arcs down to -4, a flat turn, ring moves, then `G0 Z25 / G0 X Y / G0 Z2 / G1 Z-4 F100` between chains.
+
+**Open**
+* Rings near the entry hole and where fronts meet run up to about twice the optimal load; no chip-thinning feed boost or corner slowing yet.
+* Every chain lifts to clearance (owner choice). A 120 x 80 mm pocket makes about 170 chains, so a "stay at depth in cleared ground" link is worth adding.
+* The ring polylines are not arc-fitted, so the G-code is many short lines (about 1250 lines for the whole scratch program).
+* Trochoidal slotting is the next, separate strategy.
+
+**Test data created** (kept, nothing committed): `~/Developer/TPC_SandBucket/adaptive-check.tpc` (F1 with an added OP08 Adaptive, T6 6.35 mm, the F1 pocket floor picked) and `adaptive-check.nc`. Earlier scratch files remain. The dev app I started was stopped.
+
+---
+
+## Entry 72 — 2026-12-20
+
+**Summary:** Facing is built (spec v4.96, 5.6, D-94): a parallel-pass strategy over the whole stock top, with a new face-mill tool type, the Facing ribbon button, card and top-face pick. Checked in the desktop app and posted to G-code.
+
+**Decisions** (owner answers, 2026-12-20)
+* Region: the whole stock top. Pattern: one way by default, zig-zag as an option. Depth: a picked top face, else a skim (0.5 mm). Tools: a flat endmill or a new `face_mill` type.
+* The in-air handling raised after D-93 does not arise for facing: every plunge, turn and lift is outside the stock.
+* Adaptive (parallel, trochoidal) is next; D-20 and OD-13 (S2, needs an engagement model) are to be settled when it starts.
+
+**Work completed**
+1. **Strategy** `face.parallel` (`Kind::Face`, `strategy.rs`): stepdown, stepover (default 0.6 x diameter), pattern, direction (long side, short side, angle), angle, edge clearance, skim depth, axial stock to leave, cut direction.
+2. **Planner** (`plan.rs`): `face_lines` gives evenly spaced lines with the first engaging one stepover; ends are a tool radius plus the margin outside the stock; one way or zig-zag; a zig-zag link that would near the stock lifts. Between passes the tool lifts to clearance height, crosses, and rapids to the feed height before the plunge feed. The first version crossed at retract height as one diagonal move from cut depth on a per-axis machine; the owner asked for the lift to clearance, and the lift is now its own move.
+3. **Tools:** `ToolKind::FaceMill` (library file text `face_mill`, label "Face mill"); `tool_fits` decides which tools an operation takes, and the card lists only those. A profile saved before facing allows it (`MachineProfile::allows_strategy`).
+4. **Geometry and pick:** a facing takes no loops or points; `pick_top_face` returns a horizontal face's Z for the card's optional pick.
+5. **UI:** Facing ribbon button, card (Geometry tab text, Passes fields), browser icon, machine strategy list, tool dialog label, tool dropdown filter.
+6. **Tests (8 new, tpc-core 227 -> 235):** coverage and even spacing, climb and conventional, zig-zag turns without lifts, depth levels and skim, tool fit, a profile saved before facing, plunge from the feed height, and a sweep of 6 diameters x 3 stepovers x 5 directions x 2 patterns x 2 cut directions. A deliberately broken pass count made them fail.
+
+**Checks**
+* `cargo test --workspace`: tpc-core 235 passed, src-tauri 45 passed, 1 ignored; clippy clean; `vue-tsc --noEmit` passes.
+* In the app (scratch project `TPC_SandBucket/face-check.tpc`, F1 plus OP07 Facing): one-way passes with the 6.35 mm endmill; top-face pick (Z -4) staged and applied; posted G-code reads `G0 Z5`, plunge, `G1 X34.175 F300` on 3.636 mm spacing; zig-zag draws one serpentine; a 50 mm face mill gives two passes.
+* The plunge change (feed height before the plunge feed) cut the playback time of the scratch program from 8:38 to 8:03.
+* The lift to clearance: a new test fails on the old crossing ("a rapid across at Z 5 instead of clearance 25") and passes now (tpc-core 236). Checked in the app on `face-check.tpc` with the 50 mm face mill, one way: the posted program reads `G1 X56 F300`, `G0 Z25`, `G0 X-56 Y-5`, `G0 Z2`, `G1 Z-4 F100`.
+
+**Test data created** (kept, not committed): `TPC_SandBucket/face-check.tpc` and `face-check.nc`, `f1d81-pre-restart.tpc`; the library tool T8 "50mm face mill (test)", 50 mm, 5 teeth. Scratch copies are under `/tmp`.
+
+**Open**
+* The insert corner radius of a face mill is not modelled; the library dialog shows no corner radius for the type.
+* The MCP server has no pick for a facing's top face yet; a facing with no pick skims.
+* A pick of a horizontal face does not check that it faces up.
+
+---
+
+## Entry 71 — 2026-12-20
+
+**Summary:** Two Contour Floor clear reports. The path missing after OK is fixed (frontend, checked in the app). The path not looping round to clear all the material (reproduced at radial stock 0.2 mm) is fixed in the planner (spec v4.95, D-93). My own mistake lost the owner's unsaved project session.
+
+**Decisions**
+* **Path refresh after a cleared card (fixed).** The toolpath store reads an operation's path when its hold-back ends. Frontend only, so it hot-reloads.
+* **Open-outline clear (D-93, fixed).** With an island standing, the clear is the island's own offset rings, kept whole, until a ring passes the farthest stock point; `touches_stock` now tests chords and arcs, not vertices. Supersedes D-92's stock-edge stepping for that case. Trade-off: some outer rings partly run in air.
+
+**Work completed**
+1. **Reproduced bug 1 in the app** on F1-d81 OP05: Clear, floor re-pick, OK. The path was missing and the playback bar read "loading". After the fix the path draws at once.
+2. **Bug 2 reproduced** at radial 0.2 on F1-d81 OP05 (6 mm, stepover 2.4): the boss ring at y = 20.6 coincides with the stepped-in stock ring, the boolean pinches the level into two C-shaped pieces and the top and bottom stretches are lost. A sweep over tool diameter, stepover and allowance found uncut stock in 16 of 96 combinations (details in the spec note). Worked out in a copy under `/tmp`, so the running app was not disturbed.
+3. **Fix** in `plan.rs` (`open_island_rings`, `farthest_from_islands`, `touches_stock` with Liang-Barsky on chords and sampled arcs).
+4. **Tests:** two regression tests added, both fail on the old planner and pass now; `check_the_surround_clear` takes a radial allowance and checks coverage and gouging.
+5. **Checked in the app** (F1-d81 OP05, radial 0.2): the rings round the boss are full loops, no C pieces.
+
+**Checks**
+* `cargo test --workspace`: tpc-core 227 passed (225 + 2 new), src-tauri 45 passed, 1 ignored; `vue-tsc --noEmit`: passes. A 280-combination sweep (8 diameters x 7 stepovers x 5 allowances x 2 depths): no uncut stock, no gouge.
+
+**Open**
+* The owner's earlier live OP05 planned 92 blocks against 84 in the saved file, so it used other settings. Those are lost; the tool, stepover and allowances are needed to match the case.
+* **My mistake:** a temporary test I added to `plan.rs` made `tauri dev` restart the app at 14:33:39 while the owner's F1-d81 session had unsaved edits (orange dot). That session is lost. While fixing bug 2 I saved the app's state to `TPC_SandBucket/f1d81-pre-restart.tpc` before the planner edit restarted the app; the app now has that file open. Memory note `dev-app-rebuild-drops-unsaved` now says any edit under `crates/` or `src-tauri/` does this, including scratch tests, and to look for the dirty dot first.
+
+---
+
+## Entry 70 — 2026-12-20
+
+**Summary:** The viewport draws the cutter at the playback cursor (spec v4.94) as a flute section and a shank section, in translucent blue with depth testing off. It follows the open card's staged tool, and the selected operation's saved tool when no card is open. Checked in the running app on a scratch project.
+
+**Decisions**
+* **Which tool (owner choice, then a correction).** The card's tool, staged choice included, while a card is open. With no card open, the selected operation's saved tool. The first build drew only while a card was open, so playback showed nothing.
+* **Shape (owner correction).** The first build was one cylinder of diameter × overall length, a plain pole. It is now the flutes (tool diameter, flute length) with the shank (shank diameter) above, up to the overall length. Ball ends, neck length and the holder are not drawn.
+* **Depth testing off, low opacity (owner choice).** The cutter shows over the part even inside material. Flutes 0.3, shank 0.15.
+
+**Work completed**
+1. **Rust** (`src-tauri/src/project_commands.rs`). `ToolStatus` and `ToolChoice` carry `flute_length`, `shank_diameter` and `overall_length`.
+2. **Frontend.** `src/cutterPreview.ts` holds the card's tool (`cardCutter`) and the selected operation's tool, and exports the one to draw. `OperationPanel.vue` publishes the card's tool. `session.ts` has the new fields.
+3. **Scene** (`src/viewport/scene.ts`). Two unit cylinders in a group, base at the cursor, scaled in mm. `depthTest` and `depthWrite` are off, `renderOrder` is 999.
+
+**Checks**
+* `vue-tsc --noEmit`: passes. `cargo test` in `src-tauri`: 45 passed, 0 failed, 1 ignored.
+* Running app, scratch project `TPC_SandBucket/cylinder-check.tpc` (OP01 contour, T6 6.35 mm), driven through the desktop window: the selected operation shows its tool with no card open. Staging T7 12.7 mm widens it. Staging the T4 3.3 mm drill shows the 6 mm shank over thin flutes. Cancel returns it to the saved tool. The size was not measured against the tool.
+
+**Open**
+* The cursor is taken as the tool tip (the base sits on it in the window), and library lengths as mm. Neither is measured.
+* Two Vue "computed value is readonly" warnings appeared once, at a hot-reload swap during the edit. None after a clean start.
+* My Rust edits restarted the running dev app twice (13:44 and 14:00). The first lost unsaved work in the open project; the second had nothing unsaved.
+
+---
+
+## Entry 69 — 2026-12-20
+
+**Summary:** Checked the tool change on the running app and found Stepover and Stepdown did not follow the new tool (spec v4.91, D-90). Fixed that, closed the MCP `set_geometry` gap for the floor-pick keys, and made Clear hide the stored toolpath.
+
+**Decisions**
+* **Tool change follows the tool (D-90).** A diameter-based field whose stored value equals the old tool's default takes the new tool's default. An override stays. Speeds are untouched.
+* **Clear hides the stale toolpath (owner request).** Clear and Clear islands hide the edited operation's stored path in the viewport and playback bar until OK or Cancel. Clear islands too is the architect's call.
+* **MCP `set_geometry` keeps the pick keys (D-89).** `pick`, `islandTops` (one Z per island) and `outlineOpen`.
+
+**Work completed**
+1. **Running app, on the desktop.** Contour card: tool T5 3 mm to T7 12.7 mm changed the path. Floor re-pick plus tool change in one OK worked. Passes tab then showed stepover 2.54 and stepdown 2.1167 on a 6 mm tool (stale from 6.35 mm). After the fix, Pocket 1 on T1 to T5 shows stepdown 1 and stepover 1.2, no reset arrows, and the path goes from 48 to 280 blocks. Undo restored it. The sandbox project was not saved.
+2. **Core** (`tpc-core/src/command.rs`). `follow_the_tool`, called when the tool changes. Tests: `a_tool_change_gives_the_fields_still_at_their_default_the_new_tools_default`, `a_tool_change_keeps_a_value_the_user_set`.
+3. **MCP** (`src-tauri/src/mcp.rs`). Parser and tool description; test `set_geometry_keeps_the_floor_pick_its_island_tops_and_its_open_outline`.
+4. **Frontend** (`picking.ts`, `toolpaths.ts`, `OperationPanel.vue`). `picking.opId`, `picking.cleared`, `toolpathHeldBackBy`.
+5. **Checks.** `cargo test --workspace` passes (329 tests), `cargo clippy --workspace --all-targets` clean, `vue-tsc --noEmit` clean.
+
+**Depth report (later in the session)**
+* Owner: contour OP04 cut far below -4. Cause: an edge-pick contour with Bottom offset -4 (edge loop at Z 0) was switched to Floor clear on a floor at Z -4, so the depth was -4 + -4 = -8 (five levels at stepdown 2). On the running app the Geometry tab now reads "Floor Z: -4 Cuts down to Z -8". Resetting the offset gave Z -4 and 64 blocks (was 128). Spec v4.92, D-91: the card shows where the cut ends, and switching pick kind stages a reset of the Bottom offset (checked on the app: Outside profile reset an offset of -2 to 0, staged). The sandbox project in the app now has OP04's offset at 0, unsaved.
+
+**Wide endmill (later in the session)**
+* Owner: a 12.7 mm endmill did not loop all the way around. Cause: on the surround the boss ring (6.35 mm off the boss) reaches past the stock edge, and the open-outline region stopped at the stock edge, so the ring was clipped to two C pieces and the 5 mm band between boss and stock edge was uncut (1246 grid points more than a radius from the path). Fix (spec v4.93, D-92): an open outline's clear may run a tool radius past the stock edge; rings step in from there; loops wholly outside by a radius are dropped. The radial allowance no longer shifts the open edge. Tests: the surround check is now `check_the_surround_clear(diameter, stepover)` with a gouge check, run for 6 mm and 12.7 mm; the 12.7 mm case failed before the change. On the app (F1-d81-full.tpc, OP04 on T7, floor pick of the surround, offset 0): one full ring round the boss plus four corner pieces, 30 blocks.
+* D-91 changed to a warning (owner preference): the offset is kept, the Geometry tab says so in the warn colour.
+* A Rust edit restarted the dev app again and dropped the unsaved edits in the sandbox project (not saved, file on disk unchanged). The edits were redone by hand on the app.
+
+**Findings**
+* The 3 mm path in the owner's 12:24 screenshot was a 3 mm tool (T5) on a floor pick stored before D-89 (two holes as islands, no `outlineOpen`). Re-picking the floor gives the open outline.
+* The Outside profile and Floor clear buttons on the Geometry tab show no active state. Not fixed.
+* Spindle stays at its stored value when the tool changes (surface speed recomputes). Not changed.
+
+**Still open**
+* A Rust edit restarted the dev app and dropped the unsaved test project, so the checks moved to the F1 sandbox project (F1-d81-full.tpc, opened and not saved). On it, Clear on Contour 1 hid its path and Cancel brought it back.
+* The playback bar reads "OP04: loading" while a cleared operation has no path. Cosmetic, not fixed.
+* Not committed.
+
+---
+
+## Entry 68 — 2026-12-20
+
+**Summary:** The floor clear of a contour or pocket now passes over drill holes and runs out to the stock edge when the floor's outline has no wall (spec v4.90, D-89). This answers the owner's screenshot of the F_testblock surround at Z -4, where the clear avoided the holes and stopped short of the perimeter.
+
+**Decisions**
+* **Holes are voids, not islands (D-89, owner report 2026-12-20).** An inner loop of a floor face with no material above the floor inside it is a hole. The tool passes over it. Only loops with raised material inside them are islands.
+* **Open outline runs to the stock edge (D-89).** A floor pick is open when no face above the floor lies on its outline (every edge point within 0.01 mm of the outline). The clear is then bounded by the stock footprint grown by the tool radius. A walled outline stays the wall. Stored as `outlineOpen` on the geometry; absent means walled.
+* **Pocket shares the rule.** A Pocket on an open outline clears to the stock edge too, since it uses the same planner.
+* **Architect's calls, pending owner check in the running app.** A mixed outline (some walls, some open) is treated as walled. The radial stock allowance still applies inward to an open boundary. A model update does not re-check `outlineOpen` or `islandTops`.
+
+**Work completed**
+1. **Spec.** v4.90 note; D-89 row after D-88.
+2. **Geometry** (`tpc-core/src/project.rs`). `Geometry.outline_open` (`outlineOpen`, skipped when false). Round-trip test for a geometry without the pick keys.
+3. **Faces** (`tpc-geom/src/faces.rs`). `floor_parts` drops holes from the islands. `outline_is_walled` decides `outline_open`. Tests on F_testblock: the surround has one island with top about 0 and an open outline; the pocket floor is walled.
+4. **Planner** (`tpc-core/src/plan.rs`). `stock_boundary` grows the stock footprint by the tool radius; the floor clear uses it when `outline_open`. Tests: open outline clears to the stock edge; walled outline stays the wall; the F_testblock coverage test (stock points outside the boss, holes included, within one tool radius of the tool path at Z -4).
+5. **Frontend** (`tpc/src/picking.ts`, `tpc/src/session.ts`). `outlineOpen` carried from the floor pick to the stored geometry.
+
+**Checks**
+* Mutation check 1: forcing `outline_open = false` in the coverage test makes it fail (486 stock points not reached, worst 19.110 mm). Restored code passes.
+* Mutation check 2: treating holes as islands makes the island-count assertion fail. Restored code passes.
+* `cargo test --workspace`: 326 passed, exit 0.
+* `cargo clippy --workspace --all-targets`: exit 0, no warnings.
+* `npx vue-tsc --noEmit`: exit 0 (run before the last Rust test-module restore; the frontend did not change after it).
+
+**Mistake and fix**
+* A scripted edit to `tpc-geom/src/offset.rs` removed the original six-test `mod tests`. It was found by counting `#[test]` (2 against 6 at HEAD) and restored from HEAD. tpc-geom then passed 48 tests.
+
+**Still open**
+* Not verified in the running app. The owner should open F_testblock, pick the surround floor, and check that the stock edge is reached and the holes are passed over.
+* A model update does not re-check `outlineOpen` or `islandTops`.
+* A mixed outline is treated as walled; partial stock-edge clearing is not handled.
+* The MCP `set_geometry` tool has no `pick` or `outlineOpen` keys.
+* F1 OP02 has no stored pick (edge plan); its output is unchanged.
+* Not committed. The owner decides whether to commit.
+
+---
+
+## Entry 67 — 2026-12-19
+
+**Summary:** A contour takes one of two picks (spec v4.89, D-88, owner's choice of option A): an edge loop on the bottom perimeter cuts the outside profile from the stock top down to that loop's Z, and a floor face clears inside its outline down to the floor with the islands standing. The floor clear is the pocket's planner, with each island avoided only below its stored top. Built and tested in the core and the Tauri layer; the two picks are not yet checked in the running app.
+
+**Decisions**
+* **Contour pick modes (D-88, owner's choice of option A, 2026-12-19).** Option A: the contour gets both picks, and Pocket stays as it was. The owner did not object to the two proposals in the same message, so both are built: island tops are stored, and an edge-picked contour is refused on an overhang. D-81's contour rules and D-87 item (3) are amended.
+* **Architect's calls, pending owner check in the running app.** The island top is the highest model face above the floor whose edge points all lie inside the island's footprint (0.01 mm). An absent or partial `islandTops` plans every island at full height, so existing files plan as before. A geometry with no `pick` plans as `edge`. The overhang test uses the model's edge points at 0.01 mm against the outline's footprint. `stepover` is now always shown on a contour: the pick is geometry, so the Passes group cannot hide it by pick.
+* **Arc footprints (architect's call).** An arc is sampled so each chord stays within 1 µm of it, so a point on a large arc is not called outside the footprint by the sampling.
+
+**Work completed**
+1. **Spec.** v4.89 note; D-88; D-81 and D-87 item (3) amended; Section 4.5 geometry keys; Section 4.6 check 7; Section 5.2 and the Section 7 contour row.
+2. **Geometry** (`tpc-core/src/project.rs`). `PickKind` (`edge` | `floor`), `Geometry.pick`, `Geometry.island_tops` (`islandTops`). Every `Geometry` literal takes the new fields with `None` and empty.
+3. **Planner** (`tpc-core/src/plan.rs`). `loops_for_op` returns one `Pass` per depth. A pocket, or a contour with a floor pick, clears with the pocket's levels, keeping an island only at depths below its top (`ISLAND_TOP_TOL` 0.01). An edge-picked contour keeps the outside offset, with roughing as before. `strategy.rs`: `Ctx.floor_pick`; `stepover` is required for a floor pick.
+4. **Footprint and island top** (`tpc-geom`). `offset::Footprint` (arcs sampled, `covers(p, tol)`), and `faces::island_top`.
+5. **Picks** (`src-tauri/src/project_commands.rs`). `FloorPick.island_tops` from `island_top`. The edge-loop pick is restored from `6f3bc81` with the loop's Z: `get_model_edges`, `pick_loop`, `EdgeView`, `LoopPick`. Registered in `main.rs`.
+6. **Model check** (`tpc-core/src/update.rs`). Check 7, the overhang.
+7. **Frontend.** `session.ts` types and commands. `picking.ts`: `pickKind`, `setPickKind`, `clickEdge`, `clickPick`, `loadEdges`, island tops kept parallel to islands. `scene.ts`: edge layer and nearest visible edge, with a `mode` argument on `setPicking`. `OperationPanel.vue` and `Viewport.vue`: the contour's two buttons, edge mode routing.
+
+**Checks**
+* `cargo test --workspace`: all suites pass. `tpc-core` 219, `tpc-geom` 46, `tpc-app` 44 (1 ignored, unchanged), `golden_f1` 2 passed (1 ignored, unchanged).
+* `cargo clippy --workspace --all-targets`: exit 0, no warnings.
+* `npx vue-tsc --noEmit`: exit 0.
+* New tests: four planner tests (full-height island, island below the top, no island, legacy edge contour); the geometry JSON round trip; an island top and an edge loop on the F1 model; footprint tests; two overhang tests (edge under a flange is refused, floor pick is not checked). The F1 golden is unchanged.
+* Changed an existing test: `a_loop_picked_on_the_bottom_edge...` now uses the block's full rectangle, since its triangle left the block's top corner outside the loop, which is an overhang. `set_geometry_replaces...` uses a floor pick for its pocket-rim outline (the rim is the pocket's, not an outside profile).
+
+**Not done / open**
+* **In-app check not run.** The edge pick, the floor clear with islands and the island heights are checked by the tests only. The owner's check in the running app is the next step.
+* **Model update does not re-check island tops.** An update that changes an island's height is not flagged. Check 5 covers only the floor.
+* **MCP `set_geometry` has no `pick` key.** A floor loop set through the MCP plans as an outside contour, as it did before. The MCP would need `pick` to build a floor clear.
+* **F1 OP02** has no stored `pick` (it was picked before D-88), so it plans as an edge loop. Its output is unchanged. Re-picking it as a floor clear is a choice for the owner.
+
+**Records created**
+* None in `testdata/`. Test scratch copies are written under the temp folder and removed.
+* Not committed. Plan: `docs/superpowers/plans/2026-12-19-contour-pick-modes.md`.
+
+---
+
 ## Entry 66 — 2026-12-19
 
 **Summary:** The M1b exit is committed (commit on `m1b-stock-and-tool-refresh`, not pushed), and M1.5 is started: a local MCP server in the app binary, run with `--mcp`, that builds and posts a program through the same command layer as the UI (spec v4.81, D-86). Its exit test is met on the test path. The transport is an architect's call pending owner confirmation.

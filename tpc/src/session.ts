@@ -12,6 +12,10 @@ export interface ToolStatus {
   name: string;
   kind: "flat_endmill" | "ball_endmill" | "drill";
   diameter: number;
+  // The tool's shape in mm, for the viewport's cutter (spec 8.9).
+  fluteLength: number;
+  shankDiameter: number;
+  overallLength: number;
 }
 
 export interface OperationStatus {
@@ -105,6 +109,10 @@ export interface ToolChoice {
   name: string;
   kind: "flat_endmill" | "ball_endmill" | "drill";
   diameter: number;
+  // The tool's shape in mm, for the viewport's cutter (spec 8.9).
+  fluteLength: number;
+  shankDiameter: number;
+  overallLength: number;
   flutes: number;
   inProject: boolean;
   // The cutting data the card's preset choice applies (spec 8.4, D-62), built-in first.
@@ -127,6 +135,24 @@ export interface FloorPick {
   outline: [number, number, number][];
   islands: [number, number, number][][];
   bottom: number;
+  islandTops: number[];
+  outlineOpen: boolean;
+}
+
+// One model edge for the viewport and for picking (D-63, D-88). `pickable` is true for a horizontal
+// line or circular arc. Only those make a loop.
+export interface EdgeView {
+  id: number;
+  points: [number, number, number][];
+  pickable: boolean;
+  circle: { centre: [number, number, number]; radius: number } | null;
+}
+
+// A closed loop picked on the model (D-88): its edges, its vertices as [x, y, bulge], and its Z.
+export interface LoopPick {
+  members: number[];
+  vertices: [number, number, number][];
+  z: number;
 }
 
 // A hole face picked for a drill (D-81): its centre, radius, and bottom Z.
@@ -142,8 +168,16 @@ export interface HolePick {
 export interface Geometry {
   outline: { vertices: [number, number, number][] } | null;
   islands: { vertices: [number, number, number][] }[];
-  points: { x: number; y: number }[];
+  // A bore's points carry the hole's radius (D-97); a drill point has none.
+  points: { x: number; y: number; radius?: number }[];
   bottom?: number | null;
+  // How a contour was picked (D-88): an edge loop (outside profile) or a floor face (clear inside).
+  // Absent plans as an edge loop.
+  pick?: "edge" | "floor" | null;
+  // The top Z of each island, parallel to `islands` (D-88).
+  islandTops?: number[];
+  // No raised wall stands on the outline, so the floor clear runs to the stock edge (D-88).
+  outlineOpen?: boolean;
 }
 
 // The fields of one operation, the cutter they are linked to, the tools it may use, and its
@@ -645,7 +679,15 @@ export const operationToolpath = (opId: string) => invoke<ArrayBuffer>("get_oper
 // The floor face picked for a contour or pocket, and the hole face picked for a drill (D-81). The
 // reason is thrown when the face cannot be picked. The face number is the viewport's.
 export const pickFloor = (face: number) => invoke<FloorPick>("pick_floor", { face });
+// The Z of a horizontal flat face, for a facing's finished face (D-94).
+export const pickTopFace = (face: number) => invoke<number>("pick_top_face", { face });
 export const pickHole = (face: number) => invoke<HolePick>("pick_hole", { face });
+
+// The model's edges for the viewport and for picking (D-63, D-88). Nothing is changed.
+export const modelEdges = () => invoke<EdgeView[]>("get_model_edges");
+
+// The closed loop through a picked edge (D-88). The reason is thrown when the edge does not close.
+export const pickLoop = (edgeId: number) => invoke<LoopPick>("pick_loop", { edgeId });
 
 // "Set as default" and "Restore factory default" for one field (spec 8.4, D-31). Neither is an
 // undoable project edit.

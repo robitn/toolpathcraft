@@ -26,6 +26,7 @@ const TOOL_LABELS: Record<ToolKind, string> = {
   flat_endmill: "Flat endmill",
   ball_endmill: "Ball endmill",
   drill: "Drill",
+  face_mill: "Face mill",
 };
 const KINDS = Object.keys(TOOL_LABELS) as ToolKind[];
 const TABS = ["Cutter", "Holder", "Speeds"] as const;

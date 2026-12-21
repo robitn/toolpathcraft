@@ -1,12 +1,25 @@
-// Picking of geometry for the operation card (spec 8.4, D-81). A click on a model face picks it.
-// A horizontal floor face picks the outline (its outer boundary), its islands (its inner
-// boundaries) and the floor Z. A vertical hole face picks a drill point at its centre and the
-// hole's bottom. The picks are staged here and sent with OK, as one undo step (D-39). The backend
-// builds the loops from the model (pick_floor, pick_hole), so the bulges come from the model.
+// Picking of geometry for the operation card (spec 8.4, D-63, D-81, D-88). A contour is picked by an
+// edge loop on the bottom perimeter (an outside profile, D-88) or by a floor face (a clear inside its
+// outline with the islands standing, D-81, D-88). A pocket is picked by its floor face, a drill
+// by its hole face, and a facing by the part's top face (D-94). The picks are staged here and sent with OK, as one undo step (D-39). The backend
+// builds the loops from the model (pick_floor, pick_loop, pick_hole), so the bulges come from the model.
 import { reactive } from "vue";
-import { pickFloor, pickHole, type FloorPick, type Geometry, type HolePick } from "./session";
+import {
+  modelEdges,
+  pickFloor,
+  pickHole,
+  pickTopFace,
+  pickLoop,
+  type EdgeView,
+  type FloorPick,
+  type Geometry,
+  type HolePick,
+  type LoopPick,
+} from "./session";
 
 export type PickMode = "outline" | "island" | "point";
+// How a contour is picked (D-88): an edge loop on the bottom perimeter, or a floor face.
+export type PickKind = "edge" | "floor";
 
 // A picked loop: model-frame vertices as [x, y, bulge] (spec 4.5). Its floor is `picking.bottom`.
 export interface PickedLoop {
@@ -24,39 +37,64 @@ export interface PickedPoint {
 export const picking = reactive<{
   // Picking is on while the card shows the Geometry tab.
   enabled: boolean;
-  kind: "loops" | "points";
+  kind: "loops" | "points" | "face" | "bore";
+  // The contour's pick (D-88). A pocket is always a floor pick.
+  pickKind: PickKind;
   mode: PickMode;
   outline: PickedLoop | null;
   islands: PickedLoop[];
   points: PickedPoint[];
-  // The Z of the picked floor, or of the picked holes' bottom. One per operation. Null until picked.
+  // The Z of the picked floor, or of the picked holes' bottom, or of the picked edge loop. One per
+  // operation. Null until picked.
   bottom: number | null;
+  // The top Z of each island, parallel to `islands` (D-88).
+  islandTops: number[];
+  // No raised wall stands on the outline of a floor pick, so the clear runs to the stock edge (D-88).
+  outlineOpen: boolean;
+  // The model's edges, read while an edge pick is on (D-63, D-88).
+  edges: EdgeView[];
   // True once a pick has changed the staged geometry.
   touched: boolean;
+  // The operation being edited, and whether Clear has been pressed since picking started. A cleared
+  // operation hides its stored toolpath until OK or Cancel, because that path no longer matches.
+  opId: string | null;
+  cleared: boolean;
   error: string;
 }>({
   enabled: false,
   kind: "loops",
+  pickKind: "edge",
   mode: "outline",
   outline: null,
   islands: [],
   points: [],
   bottom: null,
+  islandTops: [],
+  outlineOpen: false,
+  edges: [],
   touched: false,
+  opId: null,
+  cleared: false,
   error: "",
 });
 
 // Two Z values or two XY points within this distance are the same, in mm.
 const SAME_MM = 1e-3;
 
-// Starts a picking session on an operation's stored geometry.
-export function startPicking(stored: Geometry, kind: "loops" | "points") {
+// Starts a picking session on an operation's stored geometry. A contour with no stored pick plans as
+// an edge loop (D-88); a pocket is always a floor pick.
+export function startPicking(stored: Geometry, kind: "loops" | "points" | "face" | "bore", strategy: string, opId: string) {
+  picking.opId = opId;
+  picking.cleared = false;
   picking.kind = kind;
-  picking.mode = kind === "points" ? "point" : "outline";
+  picking.pickKind = strategy === "contour" ? (stored.pick === "floor" ? "floor" : "edge") : "floor";
+  picking.mode = kind === "points" || kind === "bore" ? "point" : "outline";
   picking.outline = stored.outline ? { vertices: stored.outline.vertices } : null;
   picking.islands = stored.islands.map((l) => ({ vertices: l.vertices }));
-  picking.points = stored.points.map((p) => ({ x: p.x, y: p.y, radius: 0 }));
+  picking.points = stored.points.map((p) => ({ x: p.x, y: p.y, radius: p.radius ?? 0 }));
   picking.bottom = stored.bottom ?? null;
+  picking.islandTops = stored.islandTops ? [...stored.islandTops] : [];
+  picking.outlineOpen = stored.outlineOpen ?? false;
   picking.touched = false;
   picking.error = "";
 }
@@ -65,18 +103,29 @@ export function startPicking(stored: Geometry, kind: "loops" | "points") {
 // card, which owns them until OK.
 export function stopPicking() {
   picking.enabled = false;
+  picking.cleared = false;
   picking.error = "";
 }
 
+// True while the operation being edited has been cleared: its stored toolpath is hidden (see `cleared`).
+export function toolpathHeldBackBy(opId: string): boolean {
+  return picking.enabled && picking.cleared && picking.opId === opId;
+}
+
 export function clearPicks() {
-  if (picking.kind === "points") {
+  if (picking.kind === "points" || picking.kind === "bore") {
     picking.points = [];
+  } else if (picking.kind === "face") {
+    // A facing has no loops: only its picked top face.
   } else {
     picking.outline = null;
     picking.islands = [];
+    picking.islandTops = [];
+    picking.outlineOpen = false;
   }
   picking.bottom = null;
   picking.touched = true;
+  picking.cleared = true;
   picking.error = "";
 }
 
@@ -84,17 +133,44 @@ export function clearPicks() {
 // face carries a pocket as an inner loop (spec 8.4, D-82).
 export function clearIslands() {
   picking.islands = [];
+  picking.islandTops = [];
   picking.touched = true;
+  picking.cleared = true;
   picking.error = "";
 }
 
-// The geometry the staged picks would store, in the shape the backend takes (spec 4.5).
+// Switches a contour between its two picks (D-88). The staged picks are dropped, since the other
+// kind cannot use them.
+export function setPickKind(kind: PickKind) {
+  if (picking.pickKind === kind) return;
+  picking.pickKind = kind;
+  picking.mode = "outline";
+  clearPicks();
+}
+
+// The mode a click picks in (D-88): an edge loop for an outside contour, a face otherwise.
+export function pickMode(): "edge" | "face" {
+  return picking.kind === "loops" && picking.pickKind === "edge" ? "edge" : "face";
+}
+
+// The geometry the staged picks would store, in the shape the backend takes (spec 4.5, D-88).
 export function pickedGeometry(): Geometry {
+  const loops = picking.kind === "loops";
+  // A bore is stored as the hole's centre with its radius (D-97); a drill point is the centre only.
+  const points =
+    picking.kind === "bore"
+      ? picking.points.map((p) => ({ x: p.x, y: p.y, radius: p.radius }))
+      : picking.kind === "points"
+        ? picking.points.map((p) => ({ x: p.x, y: p.y }))
+        : [];
   return {
-    outline: picking.kind === "loops" && picking.outline ? { vertices: picking.outline.vertices } : null,
-    islands: picking.kind === "loops" ? picking.islands.map((l) => ({ vertices: l.vertices })) : [],
-    points: picking.kind === "points" ? picking.points.map((p) => ({ x: p.x, y: p.y })) : [],
+    outline: loops && picking.outline ? { vertices: picking.outline.vertices } : null,
+    islands: loops ? picking.islands.map((l) => ({ vertices: l.vertices })) : [],
+    points,
     bottom: picking.bottom,
+    pick: loops ? picking.pickKind : null,
+    islandTops: loops ? [...picking.islandTops] : [],
+    outlineOpen: loops && picking.pickKind === "floor" ? picking.outlineOpen : false,
   };
 }
 
@@ -110,8 +186,20 @@ export async function clickFace(face: number | null): Promise<void> {
     picking.error = "No model face under the pointer. Click on a face.";
     return;
   }
-  if (picking.kind === "points") {
+  if (picking.kind === "points" || picking.kind === "bore") {
     await clickHole(face);
+    return;
+  }
+  if (picking.kind === "face") {
+    // A facing cuts the whole stock top. The picked face only sets how deep (D-94).
+    try {
+      picking.bottom = await pickTopFace(face);
+    } catch (err) {
+      picking.error = String(err);
+      return;
+    }
+    picking.error = "";
+    picking.touched = true;
     return;
   }
   let floor: FloorPick;
@@ -127,28 +215,79 @@ export async function clickFace(face: number | null): Promise<void> {
     // The face's outer boundary is the outline, its inner boundaries are islands, and its Z is the floor.
     picking.outline = { vertices: floor.outline };
     picking.islands = floor.islands.map((v) => ({ vertices: v }));
+    picking.islandTops = floor.islandTops;
+    picking.outlineOpen = floor.outlineOpen;
     picking.bottom = floor.bottom;
     return;
   }
-  // Island mode: this face's outline becomes an island. Clicking an island again removes it. The
-  // floor is not changed, because the island is not cut to a depth.
+  // Island mode: this face's outline becomes an island, standing to this face's Z (D-88). Clicking an
+  // island again removes it. The floor is not changed, because the island is not cut to a depth. The
+  // tops stay parallel to the islands; a change they cannot follow drops them, which plans every
+  // island at full height.
   const at = picking.islands.findIndex((l) => sameLoop(l.vertices, floor.outline));
-  if (at >= 0) picking.islands.splice(at, 1);
-  else picking.islands.push({ vertices: floor.outline });
+  const parallel = picking.islandTops.length === picking.islands.length;
+  if (at >= 0) {
+    picking.islandTops = parallel ? picking.islandTops.filter((_, i) => i !== at) : [];
+    picking.islands.splice(at, 1);
+  } else {
+    picking.islandTops = parallel ? [...picking.islandTops, floor.bottom] : [];
+    picking.islands.push({ vertices: floor.outline });
+  }
 }
 
+// A click on a model edge, or null when the pointer missed every visible edge (D-63, D-88). The edge's
+// loop is the outline, and its Z is the floor: an outside profile from the stock top down to it.
+export async function clickEdge(id: number | null): Promise<void> {
+  if (!picking.enabled) return;
+  if (id === null) {
+    picking.error = "No model edge under the pointer. Click closer to an edge.";
+    return;
+  }
+  let loop: LoopPick;
+  try {
+    loop = await pickLoop(id);
+  } catch (err) {
+    picking.error = String(err);
+    return;
+  }
+  picking.error = "";
+  picking.touched = true;
+  picking.outline = { vertices: loop.vertices };
+  picking.islands = [];
+  picking.islandTops = [];
+  picking.outlineOpen = false;
+  picking.bottom = loop.z;
+}
+
+// The viewport's click: an edge for an outside contour, a face otherwise (D-88).
+export function clickPick(id: number | null): Promise<void> {
+  return pickMode() === "edge" ? clickEdge(id) : clickFace(id);
+}
+
+// The model's edges are read while an edge pick is on, and again when the model changes (D-63).
+export async function loadEdges(): Promise<void> {
+  try {
+    picking.edges = await modelEdges();
+  } catch (err) {
+    picking.edges = [];
+    picking.error = String(err);
+  }
+}
+
+// A click on a hole's wall adds or removes a hole (a drill point, or a bore, D-97): the wall gives the centre, the
+// radius and the floor. A bore keeps the radius.
 async function clickHole(face: number): Promise<void> {
   let hole: HolePick;
   try {
     hole = await pickHole(face);
   } catch (err) {
-    picking.error = String(err);
+    picking.error = picking.kind === "bore" ? "Click the wall of a round hole. " + String(err) : String(err);
     return;
   }
   if (picking.bottom !== null && Math.abs(hole.bottom - picking.bottom) > SAME_MM) {
     picking.error =
       `This hole's bottom is Z ${hole.bottom}, but the operation's bottom is Z ${picking.bottom}. ` +
-      "One operation cuts to one bottom, so pick holes that share a bottom.";
+      `One operation cuts to one bottom, so pick ${picking.kind === "bore" ? "bores" : "holes"} that share a bottom.`;
     return;
   }
   picking.touched = true;

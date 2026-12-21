@@ -9,6 +9,8 @@ pub enum ToolKind {
     FlatEndmill,
     BallEndmill,
     Drill,
+    /// A face mill: for facing only (spec 5.5, D-94). It cannot plunge or cut a wall.
+    FaceMill,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

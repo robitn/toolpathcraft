@@ -66,6 +66,8 @@ pub struct Ctx {
     pub model_top: Option<f64>,
     /// The Z of the picked floor face, or of the picked hole's bottom (D-81). `None` means no pick.
     pub picked_bottom: Option<f64>,
+    /// A contour picked on a floor face: it clears inside its outline, so it needs a stepover (D-88).
+    pub floor_pick: bool,
 }
 
 // Built-in cutting data (placeholders until the tool library holds cutting-data presets).
@@ -194,6 +196,8 @@ pub enum Kind {
     Contour,
     Pocket,
     Drill,
+    /// Face milling: parallel passes over the whole stock top (spec 5.5, D-94).
+    Face,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -222,7 +226,10 @@ const COOLANT_VALUES: &[&str] = &["flood", "off"];
 const CYCLE_VALUES: &[&str] = &["G81", "G83"];
 const LEAD_IN_VALUES: &[&str] = &["none", "arc", "line"];
 const CUT_DIRECTION_VALUES: &[&str] = &["climb", "conventional"];
+const ROUGHING_VALUES: &[&str] = &["none", "stockEdge"];
 const DEPTH_FROM_VALUES: &[&str] = &["stockTop", "modelTop"];
+const FACE_PATTERN_VALUES: &[&str] = &["oneWay", "zigzag"];
+const FACE_DIRECTION_VALUES: &[&str] = &["longSide", "shortSide", "angle"];
 
 // Common groups (spec 4.4, "Common groups").
 
@@ -263,6 +270,14 @@ const GEOMETRY_DEPTHS: &[Decl] = &[
 const CONTOUR_PASSES: &[Decl] = &[
     Decl { key: "stepdown", group: "Passes", ty: Ty::Length, unit: "mm", default: Some(Dflt::Num(Rule::ToolDiameterTimes(1.0 / 3.0))),
         min: Some(ABOVE_ZERO), max: None, visible: None, help: "Depth per level." },
+    Decl { key: "roughing", group: "Passes", ty: Ty::Enum(ROUGHING_VALUES), unit: "", default: Some(Dflt::Str("none")),
+        min: None, max: None, visible: None,
+        help: "None: the contour is cut in its finishing loop only (default). Stock edge: first rough inward from the stock edge by stepover passes, where the stock is larger than the part (D-87)." },
+    Decl { key: "stepover", group: "Passes", ty: Ty::Length, unit: "mm",
+        default: Some(Dflt::Num(Rule::ToolDiameterTimes(0.4))),
+        min: Some(ABOVE_ZERO), max: Some(Bound { rule: Rule::ToolDiameter, exclusive: false }),
+        visible: None,
+        help: "Radial stepover: of the roughing passes from the stock edge (roughing Stock edge), and of the floor clear when the contour is picked on a floor face (D-88). Not used by an outside contour." },
     Decl { key: "radialStockToLeave", group: "Passes", ty: Ty::Length, unit: "mm",
         default: Some(Dflt::Num(Rule::Lit(0.0))), min: Some(NOT_BELOW_ZERO), max: None, visible: None,
         help: "Radial stock to leave: the sideways allowance left for a later pass." },
@@ -292,6 +307,118 @@ const POCKET_PASSES: &[Decl] = &[
         help: "Climb: the material is on the left of travel, which is climb under M3. Pocket outer loops are clockwise, islands counter-clockwise, and contours counter-clockwise. Conventional reverses every loop (spec 5.2, D-71)." },
 ];
 
+// Adaptive clearing (spec 5.7, D-95). It takes a pocket's geometry and depth rules; the passes are
+// rings of a constant radial engagement from a helix entry, not offsets at a stepover.
+const ADAPTIVE_PASSES: &[Decl] = &[
+    Decl { key: "stepdown", group: "Passes", ty: Ty::Length, unit: "mm", default: Some(Dflt::Num(Rule::ToolDiameterTimes(1.0))),
+        min: Some(ABOVE_ZERO), max: None, visible: None,
+        help: "Depth per level. Defaults to 1 x tool diameter: the engagement is small, so the cut can be deep. Keep it within the cutter's flute length." },
+    Decl { key: "optimalLoad", group: "Passes", ty: Ty::Length, unit: "mm",
+        default: Some(Dflt::Num(Rule::ToolDiameterTimes(0.12))),
+        min: Some(ABOVE_ZERO), max: Some(Bound { rule: Rule::ToolDiameter, exclusive: false }), visible: None,
+        help: "Optimal load: the radial engagement the rings hold, the width of material each ring cuts. Defaults to 0.12 x tool diameter. Rings near the entry hole and where a ring meets a wall run above it." },
+    Decl { key: "radialStockToLeave", group: "Passes", ty: Ty::Length, unit: "mm",
+        default: Some(Dflt::Num(Rule::Lit(0.0))), min: Some(NOT_BELOW_ZERO), max: None, visible: None,
+        help: "Radial stock to leave: the sideways allowance left on the walls and islands for a later pass. The wall loop that finishes each level is cut at this offset." },
+    Decl { key: "axialStockToLeave", group: "Passes", ty: Ty::Length, unit: "mm",
+        default: Some(Dflt::Num(Rule::Lit(0.0))), min: Some(NOT_BELOW_ZERO), max: None, visible: None,
+        help: "Axial stock to leave: the allowance left above the picked floor for a finishing pass." },
+    Decl { key: "cutDirection", group: "Passes", ty: Ty::Enum(CUT_DIRECTION_VALUES), unit: "", default: Some(Dflt::Str("climb")),
+        min: None, max: None, visible: None,
+        help: "Climb: the material is on the left of travel, which is climb under M3. Conventional reverses every ring and wall loop." },
+];
+
+const ADAPTIVE_ENTRY: &[Decl] = &[
+    Decl { key: "helixDiameter", group: "Entry", ty: Ty::Length, unit: "mm", default: Some(Dflt::Num(Rule::ToolDiameterTimes(0.5))),
+        min: Some(ABOVE_ZERO), max: None, visible: None,
+        help: "Diameter of the helix path. It cuts a hole of this plus the tool diameter. It goes at the roomiest spot of the pocket; where none is roomy enough the tool plunges there instead, so pre-drill a narrow pocket." },
+    Decl { key: "rampAngle", group: "Entry", ty: Ty::Number, unit: "deg", default: Some(Dflt::Num(Rule::Lit(3.0))),
+        min: Some(ABOVE_ZERO), max: Some(Bound { rule: Rule::Lit(45.0), exclusive: false }), visible: None,
+        help: "How steeply the helix descends, in degrees from horizontal. Shallow ramps cut gently; 2 to 3 degrees is usual for a flat endmill." },
+];
+
+// Trochoidal slotting (spec 5.8, D-96). The pocket's geometry and depth rules; the passes are loops
+// that advance along the slot.
+const TROCHOID_PASSES: &[Decl] = &[
+    Decl { key: "stepdown", group: "Passes", ty: Ty::Length, unit: "mm", default: Some(Dflt::Num(Rule::ToolDiameterTimes(1.0))),
+        min: Some(ABOVE_ZERO), max: None, visible: None,
+        help: "Depth per level. Defaults to 1 x tool diameter: the load is low, so the cut can be deep. Keep it within the cutter's flute length." },
+    Decl { key: "advance", group: "Passes", ty: Ty::Length, unit: "mm",
+        default: Some(Dflt::Num(Rule::ToolDiameterTimes(0.1))),
+        min: Some(ABOVE_ZERO), max: Some(Bound { rule: Rule::ToolDiameter, exclusive: false }), visible: None,
+        help: "Advance per loop: how far the loops move along the slot in one turn. It sets the chip load. Defaults to 0.1 x tool diameter. The loops span the slot's free width; the cutter's load peaks where a loop meets a wall." },
+    Decl { key: "radialStockToLeave", group: "Passes", ty: Ty::Length, unit: "mm",
+        default: Some(Dflt::Num(Rule::Lit(0.0))), min: Some(NOT_BELOW_ZERO), max: None, visible: None,
+        help: "Radial stock to leave: the sideways allowance left on the slot walls for a later pass. The wall loop that finishes each level is cut at this offset." },
+    Decl { key: "axialStockToLeave", group: "Passes", ty: Ty::Length, unit: "mm",
+        default: Some(Dflt::Num(Rule::Lit(0.0))), min: Some(NOT_BELOW_ZERO), max: None, visible: None,
+        help: "Axial stock to leave: the allowance left above the picked floor for a finishing pass." },
+    Decl { key: "cutDirection", group: "Passes", ty: Ty::Enum(CUT_DIRECTION_VALUES), unit: "", default: Some(Dflt::Str("climb")),
+        min: None, max: None, visible: None,
+        help: "Climb turns the loops clockwise; conventional turns them counter-clockwise. Either way they advance along the slot." },
+];
+
+// Bore (spec 5.9, D-97). The geometry and depth rules are the pocket's; the outline is the hole's circle.
+const BORE_PASSES: &[Decl] = &[
+    Decl { key: "stepdown", group: "Passes", ty: Ty::Length, unit: "mm", default: Some(Dflt::Num(Rule::ToolDiameterTimes(0.5))),
+        min: Some(ABOVE_ZERO), max: None, visible: None,
+        help: "Depth per level. Each level helixes down at the centre, so the cutter is slotting on the ramp: defaults to 0.5 x tool diameter. Keep it within the flute length." },
+    Decl { key: "stepover", group: "Passes", ty: Ty::Length, unit: "mm",
+        default: Some(Dflt::Num(Rule::ToolDiameterTimes(0.4))),
+        min: Some(ABOVE_ZERO), max: Some(Bound { rule: Rule::ToolDiameter, exclusive: false }), visible: None,
+        help: "Radial pitch of the spiral: how much each turn steps out, and the width of material it cuts. Defaults to 0.4 x tool diameter." },
+    Decl { key: "radialStockToLeave", group: "Passes", ty: Ty::Length, unit: "mm",
+        default: Some(Dflt::Num(Rule::Lit(0.0))), min: Some(NOT_BELOW_ZERO), max: None, visible: None,
+        help: "Radial stock to leave: the allowance left on the bore wall for a later pass. The circle that finishes each level is cut at this offset." },
+    Decl { key: "axialStockToLeave", group: "Passes", ty: Ty::Length, unit: "mm",
+        default: Some(Dflt::Num(Rule::Lit(0.0))), min: Some(NOT_BELOW_ZERO), max: None, visible: None,
+        help: "Axial stock to leave: the allowance left above the bore floor for a finishing pass." },
+    Decl { key: "cutDirection", group: "Passes", ty: Ty::Enum(CUT_DIRECTION_VALUES), unit: "", default: Some(Dflt::Str("climb")),
+        min: None, max: None, visible: None,
+        help: "Climb turns the spiral and the wall circle clockwise; conventional turns them counter-clockwise." },
+];
+
+// Face milling (spec 5.5, D-94). The region is the setup's stock top, so there is no outline or
+// island. The depth is a picked top face, or a skim below the top when none is picked.
+const FACE_DEPTHS: &[Decl] = &[
+    Decl { key: "depthTopFrom", group: "Geometry", ty: Ty::Enum(DEPTH_FROM_VALUES), unit: "", default: Some(Dflt::Str("stockTop")),
+        min: None, max: None, visible: None, help: "Where the top is measured from: the stock top (default) or the model top." },
+    Decl { key: "depthTopOffset", group: "Geometry", ty: Ty::Length, unit: "mm", default: Some(Dflt::Num(Rule::Lit(0.0))),
+        min: None, max: None, visible: None, help: "Offset of the top from its start point. Positive is up." },
+    Decl { key: "depthBottomOffset", group: "Geometry", ty: Ty::Length, unit: "mm", default: Some(Dflt::Num(Rule::Lit(0.0))),
+        min: None, max: None, visible: None, help: "Offset of the finished face from the picked top face. Positive is up." },
+    Decl { key: "skimDepth", group: "Geometry", ty: Ty::Length, unit: "mm", default: Some(Dflt::Num(Rule::Lit(0.5))),
+        min: Some(ABOVE_ZERO), max: None, visible: None,
+        help: "Depth cut below the top when no top face is picked." },
+];
+
+const FACE_PASSES: &[Decl] = &[
+    Decl { key: "stepdown", group: "Passes", ty: Ty::Length, unit: "mm", default: Some(Dflt::Num(Rule::ToolDiameterTimes(1.0 / 3.0))),
+        min: Some(ABOVE_ZERO), max: None, visible: None, help: "Depth per level." },
+    Decl { key: "stepover", group: "Passes", ty: Ty::Length, unit: "mm",
+        default: Some(Dflt::Num(Rule::ToolDiameterTimes(0.6))),
+        min: Some(ABOVE_ZERO), max: Some(Bound { rule: Rule::ToolDiameter, exclusive: false }), visible: None,
+        help: "Distance between passes. Defaults to 0.6 x tool diameter. The passes are spaced evenly, so the last one is not a thin strip." },
+    Decl { key: "pattern", group: "Passes", ty: Ty::Enum(FACE_PATTERN_VALUES), unit: "", default: Some(Dflt::Str("oneWay")),
+        min: None, max: None, visible: None,
+        help: "One way: every pass cuts in the same direction, so every pass is climb (or every one conventional), and the tool lifts to retract height between passes. Zig-zag: passes alternate direction with no lift, so every second pass is the other cut direction." },
+    Decl { key: "direction", group: "Passes", ty: Ty::Enum(FACE_DIRECTION_VALUES), unit: "", default: Some(Dflt::Str("longSide")),
+        min: None, max: None, visible: None,
+        help: "Pass direction: along the stock's long side (fewer passes), along its short side, or at an angle." },
+    Decl { key: "angle", group: "Passes", ty: Ty::Number, unit: "deg", default: Some(Dflt::Num(Rule::Lit(0.0))),
+        min: None, max: None, visible: Some(Vis::Equals("direction", "angle")),
+        help: "Pass direction in degrees from +X, counter-clockwise." },
+    Decl { key: "edgeMargin", group: "Passes", ty: Ty::Length, unit: "mm", default: Some(Dflt::Num(Rule::Lit(1.0))),
+        min: Some(NOT_BELOW_ZERO), max: None, visible: None,
+        help: "How far the tool clears the stock edge before it plunges, turns or lifts, beyond one tool radius. Every plunge and turn is in air." },
+    Decl { key: "axialStockToLeave", group: "Passes", ty: Ty::Length, unit: "mm",
+        default: Some(Dflt::Num(Rule::Lit(0.0))), min: Some(NOT_BELOW_ZERO), max: None, visible: None,
+        help: "Axial stock to leave: the allowance left above the finished face for a finishing pass." },
+    Decl { key: "cutDirection", group: "Passes", ty: Ty::Enum(CUT_DIRECTION_VALUES), unit: "", default: Some(Dflt::Str("climb")),
+        min: None, max: None, visible: None,
+        help: "Climb: the material is on the left of travel, which is climb under M3. A zig-zag pattern starts with this direction and alternates." },
+];
+
 const LINKING: &[Decl] = &[
     Decl { key: "leadIn", group: "Linking", ty: Ty::Enum(LEAD_IN_VALUES), unit: "",
         default: Some(Dflt::Str("none")), min: None, max: None, visible: None,
@@ -313,6 +440,13 @@ const CYCLE: &[Decl] = &[
         min: None, max: None, visible: None, help: "Offset of the hole bottom from the picked hole's bottom. Positive is up." },
 ];
 
+/// The adaptive pocket strategy's id (D-95).
+pub const ADAPTIVE_ID: &str = "pocket.adaptive";
+/// The trochoidal slot strategy's id (D-96).
+pub const TROCHOIDAL_ID: &str = "slot.trochoidal";
+/// The bore strategy's id (D-97).
+pub const BORE_ID: &str = "bore.spiral";
+
 /// S1 strategies (spec 4.4). Group order is dialog tab order.
 pub static STRATEGIES: &[Strategy] = &[
     Strategy {
@@ -326,11 +460,42 @@ pub static STRATEGIES: &[Strategy] = &[
         groups: &[GEOMETRY_DEPTHS, POCKET_PASSES, TOOL_SPEEDS, HEIGHTS],
     },
     Strategy {
+        id: "pocket.adaptive",
+        kind: Kind::Pocket,
+        groups: &[GEOMETRY_DEPTHS, ADAPTIVE_PASSES, ADAPTIVE_ENTRY, TOOL_SPEEDS, HEIGHTS],
+    },
+    Strategy {
+        id: TROCHOIDAL_ID,
+        kind: Kind::Pocket,
+        groups: &[GEOMETRY_DEPTHS, TROCHOID_PASSES, ADAPTIVE_ENTRY, TOOL_SPEEDS, HEIGHTS],
+    },
+    Strategy {
+        id: BORE_ID,
+        kind: Kind::Pocket,
+        groups: &[GEOMETRY_DEPTHS, BORE_PASSES, ADAPTIVE_ENTRY, TOOL_SPEEDS, HEIGHTS],
+    },
+    Strategy {
         id: "drill.cycle",
         kind: Kind::Drill,
         groups: &[CYCLE, TOOL_SPEEDS, HEIGHTS],
     },
+    Strategy {
+        id: "face.parallel",
+        kind: Kind::Face,
+        groups: &[FACE_DEPTHS, FACE_PASSES, TOOL_SPEEDS, HEIGHTS],
+    },
 ];
+
+/// Whether a tool of this kind can cut an operation of this kind (D-94): a drill takes a drill; a
+/// pocket or contour takes an endmill, flat or ball; a face takes a flat endmill or a face mill.
+pub fn tool_fits(op: Kind, tool: crate::tool::ToolKind) -> bool {
+    use crate::tool::ToolKind as T;
+    match op {
+        Kind::Drill => tool == T::Drill,
+        Kind::Contour | Kind::Pocket => matches!(tool, T::FlatEndmill | T::BallEndmill),
+        Kind::Face => matches!(tool, T::FlatEndmill | T::FaceMill),
+    }
+}
 
 /// Look up a strategy declaration by id.
 pub fn strategy(id: &str) -> Option<&'static Strategy> {
@@ -576,6 +741,21 @@ pub struct OpSettings {
     pub lead_in: Option<String>,
     /// Mill operations only (spec 5.2, D-71).
     pub cut_direction: Option<CutDirection>,
+    /// Contour only: rough from the stock edge before the finishing loop (D-87). Off by default.
+    pub roughing: bool,
+    // Face (D-94).
+    pub pattern: Option<String>,
+    pub direction: Option<String>,
+    pub angle: Option<f64>,
+    pub edge_margin: Option<f64>,
+    // Adaptive pocket (D-95).
+    pub adaptive: bool,
+    /// Trochoidal slot (D-96): the advance per loop travels in `stepover`.
+    pub trochoidal: bool,
+    /// Bore (D-97): a round hole cleared by a helix, a spiral and a wall circle at each level.
+    pub bore: bool,
+    pub helix_diameter: Option<f64>,
+    pub ramp_angle: Option<f64>,
     // Drill.
     pub cycle: Option<String>,
     pub peck: Option<f64>,
@@ -600,7 +780,7 @@ pub fn depths(s: &Strategy, c: Ctx, p: &Params) -> Result<Depths, String> {
     let num = |k: &str| get_path(p, k).and_then(Value::as_f64);
     let text = |k: &str| get_path(p, k).and_then(Value::as_str).map(str::to_string);
     let need = |k: &str| num(k).ok_or_else(|| format!("parameter '{k}' is missing or not a number"));
-    let mill = matches!(s.kind, Kind::Contour | Kind::Pocket);
+    let mill = matches!(s.kind, Kind::Contour | Kind::Pocket | Kind::Face);
     let drill = s.kind == Kind::Drill;
     // Without a pick there is no bottom yet. An operation may exist without one (a new operation,
     // before its geometry is picked); the planner refuses it, so it is never cut at a guessed depth.
@@ -621,6 +801,11 @@ pub fn depths(s: &Strategy, c: Ctx, p: &Params) -> Result<Depths, String> {
     } else {
         None
     };
+    // A face needs no pick: without a top face it skims `skimDepth` below its top (D-94).
+    let bottom = match (s.kind, bottom, top) {
+        (Kind::Face, None, Some(t)) => Some(t - need("skimDepth")?),
+        _ => bottom,
+    };
     Ok(Depths {
         top,
         bottom: if mill { bottom } else { None },
@@ -633,7 +818,8 @@ pub fn settings(s: &Strategy, c: Ctx, p: &Params) -> Result<OpSettings, String> 
     let num = |k: &str| get_path(p, k).and_then(Value::as_f64);
     let text = |k: &str| get_path(p, k).and_then(Value::as_str).map(str::to_string);
     let need = |k: &str| num(k).ok_or_else(|| format!("parameter '{k}' is missing or not a number"));
-    let mill = matches!(s.kind, Kind::Contour | Kind::Pocket);
+    let mill = matches!(s.kind, Kind::Contour | Kind::Pocket | Kind::Face);
+    let face = s.kind == Kind::Face;
     let drill = s.kind == Kind::Drill;
     let coolant = match text("coolant").as_deref() {
         Some("flood") => Coolant::Flood,
@@ -648,6 +834,13 @@ pub fn settings(s: &Strategy, c: Ctx, p: &Params) -> Result<OpSettings, String> 
         (true, Some(_)) => return Err("parameter 'cutDirection' is not climb or conventional".into()),
     };
     let d = depths(s, c, p)?;
+    // Roughing is a contour option (D-87), and a floor-picked contour clears like a pocket (D-88).
+    // The stepover is needed only when one of them is on.
+    let roughing = s.kind == Kind::Contour && text("roughing").as_deref() == Some("stockEdge");
+    let floor_clear = s.kind == Kind::Pocket || (s.kind == Kind::Contour && c.floor_pick);
+    let adaptive = s.id == ADAPTIVE_ID;
+    let trochoidal = s.id == TROCHOIDAL_ID;
+    let bore = s.id == BORE_ID;
     Ok(OpSettings {
         kind: s.kind,
         feed_xy: need("feedXY")?,
@@ -660,11 +853,35 @@ pub fn settings(s: &Strategy, c: Ctx, p: &Params) -> Result<OpSettings, String> 
         depth_top: d.top,
         depth_bottom: d.bottom,
         stepdown: if mill { Some(need("stepdown")?) } else { None },
-        stepover: if s.kind == Kind::Pocket { Some(need("stepover")?) } else { None },
-        radial_stock_to_leave: if mill { Some(need("radialStockToLeave")?) } else { None },
+        stepover: if adaptive {
+            Some(need("optimalLoad")?)
+        } else if trochoidal {
+            Some(need("advance")?)
+        } else if floor_clear || roughing || face {
+            Some(need("stepover")?)
+        } else {
+            None
+        },
+        radial_stock_to_leave: if face {
+            Some(0.0)
+        } else if mill {
+            Some(need("radialStockToLeave")?)
+        } else {
+            None
+        },
         axial_stock_to_leave: if mill { Some(need("axialStockToLeave")?) } else { None },
         lead_in: if s.kind == Kind::Contour { text("leadIn") } else { None },
         cut_direction,
+        roughing,
+        pattern: if face { text("pattern") } else { None },
+        direction: if face { text("direction") } else { None },
+        angle: if face { num("angle") } else { None },
+        edge_margin: if face { Some(need("edgeMargin")?) } else { None },
+        adaptive,
+        trochoidal,
+        bore,
+        helix_diameter: if adaptive || trochoidal || bore { Some(need("helixDiameter")?) } else { None },
+        ramp_angle: if adaptive || trochoidal || bore { Some(need("rampAngle")?) } else { None },
         cycle: if drill { text("cycle") } else { None },
         peck: if drill { num("peck") } else { None },
         dwell: if drill { num("dwell") } else { None },
@@ -686,6 +903,7 @@ mod tests {
         machine: Machine::NONE,
         model_top: None,
         picked_bottom: Some(-4.0),
+        floor_pick: false,
     };
 
     fn params(v: Value) -> Params {

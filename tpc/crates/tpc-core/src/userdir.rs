@@ -187,6 +187,7 @@ fn kind_text(k: ToolKind) -> &'static str {
         ToolKind::FlatEndmill => "flat_endmill",
         ToolKind::BallEndmill => "ball_endmill",
         ToolKind::Drill => "drill",
+        ToolKind::FaceMill => "face_mill",
     }
 }
 
@@ -195,6 +196,7 @@ fn kind_from(s: &str) -> Result<ToolKind, String> {
         "flat_endmill" => Ok(ToolKind::FlatEndmill),
         "ball_endmill" => Ok(ToolKind::BallEndmill),
         "drill" => Ok(ToolKind::Drill),
+        "face_mill" => Ok(ToolKind::FaceMill),
         other => Err(format!("{LIBRARY_FILE}: unknown tool type '{other}'")),
     }
 }

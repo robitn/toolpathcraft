@@ -10,7 +10,7 @@
 use serde_json::{json, Map, Value};
 use std::io::{BufRead, Write};
 use std::path::Path;
-use tpc_core::project::{DrillPoint, Geometry, Loop};
+use tpc_core::project::{DrillPoint, Geometry, Loop, PickKind};
 use tpc_core::tool::{Tool, ToolKind};
 use tpc_core::session::Session;
 use tpc_core::userdir::{ensure_user_dir, load_profile, user_dir, DEFAULT_PROFILE_ID};
@@ -259,11 +259,12 @@ fn geometry_arg(args: &Value) -> Result<Geometry, String> {
         None | Some(Value::Null) => Vec::new(),
         Some(v) => v
             .as_array()
-            .ok_or("points must be a list of [x, y]")?
+            .ok_or("points must be a list of [x, y] (or [x, y, radius] for a bore)")?
             .iter()
             .map(|p| {
-                let a = p.as_array().filter(|a| a.len() == 2).ok_or("each point must be [x, y]")?;
-                Ok(DrillPoint { x: num(&a[0], "x")?, y: num(&a[1], "y")?, extra: Map::new() })
+                let a = p.as_array().filter(|a| a.len() == 2 || a.len() == 3).ok_or("each point must be [x, y], or [x, y, radius] for a bore")?;
+                let radius = a.get(2).map(|r| num(r, "radius")).transpose()?;
+                Ok(DrillPoint { x: num(&a[0], "x")?, y: num(&a[1], "y")?, radius, extra: Map::new() })
             })
             .collect::<Result<Vec<_>, String>>()?,
     };
@@ -271,7 +272,33 @@ fn geometry_arg(args: &Value) -> Result<Geometry, String> {
         None | Some(Value::Null) => None,
         Some(v) => Some(num(v, "bottom")?),
     };
-    Ok(Geometry { outline, islands, points, bottom, face_name: None, extra: Map::new() })
+    // The pick keys match the UI's picks (D-88): a contour's `pick`, the island tops parallel to the
+    // islands, and `outlineOpen` for a floor pick whose outline has no wall (spec 4.5, D-89).
+    let pick = match args.get("pick") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(match v.as_str() {
+            Some("edge") => PickKind::Edge,
+            Some("floor") => PickKind::Floor,
+            _ => return Err("pick must be \"edge\" or \"floor\"".into()),
+        }),
+    };
+    let island_tops = match args.get("islandTops") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(v) => v
+            .as_array()
+            .ok_or("islandTops must be a list of Z values, one per island")?
+            .iter()
+            .map(|z| num(z, "islandTops"))
+            .collect::<Result<Vec<_>, _>>()?,
+    };
+    if !island_tops.is_empty() && island_tops.len() != islands.len() {
+        return Err(format!("islandTops must have one Z per island: {} tops for {} islands", island_tops.len(), islands.len()));
+    }
+    let outline_open = match args.get("outlineOpen") {
+        None | Some(Value::Null) => false,
+        Some(v) => v.as_bool().ok_or("outlineOpen must be true or false")?,
+    };
+    Ok(Geometry { outline, islands, points, bottom, pick, island_tops, outline_open, face_name: None, extra: Map::new() })
 }
 
 /// The tool library as a client chooses from it: each tool's id, kind, size and presets (a preset
@@ -313,7 +340,7 @@ fn tool_list() -> Value {
         tool("machine_limits", "The project's machine limits: maxSpindleRpm and maxFeedMmMin (null when the machine sets none). Nothing is changed.", json!({})),
         tool("set_operation_tool", "Choose an operation's tool and preset. The tool must fit: a drill for drill.cycle, a mill otherwise. presetId is one of the tool's presets, or \"\" for the Default preset; left out, the operation keeps its choice. Returns the linked spindleRpm, feedXY and feedZ: spindle is the surface speed over pi times the diameter, capped at the machine maximum; feedXY is the chip load times the flutes times the spindle, capped at the machine feed maximum; feedZ is one third of feedXY.",
             json!({ "operationId": op, "toolId": { "type": "string" }, "presetId": { "type": "string" } })),
-        tool("set_geometry", "Set an operation's geometry: outline and islands as loops of [x, y, bulge] vertices (bulge 0 for a straight edge, tan of a quarter of the arc's sweep to the next vertex, at most 180 degrees a segment), bottom as the floor's model Z, or drill points as [x, y]. Parts left out are cleared.",
+        tool("set_geometry", "Set an operation's geometry: outline and islands as loops of [x, y, bulge] vertices (bulge 0 for a straight edge, tan of a quarter of the arc's sweep to the next vertex, at most 180 degrees a segment), bottom as the floor's model Z, or drill points as [x, y]. A contour may say pick \"edge\" (outside profile) or \"floor\" (clear inside the outline); islandTops gives each island's top Z, one per island; outlineOpen true means no wall stands on a floor pick's outline, so the clear runs to the stock edge. Parts left out are cleared.",
             json!({ "operationId": op, "outline": { "type": "array" }, "islands": { "type": "array" },
                     "points": { "type": "array" }, "bottom": { "type": "number" } })),
         tool("set_parameter", "Set one parameter of an operation, such as feedXY or stepdown. The value is a number, string or object, as the parameter declares it.",
@@ -346,6 +373,32 @@ fn tool(name: &str, description: &str, properties: Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn set_geometry_keeps_the_floor_pick_its_island_tops_and_its_open_outline() {
+        // D-89: a client that sends a floor pick keeps the pick, the tops and the open outline.
+        let args = json!({
+            "outline": [[30.0, -20.0, 0.0], [-30.0, -20.0, 0.0], [-30.0, 20.0, 0.0], [30.0, 20.0, 0.0]],
+            "islands": [[[5.0, -5.0, 0.0], [-5.0, -5.0, 0.0], [-5.0, 5.0, 0.0], [5.0, 5.0, 0.0]]],
+            "bottom": -4.0,
+            "pick": "floor",
+            "islandTops": [0.0],
+            "outlineOpen": true
+        });
+        let g = geometry_arg(&args).unwrap();
+        assert_eq!(g.pick, Some(PickKind::Floor));
+        assert_eq!(g.island_tops, vec![0.0]);
+        assert!(g.outline_open);
+        // Left out, the same keys read as before: no pick, no tops, a walled outline.
+        let plain = geometry_arg(&json!({ "bottom": -4.0 })).unwrap();
+        assert!(plain.pick.is_none() && plain.island_tops.is_empty() && !plain.outline_open);
+        assert!(geometry_arg(&json!({ "pick": "face" })).unwrap_err().contains("pick must be"));
+        let one_top_two_islands = json!({
+            "islands": [[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 0.0]], [[2.0, 0.0, 0.0], [3.0, 0.0, 0.0], [3.0, 1.0, 0.0]]],
+            "islandTops": [0.0]
+        });
+        assert!(geometry_arg(&one_top_two_islands).unwrap_err().contains("one Z per island"));
+    }
 
     fn f1_step() -> String {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata/f1/f1-fusion.step").display().to_string()

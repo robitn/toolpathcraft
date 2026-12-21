@@ -10,7 +10,9 @@ import iFacing from "../assets/ribbon-icons/05-facing.svg";
 import iEngrave from "../assets/ribbon-icons/07-engraving.svg";
 import i3d from "../assets/ribbon-icons/02-3d-operations.svg";
 import iAdaptive from "../assets/ribbon-icons/04-adaptive-clearing.svg";
+import iSlot from "../assets/ribbon-icons/19-trochoidal-slot.svg";
 import iDrill from "../assets/ribbon-icons/03-drill-operations.svg";
+import iBore from "../assets/ribbon-icons/20-bore.svg";
 import iTap from "../assets/ribbon-icons/06-tapping.svg";
 import iEdit from "../assets/ribbon-icons/15-edit-placeholder.svg";
 import iDelete from "../assets/ribbon-icons/16-delete-placeholder.svg";
@@ -50,7 +52,7 @@ const sections: Section[] = [
     commands: [
       { label: "Contour", icon: iContour, off: "" },
       { label: "Pocket", icon: iPocket, off: "" },
-      { label: "Facing", icon: iFacing, off: "Later stage" },
+      { label: "Facing", icon: iFacing, off: "" },
       { label: "Engrave", icon: iEngrave, off: "Later stage" },
     ],
   },
@@ -58,13 +60,15 @@ const sections: Section[] = [
     name: "3D",
     commands: [
       { label: "3D", icon: i3d, off: "3D operations are rejected in S1 (F3)" },
-      { label: "Adaptive", icon: iAdaptive, off: "Adaptive clearing is S2 (D-20)" },
+      { label: "Adaptive", icon: iAdaptive, off: "" },
+      { label: "Slot", icon: iSlot, off: "" },
     ],
   },
   {
     name: "Drill",
     commands: [
       { label: "Drill", icon: iDrill, off: "" },
+      { label: "Bore", icon: iBore, off: "" },
       { label: "Tap", icon: iTap, off: "Tapping is not in S1" },
     ],
   },
@@ -87,12 +91,16 @@ const sections: Section[] = [
   },
 ];
 
-// Contour, Pocket and Drill add an operation (spec 8.2). Edit opens the card for the selected
+// Contour, Pocket, Adaptive, Slot, Facing, Drill and Bore add an operation (spec 8.2). Edit opens the card for the selected
 // operation (spec 8.4). Tools and Machine open the library managers (spec 8.6).
 const ADDS: Record<string, string> = {
   Contour: "contour",
   Pocket: "pocket.contour_parallel",
+  Adaptive: "pocket.adaptive",
+  Slot: "slot.trochoidal",
+  Facing: "face.parallel",
   Drill: "drill.cycle",
+  Bore: "bore.spiral",
 };
 
 function reasonFor(c: { label: string; off: string }): string | null {

@@ -117,6 +117,15 @@ fn default_units() -> String {
 }
 
 impl MachineProfile {
+    /// Whether the machine accepts a strategy (spec 7.2). A profile saved before facing existed lists
+    /// the three original strategies and none other; it accepts `face.parallel` and `pocket.adaptive` too, because it
+    /// was allowing everything the build had (D-94, D-95).
+    pub fn allows_strategy(&self, id: &str) -> bool {
+        const ORIGINAL: [&str; 3] = ["contour", "pocket.contour_parallel", "drill.cycle"];
+        let listed = |x: &str| self.allowed_strategies.iter().any(|a| a == x);
+        listed(id) || (matches!(id, "face.parallel" | "pocket.adaptive" | "slot.trochoidal" | "bore.spiral") && ORIGINAL.iter().all(|o| listed(o)))
+    }
+
     /// Retract margin above the stock, mm (spec 7.2 default 5.0).
     pub fn retract_margin(&self) -> f64 {
         self.retract_margin_mm.unwrap_or(5.0)

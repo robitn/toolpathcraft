@@ -3,6 +3,7 @@
 // the cache is cleared whenever the project changes (an edit, Undo, Redo or Update model).
 import { computed, markRaw, reactive, watch } from "vue";
 import { useBrowserStore } from "./browser";
+import { toolpathHeldBackBy } from "./picking";
 import { notify, operationToolpath, session } from "./session";
 import { decodeToolpath, type Toolpath } from "./toolpathCodec";
 
@@ -25,6 +26,7 @@ export function drawnIds(): string[] {
   const browser = useBrowserStore();
   return (session.summary?.operations ?? [])
     .filter((o) => browser.isVisible(o.id) || o.id === browser.selectedId)
+    .filter((o) => !toolpathHeldBackBy(o.id))
     .map((o) => o.id);
 }
 
@@ -56,7 +58,7 @@ export function syncToolpaths() {
 // The selected operation's toolpath, or null while it loads or when it has none.
 export const selectedToolpath = computed<Toolpath | null>(() => {
   const id = useBrowserStore().selectedId;
-  return id ? toolpaths.byOp[id] ?? null : null;
+  return id && !toolpathHeldBackBy(id) ? toolpaths.byOp[id] ?? null : null;
 });
 
 // The selected operation's error, if it has no toolpath.
@@ -88,5 +90,16 @@ watch(
 );
 watch(
   () => useBrowserStore().hidden.join("|"),
+  () => syncToolpaths(),
+);
+// A cleared card holds its operation's path back (picking.ts). OK applies the edit while the hold is
+// still on, so the project change cannot read that path, and nothing else asks again once the card
+// closes. Read it when the hold ends. Without this the path stays missing until the next change.
+watch(
+  () =>
+    (session.summary?.operations ?? [])
+      .filter((o) => toolpathHeldBackBy(o.id))
+      .map((o) => o.id)
+      .join("|"),
   () => syncToolpaths(),
 );

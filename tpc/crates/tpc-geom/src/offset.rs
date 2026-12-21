@@ -135,6 +135,44 @@ pub fn pocket_levels_sided(
     stepover: f64,
     max_levels: usize,
 ) -> Result<Vec<Vec<(Pline, Material)>>, String> {
+    levels_between(outer, tool_radius, stepover, max_levels, |d| {
+        let mut out = Vec::new();
+        for isl in islands {
+            out.extend(offset_outward(isl, d)?);
+        }
+        Ok(out)
+    })
+}
+
+/// Roughing levels from the outside of `outer` (a stock edge) toward `clearance` (the part, offset
+/// by its finishing allowance). Level k is the stock edge inset by `tool_radius + k * stepover`,
+/// cut where it does not enter the clearance, so the passes run from the outside edge inward. The
+/// clearance is not offset again. Only the outer loops are returned: the clearance loops are cut by
+/// the finishing contour (spec 4.5, D-87).
+pub fn rough_levels(
+    outer: &Pline,
+    clearance: &[Pline],
+    tool_radius: f64,
+    stepover: f64,
+    max_levels: usize,
+) -> Result<Vec<Vec<(Pline, Material)>>, String> {
+    let levels = levels_between(outer, tool_radius, stepover, max_levels, |_| Ok(clearance.to_vec()))?;
+    Ok(levels
+        .into_iter()
+        .map(|l| l.into_iter().filter(|(_, m)| *m == Material::Outside).collect::<Vec<_>>())
+        .filter(|l| !l.is_empty())
+        .collect())
+}
+
+/// The level loop shared by pocketing and roughing: `islands_at(d)` gives the island loops of the
+/// level whose offset is `d`.
+fn levels_between(
+    outer: &Pline,
+    tool_radius: f64,
+    stepover: f64,
+    max_levels: usize,
+    islands_at: impl Fn(f64) -> Result<Vec<Pline>, String>,
+) -> Result<Vec<Vec<(Pline, Material)>>, String> {
     if stepover.is_nan() || stepover <= 0.0 {
         return Err("stepover must be positive".into());
     }
@@ -145,8 +183,7 @@ pub fn pocket_levels_sided(
             .into_iter()
             .map(|p| (p, Vec::new()))
             .collect();
-        for isl in islands {
-            for ioff in offset_outward(isl, d)? {
+        for ioff in islands_at(d)? {
                 let mut next: Vec<(Pline, Vec<Pline>)> = Vec::new();
                 for (p, mut holes) in regions {
                     let r = p.boolean(&ioff, BooleanOp::Not);
@@ -177,7 +214,6 @@ pub fn pocket_levels_sided(
                 }
                 regions = next;
             }
-        }
         let mut loops = Vec::new();
         for (p, holes) in regions {
             loops.push((p, Material::Outside));
@@ -226,6 +262,129 @@ pub fn orient_for_cut(pl: &Pline, material: Material, climb: bool) -> Result<Pli
     });
     verts.rotate_left(start);
     closed_pline(&verts)
+}
+
+/// The vertex positions of a loop, in order.
+pub fn vertex_points(pl: &Pline) -> Vec<[f64; 2]> {
+    (0..pl.vertex_count())
+        .map(|i| {
+            let v = pl.at(i);
+            [v.x, v.y]
+        })
+        .collect()
+}
+
+/// The same loop, starting at vertex `start`.
+pub fn rotate_start(pl: &Pline, start: usize) -> Result<Pline, String> {
+    let mut verts: Vec<(f64, f64, f64)> = (0..pl.vertex_count())
+        .map(|i| {
+            let v = pl.at(i);
+            (v.x, v.y, v.bulge)
+        })
+        .collect();
+    if start >= verts.len() {
+        return Err("rotate_start: no such vertex".into());
+    }
+    verts.rotate_left(start);
+    closed_pline(&verts)
+}
+
+/// A footprint's arcs are sampled so that each chord stays within this distance of its arc, in mm.
+const ARC_CHORD_MM: f64 = 1e-3;
+
+/// A closed loop's XY footprint as a dense polygon, so a point can be tested against a loop with
+/// bulges (D-88). Arcs are sampled, so the test is exact to the sampling step.
+pub struct Footprint {
+    poly: Vec<[f64; 2]>,
+}
+
+impl Footprint {
+    /// Build from `[x, y, bulge]` vertices (spec 4.5).
+    pub fn new(verts: &[[f64; 3]]) -> Result<Self, String> {
+        Self::from_pline(&closed_pline(&verts.iter().map(|v| (v[0], v[1], v[2])).collect::<Vec<_>>())?)
+    }
+
+    /// Build from a closed loop, such as an offset result.
+    pub fn from_pline(pl: &Pline) -> Result<Self, String> {
+        let (start, segs) = loop_segments(pl)?;
+        let mut poly = vec![start];
+        let mut from = start;
+        for seg in segs {
+            match seg {
+                Seg2::Line { end } => {
+                    poly.push(end);
+                    from = end;
+                }
+                Seg2::Arc { end, center, cw } => {
+                    let tau = std::f64::consts::TAU;
+                    let r = ((from[0] - center[0]).powi(2) + (from[1] - center[1]).powi(2)).sqrt();
+                    let a0 = (from[1] - center[1]).atan2(from[0] - center[0]);
+                    let a1 = (end[1] - center[1]).atan2(end[0] - center[0]);
+                    // Counter-clockwise sweeps are in [0, 2π), clockwise ones in (-2π, 0].
+                    let ccw = (a1 - a0).rem_euclid(tau);
+                    let sweep = if cw { ccw - tau } else { ccw };
+                    // The chord of an angle step has a sagitta of r(1 - cos(step / 2)): keep it under ARC_CHORD_MM.
+                    let max_step = 2.0 * (1.0 - ARC_CHORD_MM / r).clamp(-1.0, 1.0).acos();
+                    let steps = ((sweep.abs() / max_step).ceil() as usize).max(8);
+                    for k in 1..steps {
+                        let a = a0 + sweep * k as f64 / steps as f64;
+                        poly.push([center[0] + r * a.cos(), center[1] + r * a.sin()]);
+                    }
+                    poly.push(end);
+                    from = end;
+                }
+            }
+        }
+        Ok(Self { poly })
+    }
+
+    /// The footprint's bounding box: (lowest x and y, highest x and y).
+    pub fn bounds(&self) -> ([f64; 2], [f64; 2]) {
+        let mut lo = [f64::INFINITY; 2];
+        let mut hi = [f64::NEG_INFINITY; 2];
+        for p in &self.poly {
+            for k in 0..2 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+        (lo, hi)
+    }
+
+    /// Whether `p` is inside the footprint, or within `tol` of its boundary.
+    pub fn covers(&self, p: [f64; 2], tol: f64) -> bool {
+        self.contains(p) || self.boundary_distance(p) <= tol
+    }
+
+    /// Whether `p` is strictly inside the footprint (crossing number on the sampled polygon).
+    pub fn contains(&self, p: [f64; 2]) -> bool {
+        let n = self.poly.len();
+        let mut inside = false;
+        let mut j = n - 1;
+        for i in 0..n {
+            let (a, b) = (self.poly[i], self.poly[j]);
+            if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0] {
+                inside = !inside;
+            }
+            j = i;
+        }
+        inside
+    }
+
+    /// The distance from `p` to the footprint's boundary, in mm.
+    pub fn boundary_distance(&self, p: [f64; 2]) -> f64 {
+        let n = self.poly.len();
+        (0..n)
+            .map(|i| {
+                let (a, b) = (self.poly[i], self.poly[(i + 1) % n]);
+                let ab = [b[0] - a[0], b[1] - a[1]];
+                let len2 = ab[0] * ab[0] + ab[1] * ab[1];
+                let t = if len2 < 1e-18 { 0.0 } else { (((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1]) / len2).clamp(0.0, 1.0) };
+                let d = [a[0] + t * ab[0] - p[0], a[1] + t * ab[1] - p[1]];
+                (d[0] * d[0] + d[1] * d[1]).sqrt()
+            })
+            .fold(f64::INFINITY, f64::min)
+    }
 }
 
 #[cfg(test)]
@@ -327,5 +486,30 @@ mod tests {
             let (x, y) = (oa.at(i).x, oa.at(i).y);
             assert!((x - ob.at(i).x).abs() < 1e-9 && (y - ob.at(i).y).abs() < 1e-9, "vertex {i}");
         }
+    }
+}
+
+#[cfg(test)]
+mod footprint_tests {
+    use super::*;
+
+    #[test]
+    fn a_circle_footprint_covers_its_disc_and_its_edge_within_tolerance() {
+        // Two half-circle arcs of radius 3 (D-88).
+        let circle = Footprint::new(&[[3.0, 0.0, 1.0], [-3.0, 0.0, 1.0]]).unwrap();
+        assert!(circle.covers([0.0, 0.0], 0.0), "the centre is inside");
+        assert!(circle.covers([2.9, 0.0], 0.0), "a point inside the disc");
+        assert!(circle.covers([0.0, -2.99], 0.0), "a point inside the disc, on the clockwise side");
+        assert!(!circle.covers([3.5, 0.0], 0.0), "a point outside the disc");
+        assert!(circle.covers([3.005, 0.0], 0.01), "a point 5 microns off the edge is on it within 0.01");
+        assert!(!circle.covers([3.05, 0.0], 0.01), "a point 50 microns off the edge is not");
+    }
+
+    #[test]
+    fn a_square_footprint_covers_its_inside_and_refuses_its_outside() {
+        let sq = Footprint::new(&[[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [1.0, 1.0, 0.0], [-1.0, 1.0, 0.0]]).unwrap();
+        assert!(sq.covers([0.5, -0.5], 0.0));
+        assert!(!sq.covers([1.5, 0.0], 0.0));
+        assert!(sq.covers([1.0, 0.0], 0.0), "an edge point is covered");
     }
 }

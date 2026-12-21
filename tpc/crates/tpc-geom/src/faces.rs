@@ -8,6 +8,7 @@
 //! number (see [`triangle_faces`]), and the picking commands take it back.
 
 use crate::edges::{chain_of, loop_vertices, model_edge_of, ModelEdge};
+use crate::offset::Footprint;
 use crate::{CircleEdge, Solid};
 use cadrum::{SurfaceKind, Tessellation};
 use std::collections::HashMap;
@@ -99,6 +100,74 @@ pub fn floor_loops(face: &ModelFace) -> Result<FloorLoops, String> {
     Ok((outline, loops))
 }
 
+/// How close a point must be to an island's footprint to count as on it, in mm (D-88).
+const ISLAND_TOL: f64 = 0.01;
+
+/// The top Z of the island whose outline is `island` (`[x, y, bulge]`), above the floor at `bottom`
+/// (D-88): the highest model face above the floor whose every edge point lies in the island's
+/// footprint. The island's walls and top qualify, and so does anything else standing on the floor
+/// inside it. `None` when no face qualifies.
+pub fn island_top(faces: &[ModelFace], island: &[[f64; 3]], bottom: f64) -> Result<Option<f64>, String> {
+    let footprint = Footprint::new(island)?;
+    let mut top: Option<f64> = None;
+    for f in faces {
+        if f.z_max <= bottom + ISLAND_TOL || f.edges.is_empty() {
+            continue;
+        }
+        let inside = f.edges.iter().flat_map(|e| e.points.iter()).all(|p| footprint.covers([p.x, p.y], ISLAND_TOL));
+        if inside {
+            top = Some(top.map_or(f.z_max, |t| t.max(f.z_max)));
+        }
+    }
+    Ok(top)
+}
+
+/// A floor face picked for a contour or pocket (D-81, D-88), as the planner takes it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FloorParts {
+    /// The floor's Z.
+    pub bottom: f64,
+    /// The face's outer boundary, `[x, y, bulge]`.
+    pub outline: Vec<[f64; 3]>,
+    /// The raised islands: inner loops with material standing above the floor inside them.
+    pub islands: Vec<Vec<[f64; 3]>>,
+    /// The top Z of each island, parallel to `islands`.
+    pub island_tops: Vec<f64>,
+    /// No raised wall stands on the outline, so the outside is open and the clear may run to the stock edge.
+    pub outline_open: bool,
+}
+
+/// A floor face's parts (D-88). An inner loop with no material above the floor inside it is a hole,
+/// a void below the floor, so it is not an island: the tool may pass over it.
+pub fn floor_parts(faces: &[ModelFace], f: &ModelFace) -> Result<FloorParts, String> {
+    let FaceKind::Floor(bottom) = f.kind else {
+        return Err("that face is not a horizontal flat face; pick a floor".into());
+    };
+    let (outline, loops) = floor_loops(f)?;
+    let mut islands = Vec::new();
+    let mut island_tops = Vec::new();
+    for lp in loops {
+        if let Some(top) = island_top(faces, &lp, bottom)? {
+            islands.push(lp);
+            island_tops.push(top);
+        }
+    }
+    let outline_open = !outline_is_walled(faces, &outline, bottom)?;
+    Ok(FloorParts { bottom, outline, islands, island_tops, outline_open })
+}
+
+/// Whether a raised wall stands on the outline (D-88): a face above the floor all of whose edge
+/// points lie on the outline, within `ISLAND_TOL`. A pocket's wall is one. The outer side of a
+/// surround, which drops away from the floor, is not.
+pub fn outline_is_walled(faces: &[ModelFace], outline: &[[f64; 3]], bottom: f64) -> Result<bool, String> {
+    let footprint = Footprint::new(outline)?;
+    Ok(faces.iter().any(|f| {
+        f.z_max > bottom + ISLAND_TOL
+            && !f.edges.is_empty()
+            && f.edges.iter().flat_map(|e| e.points.iter()).all(|p| footprint.boundary_distance([p.x, p.y]) <= ISLAND_TOL)
+    }))
+}
+
 /// A hole's target: its centre in XY, its bottom Z, and its radius.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HoleTarget {
@@ -179,5 +248,53 @@ mod tests {
         let hole = faces.iter().find(|f| matches!(f.kind, FaceKind::Hole(_))).unwrap();
         assert!(floor_loops(hole).is_err());
         assert!(hole_target(floor_at(&faces, 0.0)).is_err());
+    }
+}
+
+#[cfg(test)]
+mod floor_parts_tests {
+    use super::*;
+    use crate::read_step_file;
+    use std::path::Path;
+
+    /// The floor at Z -4 whose outline reaches `half_x` in X, in the F_testblock model (the F1 part).
+    fn floor_at_minus_4(faces: &[ModelFace], half_x: f64) -> &ModelFace {
+        faces
+            .iter()
+            .find(|f| {
+                matches!(f.kind, FaceKind::Floor(z) if (z + 4.0).abs() < 1e-6)
+                    && floor_loops(f).is_ok_and(|(outline, _)| {
+                        let reach = outline.iter().map(|v| v[0].abs()).fold(0.0, f64::max);
+                        (reach - half_x).abs() < 1e-6
+                    })
+            })
+            .expect("the F_testblock model has the floor at Z -4 of that size")
+    }
+
+    fn model() -> Vec<ModelFace> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/F_testblock-AP214.step");
+        model_faces(&read_step_file(&path).expect("read F_testblock").solids)
+    }
+
+    #[test]
+    fn the_surround_outline_is_open_and_its_holes_are_not_islands() {
+        // The surround at Z -4 reaches the stock edge (X ±30). Its two drill holes are voids, so
+        // only the R5 boss stands above it, with its top at Z 0 (D-88).
+        let faces = model();
+        let f = floor_at_minus_4(&faces, 30.0);
+        let parts = floor_parts(&faces, f).unwrap();
+        assert_eq!(parts.islands.len(), 1, "the boss is the only island, the holes are not: {parts:?}");
+        assert!(parts.island_tops[0].abs() < 0.01, "the boss top is Z 0: {:?}", parts.island_tops);
+        assert!(parts.outline_open, "nothing above the floor stands on the surround's outline");
+    }
+
+    #[test]
+    fn a_pocket_floor_has_a_walled_outline() {
+        // The 30 × 20 pocket at Z -4 is walled by the boss above it (D-88).
+        let faces = model();
+        let f = floor_at_minus_4(&faces, 15.0);
+        let parts = floor_parts(&faces, f).unwrap();
+        assert!(!parts.outline_open, "the pocket's wall stands on its outline");
+        assert_eq!(parts.islands.len(), 1, "the Ø6 island stands in the pocket");
     }
 }

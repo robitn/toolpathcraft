@@ -74,13 +74,13 @@ mod tests {
             extra: Default::default(),
         };
         // The block's floor is its bottom at Z 10 (D-81).
-        let none = |outline: Option<Loop>, points: Vec<DrillPoint>| Geometry { outline, islands: vec![], points, bottom: Some(10.0), face_name: None, extra: Params::new() };
+        let none = |outline: Option<Loop>, points: Vec<DrillPoint>| Geometry { outline, islands: vec![], points, bottom: Some(10.0), pick: None, island_tops: Vec::new(), outline_open: false, face_name: None, extra: Params::new() };
         let mill = f1.tools.iter().find(|t| t.kind != crate::tool::ToolKind::Drill).unwrap().id.clone();
         let drill = f1.tools.iter().find(|t| t.kind == crate::tool::ToolKind::Drill).unwrap().id.clone();
         let cases = [
             ("OP01", "contour", mill.clone(), none(Some(rect(10.0)), vec![])),
             ("OP02", "pocket.contour_parallel", mill, none(Some(rect(26.0)), vec![])),
-            ("OP03", "drill.cycle", drill, none(None, vec![DrillPoint { x: 0.0, y: 0.0, extra: Default::default() }])),
+            ("OP03", "drill.cycle", drill, none(None, vec![DrillPoint { x: 0.0, y: 0.0, radius: None, extra: Default::default() }])),
         ];
         for (id, strategy, tool, geometry) in cases {
             let op = project.new_operation(id, id, "S1", &tool, geometry, strategy, Params::new(), None).unwrap();

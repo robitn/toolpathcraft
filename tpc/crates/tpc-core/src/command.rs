@@ -238,6 +238,9 @@ impl EditOperation {
             }
             None => {}
         }
+        if tool_changed {
+            follow_the_tool(p, before, &mut next, self.user.as_ref())?;
+        }
         for (key, value) in &e.changes {
             let (_, d, _) = p.field_context(&next, key)?;
             let v = match value {
@@ -257,6 +260,28 @@ impl EditOperation {
         next.model_check = check;
         Ok(next)
     }
+}
+
+/// A tool change carries the diameter-based fields with it (spec 8.4, the three-tier defaults). A
+/// field whose default comes from the tool diameter (stepover, stepdown, lead-in length, peck) and
+/// whose stored value is still the old tool's default takes the new tool's default. A value the
+/// user set to anything else is an override, and stays.
+fn follow_the_tool(p: &Project, before: &Operation, next: &mut Operation, user: Option<&Params>) -> Result<(), String> {
+    let Some(s) = strategy::strategy(&next.strategy.id) else { return Ok(()) };
+    for d in s.decls() {
+        if !matches!(d.default, Some(strategy::Dflt::Num(strategy::Rule::ToolDiameter | strategy::Rule::ToolDiameterTimes(_)))) {
+            continue;
+        }
+        let Some(stored) = strategy::get_path(&next.strategy.parameters, d.key).and_then(Value::as_f64) else { continue };
+        let old = p.resolved_default_with(before, d.key, user)?.and_then(|v| v.as_f64());
+        let new = p.resolved_default_with(next, d.key, user)?;
+        if let (Some(old), Some(new)) = (old, new) {
+            if (stored - old).abs() < 1e-5 {
+                strategy::set_path(&mut next.strategy.parameters, d.key, new)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Whether a tool in the project holds a preset with this id.
@@ -963,6 +988,30 @@ fn check_geometry_kind(op: &Operation, g: &Geometry) -> Result<(), String> {
         }
         return Ok(());
     }
+    // A bore takes points with a radius, one per hole, and no loops (D-97).
+    if op.strategy.id == crate::strategy::BORE_ID {
+        if g.outline.is_some() || !g.islands.is_empty() {
+            return Err(format!("operation '{}': a bore takes holes, not loops: pick the holes' walls", op.id));
+        }
+        if g.points.is_empty() {
+            return Err(format!("operation '{}': a bore needs at least one hole: pick the hole's wall", op.id));
+        }
+        if g.points.iter().any(|p| !p.radius.is_some_and(|r| r.is_finite() && r > 0.0)) {
+            return Err(format!("operation '{}': each bore needs its hole radius: pick the hole's wall", op.id));
+        }
+        if g.bottom.is_none() {
+            return Err(format!("operation '{}': a bore needs its hole picked", op.id));
+        }
+        return Ok(());
+    }
+    // A face cuts the whole stock top: it takes no loops and no points. Its picked top face, if any,
+    // only sets the bottom (D-94).
+    if op.strategy.id == "face.parallel" {
+        if g.outline.is_some() || !g.islands.is_empty() || !g.points.is_empty() {
+            return Err(format!("operation '{}': a face takes no outline, islands or points; it cuts the stock top", op.id));
+        }
+        return Ok(());
+    }
     if !g.points.is_empty() {
         return Err(format!("operation '{}': a milling strategy takes loops, not points", op.id));
     }
@@ -1157,6 +1206,49 @@ mod tests {
         assert_eq!(st.undo_label(), Some("Edit OP02".to_string()));
         assert_eq!(st.undo(&mut p).as_deref(), Some("Edit OP02"));
         assert_eq!(bytes(&p), before, "one undo restores the tool, the copied tool and the geometry together");
+    }
+
+    /// The F1 pocket on a copy of its tool with another diameter, as the tool change edit sends it.
+    fn wider_tool_edit(p: &Document, diameter: f64) -> OpEdit {
+        let op = &p.project.operations[0];
+        let mut copy = p.project.tools.iter().find(|t| t.id == op.tool_id).unwrap().clone();
+        copy.id = "t-wide".into();
+        copy.number = 98;
+        copy.diameter = diameter;
+        OpEdit { tool_id: Some(copy.id.clone()), tool_copy: Some(copy), ..Default::default() }
+    }
+
+    #[test]
+    fn a_tool_change_gives_the_fields_still_at_their_default_the_new_tools_default() {
+        let mut p = f1();
+        let mut st = CommandStack::new();
+        // Stepover and stepdown at the old tool's default, as a new operation stores them.
+        let reset = OpEdit { changes: vec![("stepover".into(), None), ("stepdown".into(), None)], ..Default::default() };
+        st.execute(&mut p, Box::new(EditOperation::new("OP01", reset, None))).unwrap();
+        let before = p.project.operations[0].strategy.parameters.clone();
+        let old_d = p.project.tools.iter().find(|t| t.id == p.project.operations[0].tool_id).unwrap().diameter;
+        assert!((before["stepover"].as_f64().unwrap() - 0.4 * old_d).abs() < 1e-9, "the precondition: {before:?}");
+
+        let edit = wider_tool_edit(&p, 10.0);
+        st.execute(&mut p, Box::new(EditOperation::new("OP01", edit, None))).unwrap();
+        let now = &p.project.operations[0].strategy.parameters;
+        assert!((now["stepover"].as_f64().unwrap() - 4.0).abs() < 1e-9, "stepover follows the 10 mm tool: {now:?}");
+        assert!((now["stepdown"].as_f64().unwrap() - 10.0 / 3.0).abs() < 1e-5, "stepdown follows the 10 mm tool: {now:?}");
+        // Undo puts back the old tool and the old values together.
+        st.undo(&mut p);
+        assert_eq!(p.project.operations[0].strategy.parameters, before);
+    }
+
+    #[test]
+    fn a_tool_change_keeps_a_value_the_user_set() {
+        let mut p = f1();
+        let mut st = CommandStack::new();
+        let set = OpEdit { changes: vec![("stepover".into(), Some(json!(1.25)))], ..Default::default() };
+        st.execute(&mut p, Box::new(EditOperation::new("OP01", set, None))).unwrap();
+        let edit = wider_tool_edit(&p, 10.0);
+        st.execute(&mut p, Box::new(EditOperation::new("OP01", edit, None))).unwrap();
+        let now = &p.project.operations[0].strategy.parameters;
+        assert_eq!(now["stepover"].as_f64(), Some(1.25), "an override stays: {now:?}");
     }
 
     #[test]
@@ -1697,21 +1789,24 @@ mod tests {
 
     // The F1 floors: the pockets and contour cut to Z -4, and the drill holes to Z -8 (D-81).
     fn outline(vertices: &[[f64; 3]]) -> Geometry {
-        Geometry { outline: Some(Loop { vertices: vertices.to_vec(), extra: Map::new() }), islands: Vec::new(), points: Vec::new(), bottom: Some(-4.0), face_name: None, extra: Map::new() }
+        Geometry { outline: Some(Loop { vertices: vertices.to_vec(), extra: Map::new() }), islands: Vec::new(), points: Vec::new(), bottom: Some(-4.0), pick: None, island_tops: Vec::new(), outline_open: false, face_name: None, extra: Map::new() }
     }
 
     fn points(xy: &[(f64, f64)]) -> Geometry {
-        let points = xy.iter().map(|&(x, y)| DrillPoint { x, y, extra: Map::new() }).collect();
-        Geometry { outline: None, islands: Vec::new(), points, bottom: Some(-8.0), face_name: None, extra: Map::new() }
+        let points = xy.iter().map(|&(x, y)| DrillPoint { x, y, radius: None, extra: Map::new() }).collect();
+        Geometry { outline: None, islands: Vec::new(), points, bottom: Some(-8.0), pick: None, island_tops: Vec::new(), outline_open: false, face_name: None, extra: Map::new() }
     }
 
     fn box_outline() -> Geometry {
         outline(&[[-20.0, -10.0, 0.0], [20.0, -10.0, 0.0], [20.0, 10.0, 0.0], [-20.0, 10.0, 0.0]])
     }
 
-    /// The pocket rim of the F1 model, at the top face: every vertex is on a model edge.
+    /// The pocket rim of the F1 model, at the top face: every vertex is on a model edge. It is a
+    /// floor pick (D-88), so the overhang check does not apply to it.
     fn rim_outline() -> Geometry {
-        outline(&[[15.0, -10.0, 0.0], [15.0, 10.0, 0.0], [-15.0, 10.0, 0.0], [-15.0, -10.0, 0.0]])
+        let mut g = outline(&[[15.0, -10.0, 0.0], [15.0, 10.0, 0.0], [-15.0, 10.0, 0.0], [-15.0, -10.0, 0.0]]);
+        g.pick = Some(crate::project::PickKind::Floor);
+        g
     }
 
     #[test]
@@ -1754,6 +1849,35 @@ mod tests {
         assert_eq!(st.undo_label(), Some("Edit geometry".to_string()));
         st.undo(&mut d);
         assert_eq!(bytes(&d), before);
+    }
+
+    /// A bore is a point with the hole's radius. Its model check is that a circle edge of the model has the same
+    /// centre and radius (D-97).
+    #[test]
+    fn a_bore_is_checked_against_the_model_hole_it_was_picked_on() {
+        let d = f1();
+        let solids = crate::update::read_solids(&d.step).unwrap();
+        let hole = tpc_geom::circle_edges(&solids).into_iter().next().expect("F1 has a round edge");
+        let pocket = d.project.operations.iter().find(|o| o.strategy.id == "pocket.contour_parallel").unwrap().clone();
+        let bore_at = |dx: f64, dr: f64| {
+            let (c, r) = (hole.centre, hole.radius + dr);
+            let mut g = pocket.geometry.clone();
+            g.outline = None;
+            g.points = vec![DrillPoint { x: c.x + dx, y: c.y, radius: Some(r), extra: Map::new() }];
+            g.islands = Vec::new();
+            g.island_tops = Vec::new();
+            d.project.new_operation("OP09", "Bore 1", &pocket.setup_id, &pocket.tool_id, g, "bore.spiral", Default::default(), None).unwrap()
+        };
+        let failures = |op: &Operation| crate::update::check_operation_model(&d.project, op, &solids).unwrap().failures;
+        let own: Vec<String> = failures(&bore_at(0.0, 0.0)).into_iter().filter(|f| f.contains("outline") || f.contains("bore")).collect();
+        assert!(own.is_empty(), "the model's own hole fails the bore check: {own:?}");
+        assert!(failures(&bore_at(3.0, 0.0)).iter().any(|f| f.starts_with("bore")), "a bore 3 mm off the hole passes");
+        assert!(failures(&bore_at(0.0, 1.0)).iter().any(|f| f.starts_with("bore")), "a bore 1 mm too big passes");
+        // And the geometry kind check takes points with a radius, and refuses a point without one.
+        assert!(check_geometry_kind(&bore_at(0.0, 0.0), &bore_at(0.0, 0.0).geometry).is_ok());
+        let mut bare = bore_at(0.0, 0.0);
+        bare.geometry.points[0].radius = None;
+        assert!(check_geometry_kind(&bare, &bare.geometry).unwrap_err().contains("radius"));
     }
 
     #[test]

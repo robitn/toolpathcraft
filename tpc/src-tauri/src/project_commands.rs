@@ -28,7 +28,8 @@ use tpc_core::userdir::{
     load_profile, load_tool_library, load_ui_state, load_user_defaults, save_ui_state, user_dir, CardPos, UiState,
     UserDefaults, DEFAULT_PROFILE_ID,
 };
-use tpc_geom::faces::{floor_loops, hole_target, model_faces, triangle_faces, FaceKind, ModelFace};
+use tpc_geom::edges::{chain_of, loop_vertices, model_edges, ModelEdge};
+use tpc_geom::faces::{floor_parts, hole_target, model_faces, triangle_faces, ModelFace};
 use tpc_geom::{pack_mesh_for_ipc, tessellate_display};
 
 /// The open project. Held by Tauri, so each command sees the same session. It starts as an empty
@@ -78,6 +79,11 @@ pub struct ToolStatus {
     pub name: String,
     pub kind: ToolKind,
     pub diameter: f64,
+    /// The tool's shape in mm, for the viewport's cutter (spec 8.9): flute length from the tip,
+    /// shank diameter, and overall length from the tip.
+    pub flute_length: f64,
+    pub shank_diameter: f64,
+    pub overall_length: f64,
 }
 
 /// One setup as the browser and the Setup card show it: its name, its work coordinate system slot,
@@ -156,6 +162,9 @@ fn summarize(s: &Session) -> SessionSummary {
                 name: t.name.clone(),
                 kind: t.kind,
                 diameter: t.diameter,
+                flute_length: t.flute_length,
+                shank_diameter: t.shank_diameter,
+                overall_length: t.overall_length,
             });
             OperationStatus {
                 id: op.id.clone(),
@@ -346,6 +355,11 @@ pub struct ToolChoice {
     pub name: String,
     pub kind: ToolKind,
     pub diameter: f64,
+    /// The tool's shape in mm, for the viewport's cutter (spec 8.9): flute length from the tip,
+    /// shank diameter, and overall length from the tip.
+    pub flute_length: f64,
+    pub shank_diameter: f64,
+    pub overall_length: f64,
     pub flutes: u32,
     pub in_project: bool,
     /// The cutting data the card's preset choice applies (spec 8.4, D-62), built-in first.
@@ -413,6 +427,9 @@ fn tool_choices(project: &Project, library: &[Tool]) -> Vec<ToolChoice> {
         name: t.name.clone(),
         kind: t.kind,
         diameter: t.diameter,
+        flute_length: t.flute_length,
+        shank_diameter: t.shank_diameter,
+        overall_length: t.overall_length,
         flutes: t.flutes,
         in_project,
         presets: preset_choices(t),
@@ -604,10 +621,9 @@ pub fn set_operation_tool_in(
             .iter()
             .find(|t| t.id == tool_id)
             .ok_or_else(|| format!("no tool '{tool_id}' in the tool library"))?;
-        let wants_drill = op.strategy.id == "drill.cycle";
-        if (tool.kind == ToolKind::Drill) != wants_drill {
-            let needs = if wants_drill { "a drill" } else { "a mill" };
-            return Err(format!("tool '{}' cannot cut '{op_id}': this operation needs {needs}", tool.name));
+        let kind = tpc_core::strategy::strategy(&op.strategy.id).map(|s| s.kind).ok_or("unknown strategy")?;
+        if !tpc_core::strategy::tool_fits(kind, tool.kind) {
+            return Err(format!("tool '{}' cannot cut '{op_id}': this operation needs {}", tool.name, tool_need(kind)));
         }
     }
     // A chosen preset stages its linked speeds, as the card does (D-62): the values are the
@@ -852,6 +868,16 @@ pub fn set_geometry(op_id: String, geometry: Geometry, state: State<SessionState
     set_geometry_in(&mut guard, &op_id, geometry)
 }
 
+/// What an operation of this kind needs, in words for an error.
+fn tool_need(kind: tpc_core::strategy::Kind) -> &'static str {
+    use tpc_core::strategy::Kind;
+    match kind {
+        Kind::Drill => "a drill",
+        Kind::Contour | Kind::Pocket => "a mill",
+        Kind::Face => "a face mill or a flat endmill",
+    }
+}
+
 /// The label a new operation of a strategy starts with. The number after it counts the
 /// operations of that strategy.
 fn strategy_label(strategy_id: &str) -> &'static str {
@@ -859,6 +885,10 @@ fn strategy_label(strategy_id: &str) -> &'static str {
         "contour" => "Contour",
         "pocket.contour_parallel" => "Pocket",
         "drill.cycle" => "Drill",
+        "face.parallel" => "Facing",
+        "pocket.adaptive" => "Adaptive",
+        "slot.trochoidal" => "Slot",
+        "bore.spiral" => "Bore",
         _ => "Operation",
     }
 }
@@ -889,19 +919,18 @@ pub fn add_operation_in(
             Some(id) => return Err(format!("setup '{id}' is not in the project")),
             None => project.setups.first().ok_or("add a setup first: use Setup on the ribbon")?.id.clone(),
         };
-        let wants_drill = strategy_id == "drill.cycle";
-        let fits = |t: &Tool| (t.kind == ToolKind::Drill) == wants_drill;
+        let op_kind = tpc_core::strategy::strategy(strategy_id).map(|s| s.kind).ok_or_else(|| format!("unknown strategy '{strategy_id}'"))?;
+        let fits = |t: &Tool| tpc_core::strategy::tool_fits(op_kind, t.kind);
         let (tool_id, tool_copy) = match (project.tools.iter().find(|t| fits(t)), library.iter().find(|t| fits(t))) {
             (Some(t), _) => (t.id.clone(), None),
             (None, Some(t)) => (t.id.clone(), Some(t.clone())),
             (None, None) => {
-                let kind = if wants_drill { "drill" } else { "milling" };
-                return Err(format!("the tool library has no {kind} tool for this operation"));
+                return Err(format!("the tool library has no {} for this operation", tool_need(op_kind)));
             }
         };
         let same = project.operations.iter().filter(|o| o.strategy.id == strategy_id).count();
         let name = format!("{} {}", strategy_label(strategy_id), same + 1);
-        let empty = Geometry { outline: None, islands: vec![], points: vec![], bottom: None, face_name: None, extra: Params::new() };
+        let empty = Geometry { outline: None, islands: vec![], points: vec![], bottom: None, pick: None, island_tops: Vec::new(), outline_open: false, face_name: None, extra: Params::new() };
         // The tool must be in the project for its values to resolve, so resolve against a copy.
         let mut probe = project.clone();
         probe.tools.extend(tool_copy.clone());
@@ -1132,6 +1161,10 @@ pub struct FloorPick {
     pub outline: Vec<[f64; 3]>,
     pub islands: Vec<Vec<[f64; 3]>>,
     pub bottom: f64,
+    /// The top Z of each island, parallel to `islands` (D-88).
+    pub island_tops: Vec<f64>,
+    /// No raised wall stands on the outline, so the clear may run to the stock edge (D-88).
+    pub outline_open: bool,
 }
 
 /// A hole face picked on the model (D-81): its centre, its radius, and its bottom Z.
@@ -1155,17 +1188,90 @@ fn face_at(faces: &[ModelFace], face: usize) -> Result<&ModelFace, String> {
     faces.get(face).ok_or_else(|| format!("there is no model face {face}"))
 }
 
+/// One model edge for the viewport (spec 8.4, D-63). `pickable` is true for a horizontal line or a
+/// circular arc. Only those can make a loop.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EdgeView {
+    pub id: usize,
+    pub points: Vec<[f64; 3]>,
+    pub pickable: bool,
+    pub circle: Option<CircleView>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CircleView {
+    pub centre: [f64; 3],
+    pub radius: f64,
+}
+
+/// A loop picked on the model (D-88): the edges it uses, its vertices as `[x, y, bulge]` in the
+/// model frame (spec 4.5), and its Z, which is the contour's floor for an outside profile.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoopPick {
+    pub members: Vec<usize>,
+    pub vertices: Vec<[f64; 3]>,
+    pub z: f64,
+}
+
+fn model_edges_of(slot: &Option<Session>) -> Result<Vec<ModelEdge>, String> {
+    let s = slot.as_ref().ok_or_else(|| "no project is open".to_string())?;
+    let solids = read_solids(&s.document().step)?;
+    Ok(model_edges(&solids))
+}
+
+pub fn model_edge_views_in(slot: &Option<Session>) -> Result<Vec<EdgeView>, String> {
+    let edges = model_edges_of(slot)?;
+    Ok(edges
+        .iter()
+        .enumerate()
+        .map(|(id, e)| EdgeView {
+            id,
+            points: e.points.iter().map(|p| [p.x, p.y, p.z]).collect(),
+            pickable: e.pickable(),
+            circle: e.circle.map(|c| CircleView { centre: [c.centre.x, c.centre.y, c.centre.z], radius: c.radius }),
+        })
+        .collect())
+}
+
+/// The closed loop through a picked edge (D-88). Fails with the reason when the edge does not close
+/// into a loop of horizontal lines and circular arcs.
+pub fn pick_loop_in(slot: &Option<Session>, edge_id: usize) -> Result<LoopPick, String> {
+    let edges = model_edges_of(slot)?;
+    let steps = chain_of(&edges, edge_id)?;
+    let vertices = loop_vertices(&edges, &steps)?;
+    let z = edges[edge_id].points[0].z;
+    Ok(LoopPick { members: steps.iter().map(|(i, _)| *i).collect(), vertices, z })
+}
+
+#[tauri::command]
+pub fn get_model_edges(state: State<SessionState>) -> Result<Vec<EdgeView>, String> {
+    let guard = lock(&state)?;
+    model_edge_views_in(&guard)
+}
+
+#[tauri::command]
+pub fn pick_loop(edge_id: usize, state: State<SessionState>) -> Result<LoopPick, String> {
+    let guard = lock(&state)?;
+    pick_loop_in(&guard, edge_id)
+}
+
 /// The floor face (a horizontal flat face) picked for a contour or pocket: its boundary is the
 /// outline, its inner boundaries are islands, and its Z is the floor (D-81). Fails with the reason
 /// when the face is not a floor, or its boundary is not lines and arcs.
 pub fn pick_floor_in(slot: &Option<Session>, face: usize) -> Result<FloorPick, String> {
     let faces = model_faces_of(slot)?;
     let f = face_at(&faces, face)?;
-    let FaceKind::Floor(bottom) = f.kind else {
-        return Err("that face is not a horizontal flat face; pick a floor".into());
-    };
-    let (outline, islands) = floor_loops(f)?;
-    Ok(FloorPick { outline, islands, bottom })
+    let parts = floor_parts(&faces, f)?;
+    Ok(FloorPick {
+        outline: parts.outline,
+        islands: parts.islands,
+        bottom: parts.bottom,
+        island_tops: parts.island_tops,
+        outline_open: parts.outline_open,
+    })
 }
 
 /// The hole face picked for a drill (D-81): its centre is the point, and its lowest Z is the bottom.
@@ -1173,6 +1279,22 @@ pub fn pick_hole_in(slot: &Option<Session>, face: usize) -> Result<HolePick, Str
     let faces = model_faces_of(slot)?;
     let t = hole_target(face_at(&faces, face)?)?;
     Ok(HolePick { x: t.centre[0], y: t.centre[1], radius: t.radius, bottom: t.bottom })
+}
+
+/// The Z of a horizontal flat face picked as a facing's finished face (D-94). A facing takes no
+/// loops, so only the height is read.
+pub fn pick_top_face_in(slot: &Option<Session>, face: usize) -> Result<f64, String> {
+    let faces = model_faces_of(slot)?;
+    match face_at(&faces, face)?.kind {
+        tpc_geom::faces::FaceKind::Floor(z) => Ok(z),
+        _ => Err("that face is not a horizontal flat face; pick the part's top face".into()),
+    }
+}
+
+#[tauri::command]
+pub fn pick_top_face(face: usize, state: State<SessionState>) -> Result<f64, String> {
+    let guard = lock(&state)?;
+    pick_top_face_in(&guard, face)
 }
 
 #[tauri::command]
@@ -1306,6 +1428,7 @@ pub fn close_project(discard: bool, state: State<SessionState>) -> Result<Sessio
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tpc_geom::faces::FaceKind;
     use serde_json::json;
     use std::path::PathBuf;
 
@@ -1398,7 +1521,7 @@ mod tests {
                     islands: vec![],
                     points: vec![],
                     bottom: Some(pick.bottom),
-                    face_name: None,
+                    pick: None, island_tops: Vec::new(), outline_open: false, face_name: None,
                     extra: Params::new(),
                 }),
                 preset_id: None,
@@ -1697,6 +1820,35 @@ mod tests {
     }
 
     #[test]
+    fn a_floor_pick_stores_each_island_top_and_an_edge_loop_picks_its_z() {
+        // D-88: an island's stored top is above its floor, and an edge loop picks its own Z.
+        let path = scratch_copy("island-top");
+        let mut slot = None;
+        open_in(&mut slot, &path).unwrap();
+        let faces = model_faces_of(&slot).unwrap();
+        let with_island = (0..faces.len())
+            .filter(|&i| matches!(faces[i].kind, FaceKind::Floor(_)))
+            .find_map(|i| pick_floor_in(&slot, i).ok().filter(|p| !p.islands.is_empty()))
+            .expect("the F1 model has a floor with an island");
+        assert_eq!(with_island.island_tops.len(), with_island.islands.len(), "one top per island: {with_island:?}");
+        let top = with_island.island_tops[0];
+        assert!(top > with_island.bottom + 0.5, "the island stands above its floor: top {top}, floor {}", with_island.bottom);
+
+        let views = model_edge_views_in(&slot).unwrap();
+        let bottom_edge = views
+            .iter()
+            .filter(|e| e.pickable)
+            .min_by(|a, b| a.points[0][2].total_cmp(&b.points[0][2]))
+            .expect("the F1 model has a horizontal edge");
+        let pick = pick_loop_in(&slot, bottom_edge.id).unwrap();
+        assert!(pick.vertices.len() >= 3, "a loop has at least three vertices");
+        assert!((pick.z - bottom_edge.points[0][2]).abs() < 1e-9, "the loop's Z is its edge's Z");
+        let not_horizontal = views.iter().find(|e| !e.pickable).expect("the F1 model has a non-horizontal edge");
+        assert!(pick_loop_in(&slot, not_horizontal.id).is_err(), "an edge that is not a horizontal line or arc is refused");
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
     fn a_contour_picked_on_the_model_bottom_is_valid_and_has_a_toolpath() {
         // The F1 block's bottom face is at Z -20 (D-74, D-81). Each bottom floor must give a valid
         // contour with a toolpath, not an operation that is silently dropped.
@@ -1726,7 +1878,7 @@ mod tests {
                         .collect(),
                     points: vec![],
                     bottom: Some(pick.bottom),
-                    face_name: None,
+                    pick: None, island_tops: Vec::new(), outline_open: false, face_name: None,
                     extra: Params::new(),
                 }),
                 preset_id: None,

@@ -26,7 +26,11 @@ type Tab = (typeof TABS)[number];
 const STRATEGIES: { id: string; label: string }[] = [
   { id: "contour", label: "Contour" },
   { id: "pocket.contour_parallel", label: "Pocket (contour parallel)" },
+  { id: "pocket.adaptive", label: "Adaptive pocket" },
+  { id: "slot.trochoidal", label: "Trochoidal slot" },
+  { id: "bore.spiral", label: "Bore" },
   { id: "drill.cycle", label: "Drill cycle" },
+  { id: "face.parallel", label: "Facing (parallel passes)" },
 ];
 const DIALECTS = ["centroid.rhai"];
 type OptNum =

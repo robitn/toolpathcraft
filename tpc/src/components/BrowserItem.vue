@@ -9,6 +9,7 @@ import { useBrowserStore } from "../browser";
 import iPocket from "../assets/ribbon-icons/14-pocket-placeholder.svg";
 import iContour from "../assets/ribbon-icons/13-contour-placeholder.svg";
 import iDrill from "../assets/ribbon-icons/03-drill-operations.svg";
+import iFacing from "../assets/ribbon-icons/05-facing.svg";
 import iOps from "../assets/ribbon-icons/01-2d-operations.svg";
 import stValid from "../assets/icons/st-valid.svg";
 import stError from "../assets/icons/st-error.svg";
@@ -51,6 +52,7 @@ const kindIcon = computed(() => {
   if (props.op.strategy.startsWith("pocket")) return iPocket;
   if (props.op.strategy.startsWith("drill")) return iDrill;
   if (props.op.strategy.startsWith("contour")) return iContour;
+  if (props.op.strategy.startsWith("face")) return iFacing;
   return iOps;
 });
 const statusIcon = computed(() => (props.op.valid ? stValid : stError));

@@ -9,8 +9,9 @@
 //! machine zero (D-66), so the checks read the model frame for any origin. A setup whose X, Y or Z
 //! axis is turned is refused.
 
-use crate::project::{Loop, ModelCheck, Operation, Project, Setup, Wcs};
+use crate::project::{DrillPoint, Loop, ModelCheck, Operation, PickKind, Project, Setup, Wcs};
 use crate::strategy::{depths, get_path, strategy, Ctx, Machine, Params};
+use tpc_geom::offset::Footprint;
 use tpc_geom::{bounds, circle_edges, distance_to_edges_xy, CircleEdge, DVec3, Solid};
 
 /// Spec 4.6: the tolerance for every check, in mm.
@@ -123,6 +124,7 @@ fn check_op(
             machine: Machine::NONE,
             model_top: Some(max.z),
             picked_bottom: op.geometry.bottom,
+            floor_pick: false,
         };
         depths(s, ctx, p).ok()
     });
@@ -139,16 +141,36 @@ fn check_op(
 
     // Check 2: each outline and island vertex lies on a model edge in XY, at any height. The planner
     // cuts the loop's XY at the operation's depths, so the height of the picked edge does not matter.
-    let loops = op.geometry.outline.iter().map(|l| ("outline", l)).chain(op.geometry.islands.iter().map(|l| ("island", l)));
+    let is_bore = op.strategy.id == crate::strategy::BORE_ID;
+    let loops = op
+        .geometry
+        .outline
+        .iter()
+        .map(|l| ("outline", l))
+        .chain(op.geometry.islands.iter().map(|l| ("island", l)));
     for (kind, lp) in loops {
         check_loop(&mut check, kind, lp, new);
     }
 
-    // Check 3: each drill point matches a circle centre in X and Y.
+    // Check 7 (D-88): an outside contour is cut from the stock top down to the bottom loop, so model
+    // above the loop that lies outside it would be cut into. A floor pick clears inside, so it is not
+    // checked this way.
+    if op.strategy.id == "contour" && op.geometry.pick != Some(PickKind::Floor) {
+        if let (Some(outline), Some(zb)) = (&op.geometry.outline, op.geometry.bottom) {
+            check_overhang(&mut check, outline, zb, new);
+        }
+    }
+
+    // Check 3: each drill point matches a circle centre in X and Y. A bore (D-97) is checked as a circle: its
+    // centre and radius match a circular edge of the model.
     for (i, pt) in op.geometry.points.iter().enumerate() {
         // A non-finite coordinate has no distance, so it is reported as such, not as "inf mm".
         if !pt.x.is_finite() || !pt.y.is_finite() {
             check.failures.push(format!("drill point {i} is not a finite number"));
+            continue;
+        }
+        if is_bore {
+            check_bore(&mut check, i, pt, circles);
             continue;
         }
         let d = circles
@@ -188,6 +210,20 @@ fn check_op(
     check
 }
 
+/// Check (D-97): a bore's circle matches a circular edge of the model, in centre and radius.
+fn check_bore(check: &mut OpCheck, i: usize, pt: &DrillPoint, circles: &[CircleEdge]) {
+    let Some(r) = pt.radius.filter(|r| r.is_finite() && *r > 0.0) else {
+        check.failures.push(format!("bore {i} has no hole radius: pick the hole's wall"));
+        return;
+    };
+    let near = circles
+        .iter()
+        .any(|c| (c.centre.x - pt.x).hypot(c.centre.y - pt.y) <= TOLERANCE_MM && (c.radius - r).abs() <= TOLERANCE_MM);
+    if !near {
+        check.failures.push(format!("bore at ({:.3}, {:.3}) radius {r:.3} is not a hole of the model", pt.x, pt.y));
+    }
+}
+
 fn check_loop(check: &mut OpCheck, kind: &str, lp: &Loop, new: &[Solid]) {
     for (i, v) in lp.vertices.iter().enumerate() {
         if !v.iter().all(|c| c.is_finite()) {
@@ -198,6 +234,26 @@ fn check_loop(check: &mut OpCheck, kind: &str, lp: &Loop, new: &[Solid]) {
         if d > TOLERANCE_MM {
             check.failures.push(format!("{kind} vertex {i} is {d:.3} mm from the nearest edge"));
         }
+    }
+}
+
+/// Check 7 (D-88): the first model point above `bottom` that lies outside the outline. A loop with
+/// fewer than three vertices, or a vertex that is not finite, has no area here, so check 2 reports it.
+fn check_overhang(check: &mut OpCheck, outline: &Loop, bottom: f64, new: &[Solid]) {
+    if outline.vertices.len() < 3 || outline.vertices.iter().any(|v| !v.iter().all(|c| c.is_finite())) {
+        return;
+    }
+    let Ok(footprint) = Footprint::new(&outline.vertices) else { return };
+    let edges = tpc_geom::edges::model_edges(new);
+    let hit = edges
+        .iter()
+        .flat_map(|e| e.points.iter())
+        .find(|p| p.z > bottom + TOLERANCE_MM && !footprint.covers([p.x, p.y], TOLERANCE_MM));
+    if let Some(p) = hit {
+        check.failures.push(format!(
+            "the model is wider above the bottom loop at ({:.3}, {:.3}) Z {:.3}: an outside contour would cut into it (overhang)",
+            p.x, p.y, p.z
+        ));
     }
 }
 
@@ -278,6 +334,31 @@ mod tests {
         p
     }
 
+    /// A 40 × 20 block up to Z -10, with a 60 × 20 flange from -10 to 0 on top of it.
+    fn flange() -> Vec<Solid> {
+        vec![
+            Solid::cube(DVec3::new(-20.0, -10.0, -20.0), DVec3::new(20.0, 10.0, -10.0)),
+            Solid::cube(DVec3::new(-30.0, -10.0, -10.0), DVec3::new(30.0, 10.0, 0.0)),
+        ]
+    }
+
+    #[test]
+    fn an_outside_contour_under_a_flange_is_refused_as_an_overhang() {
+        // The flange is wider than the bottom loop above it, so the outside cut would go into it (D-88).
+        let p = contour_with_outline(&[[20.0, -10.0, 0.0], [20.0, 10.0, 0.0], [-20.0, 10.0, 0.0], [-20.0, -10.0, 0.0]]);
+        let c = check_of(&p, "OP02", &flange());
+        assert!(c.failures.iter().any(|f| f.contains("overhang")), "failures: {:?}", c.failures);
+    }
+
+    #[test]
+    fn a_floor_pick_is_not_checked_for_an_overhang() {
+        // A floor pick clears inside its outline, so model above the floor outside it is not an overhang.
+        let mut p = contour_with_outline(&[[20.0, -10.0, 0.0], [20.0, 10.0, 0.0], [-20.0, 10.0, 0.0], [-20.0, -10.0, 0.0]]);
+        op_mut(&mut p, "OP02").geometry.pick = Some(crate::project::PickKind::Floor);
+        let c = check_of(&p, "OP02", &flange());
+        assert!(!c.failures.iter().any(|f| f.contains("overhang")), "failures: {:?}", c.failures);
+    }
+
     #[test]
     fn loop_vertex_9_microns_off_a_line_edge_passes() {
         let p = contour_with_outline(&[[20.009, 0.0, 0.0], [20.0, 5.0, 0.0]]);
@@ -289,8 +370,9 @@ mod tests {
     fn a_loop_picked_on_the_bottom_edge_is_valid_at_a_depth_top_near_the_part_top() {
         // The block's bottom edges are at Z -20, and OP02's depthTop is 0. A loop vertex is (x, y,
         // bulge) and has no Z, so a loop on the bottom edge is the same XY outline as one on the top.
-        // The old check placed it at depthTop in 3D and failed it; the XY check passes it.
-        let p = contour_with_outline(&[[20.0, -10.0, 0.0], [20.0, 10.0, 0.0], [-20.0, 10.0, 0.0]]);
+        // The old check placed it at depthTop in 3D and failed it; the XY check passes it. The outline
+        // is the block's full rectangle, since check 7 (D-88) refuses a block wider than the loop.
+        let p = contour_with_outline(&[[20.0, -10.0, 0.0], [20.0, 10.0, 0.0], [-20.0, 10.0, 0.0], [-20.0, -10.0, 0.0]]);
         let c = check_of(&p, "OP02", &block(-20.0, 0.0));
         assert!(c.is_valid(), "failures: {:?}", c.failures);
     }

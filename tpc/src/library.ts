@@ -3,7 +3,7 @@
 // stored in mm. Save returns the backend's failed checks as an array of strings.
 import { invoke } from "@tauri-apps/api/core";
 
-export type ToolKind = "flat_endmill" | "ball_endmill" | "drill";
+export type ToolKind = "flat_endmill" | "ball_endmill" | "drill" | "face_mill";
 
 export interface HolderSegment {
   height: number;

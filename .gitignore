@@ -39,6 +39,4 @@ nohup.out
 # Documentation
 TTD.md
 
-# Scrapbook: owner reference files, kept out of the repository (2026-12-15).
-# Files already tracked stay tracked; this stops new files being added.
-Scrapbook/
+archive/

@@ -207,8 +207,24 @@ pub struct Loop {
 pub struct DrillPoint {
     pub x: f64,
     pub y: f64,
+    /// A bore's hole radius (D-97). Absent for a drill point.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radius: Option<f64>,
     #[serde(flatten)]
     pub extra: Extra,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+/// How a contour was picked (D-88). `Edge`: an edge loop on the bottom perimeter, cut as the
+/// outside profile. `Floor`: a floor face, cleared inside its outline with the islands kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PickKind {
+    Edge,
+    Floor,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -224,6 +240,17 @@ pub struct Geometry {
     /// face is picked. The depths are this value plus the operation's offsets.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bottom: Option<f64>,
+    /// How a contour was picked (D-88). Absent plans as `Edge`, the outside profile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pick: Option<PickKind>,
+    /// The top Z of each island, parallel to `islands` (D-88). Absent (or short) means full height:
+    /// the island is avoided at every level.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub island_tops: Vec<f64>,
+    /// No raised wall stands on the outline of a floor pick (D-88): the clear may run to the stock
+    /// edge. Absent (false) keeps the outline as the wall.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub outline_open: bool,
     /// Reserved: SolidCraft persistent face name (not supported in M1).
     #[serde(default)]
     pub face_name: Option<String>,
@@ -325,6 +352,7 @@ fn ctx_of(setup: &Setup, tool: &Tool, profile: &MachineProfile) -> Ctx {
         machine: machine_of(profile),
         model_top: None,
         picked_bottom: None,
+        floor_pick: false,
     }
 }
 
@@ -332,7 +360,7 @@ fn ctx_of(setup: &Setup, tool: &Tool, profile: &MachineProfile) -> Ctx {
 /// allow, and a schema version this build does not support.
 fn check_strategy(op_id: &str, id: &str, version: u32, profile: &MachineProfile) -> Result<&'static Strategy, String> {
     let s = strategy::strategy(id).ok_or_else(|| format!("operation '{op_id}': unknown strategy '{id}'"))?;
-    if !profile.allowed_strategies.iter().any(|a| a == id) {
+    if !profile.allows_strategy(id) {
         return Err(format!("operation '{op_id}': strategy '{id}' is not allowed by the machine profile"));
     }
     if version > SCHEMA_VERSION {
@@ -399,7 +427,8 @@ pub fn settings_for(
     model_top: Option<f64>,
 ) -> Result<OpSettings, String> {
     let s = check_strategy(&op.id, &op.strategy.id, op.strategy.schema_version, profile)?;
-    let ctx = Ctx { model_top, picked_bottom: op.geometry.bottom, ..ctx_of(setup, tool, profile) };
+    let floor_pick = op.geometry.pick == Some(PickKind::Floor);
+    let ctx = Ctx { model_top, picked_bottom: op.geometry.bottom, floor_pick, ..ctx_of(setup, tool, profile) };
     strategy::validate(s, ctx, &op.strategy.parameters).map_err(|e| format!("operation '{}': {e}", op.id))?;
     strategy::check_machine_limits(s, ctx, &op.strategy.parameters).map_err(|e| format!("operation '{}': {e}", op.id))?;
     strategy::settings(s, ctx, &op.strategy.parameters).map_err(|e| format!("operation '{}': {e}", op.id))
@@ -772,11 +801,13 @@ mod tests {
         assert_eq!(lp.tools.tools.len(), 2);
         assert_eq!(lp.profile.g0_interpolation, crate::profile::G0Interpolation::PerAxis);
         assert_eq!(lp.project.machine.profile_id, "centroid-cnc12");
-        // The F1 file predates cutDirection (D-71) and the D-81 depth keys. Each operation reports
-        // those as filled from the built-in default, and its old depth keys as not declared. Nothing
-        // else may be reported.
+        // The F1 file predates cutDirection (D-71), the D-81 depth keys, and the contour's stepover
+        // (D-87). Each operation reports those as filled from the built-in default, and its old depth
+        // keys as not declared. Nothing else may be reported.
         let expected = |w: &str| {
             w.contains("cutDirection (built-in) filled")
+                || w.contains("stepover (built-in) filled")
+                || w.contains("roughing (built-in) filled")
                 || ["depthTopFrom", "depthTopOffset", "depthBottomOffset", "zBottomOffset", "radialStockToLeave", "axialStockToLeave"]
                     .iter()
                     .any(|k| w.contains(&format!("{k} (built-in) filled")))
@@ -919,7 +950,7 @@ mod tests {
     fn new_operation_resolves_every_value_from_the_layers() {
         let p = f1().project;
         let preset = crate::strategy::Params::from_iter([("stepover".to_string(), Value::from(1.5))]);
-        let geometry = Geometry { outline: None, islands: vec![], points: vec![], bottom: None, face_name: None, extra: Map::new() };
+        let geometry = Geometry { outline: None, islands: vec![], points: vec![], bottom: None, pick: None, island_tops: Vec::new(), outline_open: false, face_name: None, extra: Map::new() };
         let explicit = crate::strategy::Params::from_iter([
             ("depthBottomOffset".to_string(), Value::from(0.0)),
             ("stepdown".to_string(), Value::from(2.0)),
@@ -1035,7 +1066,7 @@ mod tests {
     #[test]
     fn new_operation_rejects_a_bad_explicit_value() {
         let p = f1().project;
-        let geometry = Geometry { outline: None, islands: vec![], points: vec![], bottom: None, face_name: None, extra: Map::new() };
+        let geometry = Geometry { outline: None, islands: vec![], points: vec![], bottom: None, pick: None, island_tops: Vec::new(), outline_open: false, face_name: None, extra: Map::new() };
         let explicit = crate::strategy::Params::from_iter([
             ("depthBottomOffset".to_string(), Value::from(0.0)),
             ("stepdown".to_string(), Value::from(2.0)),
@@ -1058,5 +1089,22 @@ mod tests {
         profile.allowed_strategies = vec!["contour".into()];
         let err = settings_for(&p.operations[0], &p.setups[0], &library().tools[0], &profile, None).unwrap_err();
         assert!(err.contains("not allowed"), "{err}");
+    }
+
+    #[test]
+    fn a_geometry_without_pick_keys_reads_as_before_and_round_trips_the_new_ones() {
+        // Existing files have no `pick` and no `islandTops`: they read as None and empty.
+        let old: Geometry = serde_json::from_str(r#"{"outline":null,"islands":[],"points":[]}"#).unwrap();
+        assert_eq!(old.pick, None);
+        assert!(old.island_tops.is_empty());
+        let json = serde_json::to_value(&old).unwrap();
+        assert!(json.get("pick").is_none() && json.get("islandTops").is_none(), "{json}");
+        // A floor pick with a boss top round-trips under the camelCase keys (D-88).
+        let new: Geometry = serde_json::from_str(r#"{"pick":"floor","islandTops":[2.0]}"#).unwrap();
+        assert_eq!(new.pick, Some(PickKind::Floor));
+        assert_eq!(new.island_tops, vec![2.0]);
+        let back = serde_json::to_value(&new).unwrap();
+        assert_eq!(back["pick"], "floor");
+        assert_eq!(back["islandTops"][0], 2.0);
     }
 }

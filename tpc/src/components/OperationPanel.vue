@@ -21,7 +21,8 @@ import {
 } from "../session";
 import type { CutterStatus, FieldStatus, OperationEdit, ParamChange, PresetChoice, PresetValues, ToolChoice } from "../session";
 import { useBrowserStore } from "../browser";
-import { clearIslands, clearPicks, picking, pickedGeometry, startPicking, stopPicking } from "../picking";
+import { cardCutter, type CutterPreview } from "../cutterPreview";
+import { clearIslands, clearPicks, picking, pickedGeometry, setPickKind, startPicking, stopPicking } from "../picking";
 
 const browser = useBrowserStore();
 
@@ -32,6 +33,11 @@ type Staged = { kind: "set"; value: unknown } | { kind: "reset" };
 const ENUM_LABEL: Record<string, string> = {
   stockTop: "Stock top",
   modelTop: "Model top",
+  oneWay: "One way",
+  zigzag: "Zig-zag",
+  longSide: "Along the long side",
+  shortSide: "Along the short side",
+  angle: "At an angle",
 };
 
 // Human labels for the declared keys. A key without a label shows its own name.
@@ -46,6 +52,10 @@ const LABEL: Record<string, string> = {
   zBottomOffset: "Bottom offset from hole",
   stepdown: "Stepdown",
   stepover: "Stepover",
+  optimalLoad: "Optimal load",
+  advance: "Advance per loop",
+  helixDiameter: "Helix diameter",
+  rampAngle: "Ramp angle",
   radialStockToLeave: "Radial stock to leave",
   axialStockToLeave: "Axial stock to leave",
   cutDirection: "Cut direction",
@@ -57,6 +67,11 @@ const LABEL: Record<string, string> = {
   cycle: "Cycle",
   peck: "Peck",
   dwell: "Dwell",
+  skimDepth: "Skim depth (no face picked)",
+  pattern: "Pattern",
+  direction: "Direction",
+  angle: "Angle",
+  edgeMargin: "Edge clearance",
 };
 
 const fields = ref<FieldStatus[]>([]);
@@ -75,7 +90,15 @@ const busy = ref(false);
 
 const opId = computed(() => browser.editingId);
 const op = computed(() => session.summary?.operations.find((o) => o.id === opId.value) ?? null);
-const pickKind = computed<"loops" | "points">(() => (op.value?.strategy === "drill.cycle" ? "points" : "loops"));
+const pickKind = computed<"loops" | "points" | "face" | "bore">(() =>
+  op.value?.strategy === "drill.cycle"
+    ? "points"
+    : op.value?.strategy === "face.parallel"
+      ? "face"
+      : op.value?.strategy === "bore.spiral"
+        ? "bore"
+        : "loops",
+);
 
 // Tabs follow the order in spec 8.4, whatever order the declarations use.
 const GROUP_ORDER = ["Tool & Speeds", "Geometry", "Heights", "Passes", "Linking", "Cycle"];
@@ -101,6 +124,17 @@ const cutterNow = computed<CutterStatus>(() => {
   const t = tools.value.find((x) => x.id === currentToolId.value);
   return t ? { diameter: t.diameter, flutes: t.flutes, drill: t.kind === "drill" } : cutter.value;
 });
+
+// The viewport draws the card's cutter while the card is open (spec 8.9), staged choice included. With
+// no card open it draws the selected operation's saved tool instead.
+const previewCutter = computed<CutterPreview | null>(() => {
+  if (!opId.value) return null;
+  const t = tools.value.find((x) => x.id === currentToolId.value);
+  return t
+    ? { diameter: t.diameter, fluteLength: t.fluteLength, shankDiameter: t.shankDiameter, overallLength: t.overallLength }
+    : null;
+});
+watch(previewCutter, (c) => (cardCutter.value = c), { immediate: true });
 
 // The value a field shows: the staged value, or the stored one, or the built-in value after a reset.
 function current(f: FieldStatus): unknown {
@@ -257,6 +291,18 @@ function toolLabel(t: ToolChoice): string {
 }
 
 // The presets of the tool the card uses now: the built-in "Default preset", then the tool's own.
+// The tools this operation can cut with (the core's tool_fits, D-94): a drill takes a drill, a facing a
+// flat endmill or a face mill, a pocket or contour a flat or ball endmill. The current tool stays listed.
+const toolsForOp = computed(() => {
+  const s = op.value?.strategy ?? "";
+  const fits = (k: string) =>
+    s === "drill.cycle"
+      ? k === "drill"
+      : s === "face.parallel"
+        ? k === "flat_endmill" || k === "face_mill"
+        : k === "flat_endmill" || k === "ball_endmill";
+  return tools.value.filter((t) => fits(t.kind) || t.id === currentToolId.value);
+});
 const presetsNow = computed<PresetChoice[]>(() => tools.value.find((x) => x.id === currentToolId.value)?.presets ?? []);
 
 function presetLabel(p: PresetChoice): string {
@@ -330,6 +376,24 @@ async function reset(f: FieldStatus) {
   staged.value = { ...staged.value, [f.key]: { kind: "reset" } };
   error.value = "";
 }
+
+// Where the cut ends: the picked Z plus the Bottom offset. The card shows it, so an offset left from
+// another pick cannot cut deeper than the geometry unseen (D-91).
+const bottomOffset = computed(() => {
+  const f = fields.value.find((x) => x.key === "depthBottomOffset");
+  const offset = f ? Number(current(f)) : 0;
+  return Number.isFinite(offset) ? offset : 0;
+});
+const cutsToText = computed(() =>
+  picking.bottom === null ? "" : `Cuts down to Z ${Math.round((picking.bottom + bottomOffset.value) * 1e6) / 1e6}.`,
+);
+// A Bottom offset that is not zero moves the cut away from the picked Z. It is kept, because it can be
+// deliberate, and it is said out loud, because it is often left from another pick (D-91).
+const offsetWarning = computed(() => {
+  if (picking.bottom === null || bottomOffset.value === 0) return "";
+  const mm = Math.abs(bottomOffset.value);
+  return `Bottom offset ${bottomOffset.value} mm: the cut ends ${mm} mm ${bottomOffset.value < 0 ? "below" : "above"} the picked Z. Set it to 0 to cut to the picked Z.`;
+});
 
 // Re-reads the fields and their defaults, after a user default changed. Staged values stay.
 async function refreshFields() {
@@ -503,7 +567,7 @@ watch(
       cutter.value = view.cutter;
       tools.value = view.tools;
       storedToolId.value = view.toolId;
-      startPicking(view.geometry, pickKind.value);
+      startPicking(view.geometry, pickKind.value, op.value?.strategy ?? "", id);
       tab.value = groups.value[0] ?? "";
     } catch (err) {
       loadError.value = String(err);
@@ -564,6 +628,7 @@ window.addEventListener("keydown", onKey);
 onBeforeUnmount(() => {
   endDrag();
   stopPicking();
+  cardCutter.value = null;
   window.removeEventListener("keydown", onKey);
 });
 
@@ -573,13 +638,30 @@ const outlineText = computed(() => {
   if (!o) return "none";
   return `${o.vertices.length} vertices`;
 });
-const pickHint = computed(() =>
-  picking.kind === "points"
-    ? "Click a hole on the model to add or remove a drill point at its centre. Its bottom is the hole's bottom."
-    : picking.mode === "island"
-      ? "Click a horizontal face to make its outline an island. Click an island again to remove it."
-      : "Click a horizontal floor face. Its outer boundary is the outline, its inner boundaries are the islands, and its height is the floor.",
-);
+// A contour is picked either way (D-88): an edge loop for the outside profile, or a floor face for a
+// clear inside the outline, with the islands standing.
+const isContour = computed(() => op.value?.strategy === "contour");
+const boreText = computed(() => {
+  const d = picking.points.map((p) => (2 * p.radius).toFixed(3));
+  return d.length === 0 ? "none picked" : `${d.length} (diameter ${d.join(", ")} mm)`;
+});
+const pickHint = computed(() => {
+  if (picking.kind === "points") {
+    return "Click a hole on the model to add or remove a drill point at its centre. Its bottom is the hole's bottom.";
+  }
+  if (picking.kind === "bore") {
+    return "Click the wall of a hole to add or remove a bore. Its centre, diameter and bottom come from the wall; a through hole bores to the model bottom. Pick holes that share a bottom.";
+  }
+  if (picking.kind === "face") {
+    return "Optional: click the part's top face to cut down to it. With no face picked, the facing skims the stock top by the skim depth.";
+  }
+  if (picking.pickKind === "edge") {
+    return "Click a horizontal edge on the bottom perimeter. Its loop is the outline and its height is the floor: the contour cuts the outside from the stock top down to it.";
+  }
+  return picking.mode === "island"
+    ? "Click a horizontal face to make its outline an island. Click an island again to remove it."
+    : "Click a horizontal floor face. Its outer boundary is the outline, its inner boundaries are the islands, and its height is the floor. The islands stand; the rest is cleared.";
+});
 </script>
 
 <template>
@@ -628,7 +710,7 @@ const pickHint = computed(() =>
       <label v-if="tab === 'Tool & Speeds' && tools.length" class="field opf tool-row">
         <span class="lbl">Tool</span>
         <select :value="currentToolId" @change="onTool">
-          <option v-for="t in tools" :key="t.id" :value="t.id">{{ toolLabel(t) }}</option>
+          <option v-for="t in toolsForOp" :key="t.id" :value="t.id">{{ toolLabel(t) }}</option>
         </select>
         <span class="unit"></span>
         <span class="fact"></span>
@@ -637,14 +719,37 @@ const pickHint = computed(() =>
       <!-- Geometry: picks on the model (spec 8.4, D-63). Staged until OK. -->
       <div v-if="tab === 'Geometry'" class="picks">
         <template v-if="picking.kind === 'loops'">
-          <div class="pick-modes">
+          <div v-if="isContour" class="pick-modes">
+            <button :class="{ on: picking.pickKind === 'edge' }" @click="setPickKind('edge')">Outside profile</button>
+            <button :class="{ on: picking.pickKind === 'floor' }" @click="setPickKind('floor')">Floor clear</button>
+          </div>
+          <div v-if="picking.pickKind === 'floor'" class="pick-modes">
             <button :class="{ on: picking.mode === 'outline' }" @click="picking.mode = 'outline'">Outline</button>
             <button :class="{ on: picking.mode === 'island' }" @click="picking.mode = 'island'">Island</button>
             <button @click="clearPicks()">Clear</button>
             <button :disabled="picking.islands.length === 0" @click="clearIslands()">Clear islands</button>
           </div>
+          <div v-else class="pick-modes">
+            <button @click="clearPicks()">Clear</button>
+          </div>
           <div class="muted small">Outline: {{ outlineText }}. Islands: {{ picking.islands.length }}.</div>
-          <div class="muted small">Floor Z: {{ picking.bottom === null ? "not picked" : picking.bottom }}</div>
+          <div class="muted small">Floor Z: {{ picking.bottom === null ? "not picked" : picking.bottom }} {{ cutsToText }}</div>
+          <div v-if="offsetWarning" class="offset-warning small">{{ offsetWarning }}</div>
+        </template>
+        <template v-else-if="picking.kind === 'bore'">
+          <div class="pick-modes">
+            <span class="muted small">Bores: {{ boreText }}</span>
+            <button @click="clearPicks()">Clear</button>
+          </div>
+          <div class="muted small">Bore floor Z: {{ picking.bottom === null ? "not picked" : picking.bottom }} {{ cutsToText }}</div>
+          <div v-if="offsetWarning" class="offset-warning small">{{ offsetWarning }}</div>
+        </template>
+        <template v-else-if="picking.kind === 'face'">
+          <div class="pick-modes">
+            <span class="muted small">Faces the whole stock top.</span>
+            <button @click="clearPicks()">Clear</button>
+          </div>
+          <div class="muted small">Finished face Z: {{ picking.bottom === null ? "not picked (skims from the top)" : picking.bottom }} {{ cutsToText }}</div>
         </template>
         <template v-else>
           <div class="pick-modes">
@@ -796,5 +901,6 @@ const pickHint = computed(() =>
 .card-body { max-height: 52vh; overflow: auto; }
 .picks { display: grid; gap: 4px; padding: 6px 0; }
 .pick-modes { display: flex; gap: 4px; align-items: center; }
+.offset-warning { color: var(--warn); }
 .pick-modes button.on { background: var(--panel2); border-color: var(--line); }
 </style>

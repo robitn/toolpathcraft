@@ -310,18 +310,11 @@ pub fn plan(project: &Project, tools: &ToolLibrary, model_top: Option<f64>) -> R
                         if linked {
                             p.cut(&setup.id, &op.id, Motion::Linear, [a[0], a[1], z], s.feed_xy)?;
                         } else {
-                            // Between passes the tool lifts to clearance height first, then crosses, then
-                            // drops to the feed height: it never moves across at cut depth (D-94). The lift
-                            // is its own move, so it shows as a lift whatever the machine's G0 mode.
-                            if (p.pos[2] - op_clearance).abs() > TOL {
-                                p.rapid(&setup.id, &op.id, [UNDEFINED, UNDEFINED, op_clearance])?;
-                            }
-                            p.rapid(&setup.id, &op.id, [a[0], a[1], op_clearance])?;
-                            // The plunge is outside the stock, so it rapids down to the feed height
-                            // before it starts the plunge feed.
-                            if s.feed_height < op_clearance - TOL && s.feed_height > z + TOL {
-                                p.rapid(&setup.id, &op.id, [UNDEFINED, UNDEFINED, s.feed_height])?;
-                            }
+                            // Between passes the tool lifts to retract height first, then crosses, then drops to
+                            // the feed height: it never moves across at cut depth (D-94, D-98). The lift is its own
+                            // move, so it shows as a lift whatever the machine's G0 mode. The plunge is outside
+                            // the stock, so it rapids down to the feed height before the plunge feed.
+                            p.lift_and_drop(&setup.id, &op.id, a, retract, s.feed_height, z)?;
                             p.cut(&setup.id, &op.id, Motion::Linear, [a[0], a[1], z], s.feed_z)?;
                         }
                         p.cut(&setup.id, &op.id, Motion::Linear, [b[0], b[1], z], s.feed_xy)?;
@@ -1878,15 +1871,17 @@ mod tests {
     }
 
     #[test]
-    fn a_face_lifts_to_clearance_before_it_crosses_to_the_next_pass() {
-        // Clearance is 25 and retract 5. Every move that changes X or Y between passes is at clearance,
-        // so the tool is above everything when it moves across. Checked for both patterns and for a
+    fn a_face_lifts_to_retract_before_it_crosses_to_the_next_pass() {
+        // Clearance is 25 and retract 5. Every move that changes X or Y between passes is at retract (the
+        // approach after the tool change is at clearance), so the tool is above the stock when it moves
+        // across. Checked for both patterns and for a
         // slanted pass, whose zig-zag links lift near a corner.
         for (pattern, dir) in [("oneWay", "longSide"), ("zigzag", "longSide"), ("zigzag", "angle"), ("oneWay", "angle")] {
             let (p, t) = face_on(30.0, 20.0, 6.0, &[("pattern", Value::from(pattern)), ("direction", Value::from(dir)), ("angle", Value::from(35.0))]);
             let ev = plan(&p, &t, None).unwrap();
             let mut prev: Option<[f64; 3]> = None;
             let mut crossings = 0;
+            let mut at_clearance = 0;
             for e in &ev {
                 let Event::Point(cp) = e else { continue };
                 if cp.op != "OP09" {
@@ -1895,14 +1890,19 @@ mod tests {
                 if let (Some(a), Motion::Rapid) = (prev, &cp.motion) {
                     let moved = (!cp.pos[0].is_nan() && (cp.pos[0] - a[0]).abs() > 1e-9) || (!cp.pos[1].is_nan() && (cp.pos[1] - a[1]).abs() > 1e-9);
                     if moved {
-                        crossings += 1;
-                        assert!((cp.pos[2] - 25.0).abs() < 1e-9, "{pattern}/{dir}: a rapid across at Z {} instead of clearance 25", cp.pos[2]);
-                        assert!((a[2] - 25.0).abs() < 1e-9, "{pattern}/{dir}: the rapid across started at Z {}, not at clearance", a[2]);
+                        if (cp.pos[2] - 25.0).abs() < 1e-9 {
+                            at_clearance += 1;
+                        } else {
+                            crossings += 1;
+                            assert!((cp.pos[2] - 5.0).abs() < 1e-9, "{pattern}/{dir}: a rapid across at Z {} instead of retract 5", cp.pos[2]);
+                            assert!((a[2] - 5.0).abs() < 1e-9, "{pattern}/{dir}: the rapid across started at Z {}, not at retract", a[2]);
+                        }
                     }
                 }
                 let keep = |i: usize| if cp.pos[i].is_nan() { prev.map_or(f64::NAN, |a| a[i]) } else { cp.pos[i] };
                 prev = Some([keep(0), keep(1), keep(2)]);
             }
+            assert!(at_clearance <= 1, "{pattern}/{dir}: {at_clearance} crossings at clearance; only the first approach may be");
             // A zig-zag turns with a feed move in air, so it lifts only where a link would near the stock.
             if pattern == "oneWay" {
                 assert!(crossings > 0, "{pattern}/{dir}: no crossing found");

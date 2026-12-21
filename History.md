@@ -9,6 +9,15 @@
 
 ---
 
+## Entry 79 — 2026-12-20
+
+**Summary:** Facing lifts to retract height between passes, as Adaptive, Slot and Bore do (spec v5.02, D-94 amended, D-98).
+
+**What changed**
+* `plan.rs` facing arm: the between-pass lift, cross and drop is now `lift_and_drop` at retract height (it was clearance). The approach after a tool change still crosses at clearance; the end-of-operation lift to clearance before a tool change is unchanged.
+* Test `a_face_lifts_to_clearance_before_it_crosses_to_the_next_pass` is now `a_face_lifts_to_retract_before_it_crosses_to_the_next_pass`: every crossing is at Z 5, at most the first approach at 25, for one-way and zig-zag and for slanted passes.
+* `cargo test --workspace` passes; clippy clean. Not run in the app.
+
 ## Entry 78 — 2026-12-20
 
 **Summary:** Several bores in one operation, and Adaptive, Slot and Bore lift to retract height, not clearance, between moves (spec v5.01, D-97 amended, D-98).
@@ -23,7 +32,7 @@
 * Not checked in the running app this session: the multi-hole pick and the posted G-code of a two-bore part (covered by planner tests only).
 
 **Open**
-* Facing's help text says it lifts to retract between passes but it lifts to clearance (D-94). Retract height is user-set: the machinist must keep it above any clamp the tool crosses.
+* Facing was left on clearance here (changed in Entry 79). Retract height is user-set: the machinist must keep it above any clamp the tool crosses.
 * A saved project with a v5.00 bore (circular outline) no longer plans; v5.00 was never committed.
 
 ## Entry 77 — 2026-12-20
